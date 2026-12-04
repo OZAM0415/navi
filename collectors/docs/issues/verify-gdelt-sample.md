@@ -1,6 +1,6 @@
 # docs(collectors): verify GDELT sample and access conditions
 
-등록용 초안 · Phase 0 · P1 · S · `collectors`, `documentation`
+초기 GDELT 계획의 보관 기록입니다. 현재 개발 범위는 [Collector MVP 설계](../initial-plan.md)를 따릅니다.
 
 ## Background
 
