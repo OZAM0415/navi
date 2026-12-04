@@ -1,6 +1,6 @@
 # NABI Collector
 
-대한민국 중심의 트렌드 분석에 필요한 원천 데이터를 수집하는 Python 프로젝트입니다. 현재 Mock 수집기는 가상의 한국 뉴스와 영상 메타데이터를 로컬 Bronze JSONL로 게시합니다. Spark가 Bronze를 읽어 후속 정제와 분석을 담당합니다.
+대한민국 중심의 트렌드 분석에 필요한 원천 데이터를 수집하는 Python 프로젝트입니다. Mock 수집기와 정책브리핑 정책뉴스 수집기가 로컬 Bronze JSONL을 게시합니다. Spark가 Bronze를 읽어 후속 정제와 분석을 담당합니다.
 
 ## Mock 수집 실행
 
@@ -15,6 +15,21 @@ python3 -m venv .venv
 기본 저장 위치는 `collectors/.data/`입니다. `NABI_DATA_DIR`로 지정하거나 `--data-dir`로 우선 적용할 경로를 지정할 수 있습니다. 사용자 지정 경로는 Git 추적 대상 밖에 둡니다. Bronze 파일은 `bronze/v1/source=mock/ingest_date=<UTC 날짜>/demo-001.jsonl`에, 완료 기록은 `state/v1/mock/demo-001.json`에 생성됩니다.
 
 같은 ID로 다시 실행하면 기존 파일에 대한 완료 결과를 반환합니다. 게시 직후 완료 기록 쓰기가 실패한 경우에는 기존 파일을 확인해 기록을 복구합니다. 새 파일을 수집하려면 새 ID를 사용합니다. ID는 소문자 ASCII 영숫자로 시작하고, 밑줄과 하이픈을 포함해 최대 64자까지 사용할 수 있습니다.
+
+## 정책브리핑 정책뉴스 수집
+
+공공데이터포털에서 정책뉴스 API 활용 승인을 받은 뒤, `collectors/.env`에 `NABI_POLICY_NEWS_END_POINT`와 `NABI_POLICY_NEWS_SERVICE_KEY`를 넣습니다. 파일 권한은 `600`으로 설정합니다. 같은 이름의 환경변수가 있으면 그 값이 우선합니다. 엔드포인트로는 `serviceKey` 쿼리가 붙기 전의 공식 HTTPS 주소를 사용합니다. [정책뉴스 API](https://www.data.go.kr/data/15095335/openapi.do)
+
+`collectors/`에서 하루치 조회를 실행합니다. `--date`에는 API 조회 날짜를, `--collection-id`에는 해당 날짜를 식별할 안정적인 값을 지정합니다.
+
+```sh
+.venv/bin/python -m nabi_collector --source policy-news --date 2026-12-03 \
+  --collection-id policy-news-2026-12-03 --data-dir .data/policy-news-live
+```
+
+macOS Python에 기본 CA가 없어 `tls_certificate_verification_failed`가 나오면, 위 명령 앞에 `SSL_CERT_FILE=/etc/ssl/cert.pem`을 붙여 시스템 CA로 검증합니다.
+
+API의 XML 응답에서 공공누리 제1유형으로 표시된 기사의 ID, 제목, 원문 링크, 승인일, 부처 코드, 이용 유형과 출처를 저장합니다. `ApproveDate`는 원천 메타데이터에 보존합니다. 원문 본문과 편집자 식별자는 저장 대상에서 제외하며, `published_at`은 실제 게시 시각을 확인할 수 있을 때만 기록합니다. 파일은 지정한 데이터 폴더 아래 `bronze/v1/source=policy-news/ingest_date=<UTC 수집 날짜>/`에 생성됩니다. 같은 수집 ID를 다시 실행하면 파일을 재사용합니다. [정책브리핑 저작권정책](https://www.korea.kr/guide/copyRight.do)
 
 ## 검증
 
