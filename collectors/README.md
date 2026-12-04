@@ -25,6 +25,8 @@ python3 -m venv .venv
 .venv/bin/python -m pytest -q -rs tests
 ```
 
+Spark 통합 테스트는 선택한 Python 환경에 PySpark와 호환되는 Java 런타임이 갖춰진 경우에 실행할 수 있습니다. 해당 환경에서 `python -m pytest -q -rs tests/test_spark_bronze.py`로 Batch 읽기와 Structured Streaming 신규 파일 발견을 각각 확인합니다. PySpark가 없으면 두 테스트는 건너뜁니다.
+
 ## 관련 문서
 
 - [수집기 작업 지침](AGENTS.md)

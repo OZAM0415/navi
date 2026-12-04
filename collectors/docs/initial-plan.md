@@ -14,7 +14,7 @@ Spark 입력 루트는 `<data-dir>/bronze/v1/`이다. 파일은 `source=<source>
 | `event_time`, `published_at`, `collected_at` | ISO 8601 UTC 시각. 사건 발생과 콘텐츠 게시 시각은 미확인일 때 `null` |
 | `payload` | JSON 객체를 직렬화한 문자열. Spark는 봉투를 읽은 뒤 필요한 출처의 payload를 파싱 |
 
-Bronze의 파일 중복 기준은 출처와 `collection_id`다. 문서·스냅샷의 분석 목적 중복 제거는 후속 처리에서 한다. Spark는 명시적인 봉투 스키마를 사용하며, Batch와 Streaming은 별도 결과 경로를 사용한다. 스트리밍 체크포인트는 Bronze 밖에 둔다.
+Bronze의 파일 중복 기준은 출처와 `collection_id`다. 문서·스냅샷의 분석 목적 중복 제거는 후속 처리에서 한다. Spark는 [통합 테스트의 봉투 스키마](../tests/test_spark_bronze.py)를 사용하며, Batch와 Streaming은 별도 결과 경로를 사용한다. 스트리밍 체크포인트는 Bronze 밖에 둔다.
 
 ## 게시와 재실행
 
