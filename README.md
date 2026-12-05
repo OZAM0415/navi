@@ -4,7 +4,7 @@
 
 ## 현재 상태
 
-정책뉴스와 Mock을 지원하는 [Collector](collectors/README.md)가 Bronze v1 JSONL을 게시합니다. Spark는 Bronze 읽기를 검사하는 기존 테스트 코드까지 있습니다. 실출처 재검증, 운영 Streaming/Batch, A5000 추론, FAISS, API, UI 및 VM 검증의 현재 상태는 [개발 진행 장부](docs/DEVELOPMENT_STATUS.md)에 기록합니다.
+정책뉴스와 Mock을 지원하는 [Collector](collectors/README.md)가 Bronze v1 JSONL을 게시합니다. Spark Structured Streaming은 Silver 문서와 임베딩 Pending을 영속 저장합니다. [AI 서비스 개발·배포 가이드](infra/ai/README.md)에서 Mac의 합성 검증과 Ubuntu A5000의 운영 검증을 재현할 수 있습니다. 각 P0의 실제 검증 상태는 [개발 진행 장부](docs/DEVELOPMENT_STATUS.md)에 기록합니다.
 
 ## 개발 문서
 

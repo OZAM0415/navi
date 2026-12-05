@@ -27,7 +27,7 @@
 | `chore/dev-environment` | 기존 경로 확인, 독립 환경 구성안, Git 제외 설정 | 문서 통합 병합 |
 | `feat/collector-validation` | 회귀 테스트와 실표본·반복 수집 확인 | 테스트 환경, 실제 호출 시 출처 승인 |
 | `feat/spark-standalone` | Compose와 Spark Standalone | 런타임 검증 및 운영 접근 |
-| `feat/ai-inference` | A5000 독립 임베딩 API | 승인된 GPU 접근·모델·환경·계약 |
+| `feat/ai-inference` | Mac에서 내부 임베딩 API·Pending 구현, Ubuntu에서 개발자가 A5000 검증 | Silver 병합·계약, GPU 검증 단계의 승인된 환경·모델 |
 | `feat/spark-streaming` | Bronze v1 → Silver 증분·체크포인트 | Bronze 호환 및 Spark 검증, GPU 계약 |
 | `feat/event-detection` | 사건 카탈로그, 발견과 할당 | Silver·임베딩 계약 |
 | `feat/spark-batch` | 과거 기준선과 사건 점수 | Silver·사건 데이터 |

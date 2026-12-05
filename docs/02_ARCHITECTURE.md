@@ -5,8 +5,9 @@ flowchart TD
   Source[승인된 원천] --> Collector[기존 Collector]
   Collector --> Bronze[Bronze v1 JSONL]
   Bronze --> Stream[Spark Structured Streaming]
-  Stream <--> GPU[A5000 추론 API]
   Stream --> Silver[Silver Parquet]
+  Silver --> Pending[별도 Spark Pending 소비자]
+  Pending <--> GPU[A5000 추론 API]
   Silver --> Batch[Spark Batch]
   Table[한국은행 산업연관표] --> Batch
   Batch --> Gold[Gold Parquet]
@@ -20,7 +21,7 @@ flowchart TD
 ```
 
 - Collector는 원천 권리 검사, 수집, Bronze 게시와 완료 기록을 맡는다. Spark는 정제·격리·중복 제거, 사건 할당, 창 집계, 배치 기준선과 산업 연관을 맡는다.
-- 독립 GPU API는 버전이 지정된 배치 임베딩을 제공한다. Spark UDF에서 외부 추론을 호출하지 않는다. 요청 크기와 병렬도를 제한하고 장애 시 영속 pending을 남긴다. Collector 수집은 이어진다.
+- 독립 GPU API는 버전이 지정된 배치 임베딩을 제공한다. Spark Driver의 별도 소비자가 권리를 확인한 Pending을 전송한다. 요청 크기와 병렬도를 제한하고, 장애가 나면 별도로 재시도 상태를 기록한다. Collector와 기본 정제는 계속 실행된다.
 - Parquet는 정제·임베딩·집계의 기준 원본이다. 서빙 JSON과 FAISS는 재생성 가능한 산출물이다. FastAPI는 세대 단위 조회·검색을 맡고 Vue는 시각화를 맡는다. 웹 요청에서 Spark 잡을 시작하지 않는다.
 - P0의 저장과 처리 기반은 단일 Linux VM의 파일 저장소와 Spark Standalone이다. 기존 Kafka/HDFS/YARN/Airflow/PostgreSQL/Neo4j 계획은 이전 설계로 기록한다. DuckDB/SQLite는 파일 조회에 필요성이 확인될 때 검토하며 장기 저장 고도화 후보는 MariaDB다. 전문 벡터 DB는 초기 범위에서 제외한다.
 
@@ -36,9 +37,9 @@ flowchart TD
 | 장비 | 역할과 확인 항목 |
 |---|---|
 | Windows i5 32GB / VMware Workstation | Linux VM의 Docker Compose에서 Spark Master·Worker·Driver, Collector, API·UI, 파일 저장소를 운영한다. vCPU·RAM·디스크와 가상 네트워크 방식은 현장 검증 후 정한다. |
-| Mac M4 24GB | 개발, Git, 로컬 테스트. ARM64와 Linux AMD64 이미지 차이를 확인한다. |
+| Mac M4 24GB | 전체 소스 개발, Git, 로컬 Mock·CPU 검증 및 운영 배포 파일 작성. |
 | Mac M1 32GB | 후속 선택 Worker 및 장애 실험. |
-| RTX A5000 호스트 | 독립 추론 API. OS·드라이버·CUDA·PyTorch·VRAM·실제 추론을 확인한다. |
+| Ubuntu 24.04 LTS / RTX A5000 | 개발자가 승인된 소스를 배포·빌드하고, Driver·CUDA·PyTorch·VRAM·실제 추론을 확인한다. [AI 운영 ADR](adr/0003-ai-deployment-boundary.md) |
 
 - Windows의 기존 WireGuard와 VM의 왕복 경로, CIDR 및 `AllowedIPs`, 방화벽과 반환 경로를 확인한다. 학원 네트워크 정책과 접근 권한을 확인한 뒤 Bridged/NAT를 판단한다. VM 직접 WireGuard 연결은 별도 승인 후 검토한다. Windows·VMware·방화벽·WireGuard의 운영 설정 변경은 개발자 승인 대상이다.
 - 웹은 허용 장비의 LAN/WireGuard에서 HTTP로 제공한다. 인터넷 포트포워딩, 자체 로그인과 HTTPS는 초기 범위에서 제외한다. 동일 Compose 네트워크 서비스는 내부 포트를 우선 사용하며 Spark shuffle과 공유 파일 접근은 VM 내부에 둔다. GPU 요청은 사설 경로에서 배치 크기·타임아웃·전송량을 검증한다.

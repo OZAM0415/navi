@@ -1,5 +1,49 @@
 # 개발 진행 장부
 
+## 2026-12-05 UTC · Streaming 병합과 AI Dense 추론 개발
+
+| 항목 | 확인 결과 |
+|---|---|
+| Git | 승인된 `043c295`를 `77e3321`의 로컬 `main`에 fast-forward했다. `feat/ai-inference` 기준은 `043c295`이며 AI 기능 커밋은 `69c2d22` (`feat(ai): add dense embeddings and durable pending delivery`)다. 원격 `OZAM0415/navi` 설정과 기존 이력을 보존했다. |
+| 병합 회귀 | Linux ARM64 Docker에서 **32개 통과**. 기존 Collector 27·Spark 2 및 산업표 3개다. `bash infra/spark/verify_silver.sh`에서 합성 12건 중 고유 문서 4·리비전 5·중복 2·격리 5와 Driver 장애 후 재사용을 재현했다. 병합 직후 산출물은 `.data/spark-standalone/verify-silver.GYP1eV/`이고, AI 코드를 Driver에 마운트한 뒤 다시 수행한 결과는 `verify-silver.TCU5Fr/`에 있다. |
+| 서비스 | BGE-M3 CLS Dense, 1,024차원, L2 정규화, 512토큰 상한, 명시적 CPU/CUDA/Mock 모드, 상태·배치 API를 구현했다. 요청 응답은 문서 리비전과 고정 모델·전처리 버전을 보존한다. 초기 본문·항목·동시성 제한과 재시도는 [API 계약](../contracts/ai/embedding_v1.md)에 있다. |
+| Mac 테스트 | AI 핵심과 루프백 HTTP 테스트 **22개 통과 · 1개 skip**. 단일/배치, 문서 ID 매핑, 오류 입력, 영벡터와 비유한값, 서버 타임아웃과 실행 중 슬롯 보존, HTTP 429/연결 타임아웃, 재시도 및 중복 저장 방지 확인. FastAPI ASGI 경로 테스트는 웹 의존성 설치 승인 대기로 skip했다. |
+| Spark 연동 | Linux ARM64 Docker의 Spark Driver에서 별도 HTTP 테스트 서비스에 합성 리비전 5개를 한 번 전송하고 결과 5개를 영속화했다. 다음 실행은 `already_final` 5개, 전체 HTTP 요청 1개다. 실제 정책뉴스 Pending 11개는 `blocked_source_rights` 그대로이며 실데이터 경로 요청은 0건이다. |
+| 배포·의존성 | Mac 개발·Ubuntu A5000 운영·VM 데이터 처리 역할을 [ADR](adr/0003-ai-deployment-boundary.md)에 반영했다. Python 3.12.16, PyTorch 2.11.0+cu128, CUDA 12.8, Transformers 5.12.1, NumPy 2.5.2, Hugging Face Hub 1.5.0, FastAPI 0.165.1, Uvicorn 0.52.4와 BGE-M3 revision 고정이 후보 기준이다. `docker compose config --quiet` 통과. 신규 패키지 설치, 모델 다운로드, Mac 실제 CPU 추론과 Dev/GPU 이미지 빌드·실행은 미실행이다. Ubuntu 장비와 실제 A5000 검증은 개발자 작업이다. [배포·검증 가이드](../infra/ai/README.md) |
+| 계측 시간 | 병합·초기 검증 11:40:00~11:40:59 UTC와 재개·최종 검증 11:43:03~11:59:26 UTC를 합해 17분 22초다. 직전 기록을 더한 계측 누계는 약 **1시간 12분 20초**다. 중지 구간과 미계측 시간은 제외했다. |
+
+### Spark와 HTTP 재현
+
+AI pytest는 Mac Python 3.12.16과 기존 pytest만 사용했다. 이를 위해 기존 가상환경의 의존성을 변경하지 않았다. 아래 통합 명령은 외부 네트워크를 연결하지 않은 기존 Spark 이미지에서 테스트 HTTP 서버와 실제 Spark 소비자를 실행한다.
+
+```sh
+.data/spark-dev/.venv/bin/python -B -m pytest -q -rs -p no:cacheprovider ai/tests
+docker run --rm --network none --workdir /workspace \
+  --env PYTHONPATH=/workspace \
+  --env 'PYSPARK_SUBMIT_ARGS=--master local[2] --conf spark.ui.enabled=false --conf spark.sql.shuffle.partitions=2 pyspark-shell' \
+  --mount "type=bind,source=$PWD/ai,target=/workspace/ai,readonly" \
+  --mount "type=bind,source=$PWD/jobs,target=/workspace/jobs,readonly" \
+  --mount "type=bind,source=$PWD/.data/spark-standalone/verify-silver.GYP1eV/silver,target=/fixtures/mock,readonly" \
+  --mount "type=bind,source=$PWD/.data/spark-dev/verify-real-silver.y5xpqB/silver,target=/fixtures/real,readonly" \
+  nabi-spark-dev:4.1.4 python -B -m ai.tests.spark_scenario /fixtures/mock /fixtures/real /tmp/nabi-embedding-state
+```
+
+토큰 입력에서 첫 CLS 표현을 얻고 길이를 1로 정규화한다. 같은 문서 리비전과 모델 버전에는 동일한 키를 생성한다. 배치에 대한 HTTP 응답이 유실되면 계산 자체는 반복될 수 있으며, 결과가 게시된 키는 다시 전송하지 않는다. 영속 상태는 Spark 체크포인트와 분리한다. [동작 원리와 재현 절차](../infra/ai/README.md#코드로-배우는-추론-흐름)
+
+### 현행 P0와 후속 작업
+
+| ID | 상태와 남은 증거 |
+|---|---|
+| P0-01 | Linux ARM64의 Spark Compose 확인. Ubuntu AI와 Windows VMware Linux AMD64 운영 검증 대기. |
+| P0-02 | 승인된 실제 출처의 신규 Bronze 11건 증거 확보. |
+| P0-03 | ARM64 운영 Silver 잡의 증분 처리와 재시작 확인. Windows VMware Linux AMD64 검증 대기. |
+| P0-04 | 한국은행 2020년 33×33 표와 2홉 거래 조회 확인. 실제 과거 집계·사건과 산업 매핑 대기. |
+| P0-05 | Mock 5건과 실제 Pending 11건 차단 확인. A5000 실제 처리, 문서 벡터, 사건 ID 및 정책뉴스 이용 범위 확인 대기. |
+| P0-06 · 07 · 08 · 09 | 사건 점수, FAISS, 실제 조회 API 및 UI 미구현. |
+| P0-10 | Collector·Silver 복구와 AI 소비자 재시도·멱등 상태 확인. 운영 VM과 GPU를 포함한 종단간 검증 대기. |
+
+다음은 승인된 웹 의존성을 쓰는 Mac Dev 컨테이너 검증과 개발자가 수행하는 A5000 점검·배포다. 정책뉴스 임베딩 권리와 모델 검증 후, `feat/event-detection`에서 사건 할당과 Silver 임베딩 소비를 연결한다. 실제 과거 시각 근거를 확보하면 `feat/spark-batch`를 이어간다.
+
 ## 2026-12-05 UTC · 통합 병합과 Bronze → Silver
 
 | 항목 | 확인 결과 |
@@ -36,7 +80,7 @@ Bronze의 증분 발견은 Spark 파일 체크포인트에서 확인한다. 문�
 
 실수집 검증은 macOS Spark 가상환경에서 `python -B -m jobs.streaming.bronze_to_silver`를 `--bronze-root .data/collector-validation/policy-news/bronze/v1 --dataset real --available-now` 및 별도 `--silver-root`, `--checkpoint-root`로 실행했다. 최신 검증 출력은 `.data/spark-dev/verify-real-silver.y5xpqB/`에 있다. 같은 시각에 수집된 과거 문서를 입력으로 써도 실제 게시·발생 시각과 시간대를 확보하기 전에는 이 자료로 과거 기준선을 만들 수 없다.
 
-### 현행 P0와 후속 작업
+### Silver 검증 당시 P0와 후속 작업
 
 | ID | 상태와 남은 증거 |
 |---|---|

@@ -2,14 +2,14 @@
 
 ## Streaming과 Batch
 
-1. Structured Streaming은 게시된 Bronze v1을 명시 스키마로 읽고 파싱·유효성 검사·격리 후 문서를 중복 제거한다. 제한된 크기의 배치로 임베딩을 요청하고 기존 사건에 할당하거나 영속 pending으로 남긴다. Silver 문서·임베딩·할당과 증분 집계를 생성한다.
+1. Structured Streaming은 게시된 Bronze v1을 명시 스키마로 읽고 파싱·유효성 검사·격리 후 문서를 중복 제거한다. Silver 문서와 Pending을 함께 게시한다. 별도 Spark 잡이 Pending과 문서를 연결해 제한된 배치로 전송하고 상태를 영속화한다. 임베딩 Parquet, 사건 할당과 증분 집계는 후속 잡이 사용한다.
 2. Event-time 창, watermark, 늦은 데이터는 원천 지연을 관측한 뒤 정한다. 60초는 초기 트리거 목표이며 1시간 창·2시간 watermark는 후보 값이다. Watermark에 의한 상태 정리와 영구 논리 중복 제거는 구분한다. 늦은 데이터는 검증된 Backfill 경로에서 보정할 수 있게 측정·보존한다.
 3. Batch는 Silver의 과거 구간만 기준선에 사용하고 현재 창을 제외한다. 사건·출처별 기준선, 신규 사건 후보와 카탈로그, 공식 산업 관계를 Gold로 산출한다. 신규 사건 탐색 주기는 15분 목표다. 기준선 기간, 최소 표본, 배치 크기, compaction은 관측 후 선정한다. Stream은 버전이 고정된 기준선·카탈로그를 microbatch 경계에서 갱신한다.
 4. 재처리는 live와 독립 경로·체크포인트에 진행한다. `backfill`, `replay`, `reembed`는 CLI 후보이며 범용 기능은 P1이다. P0에서 실제 과거 구간, 두 차례 게시와 영속 체크포인트 재개를 검증한다.
 
 ## 독립 GPU 추론과 사건 카탈로그
 
-RTX A5000에서 사전학습 BGE-M3를 우선 검증한다. `/health`와 배치 `/embed`는 승인 전 내부 API 후보이다. 문서 ID, 모델/전처리 리비전, 차원과 개별 오류를 연계하고 길이·동시성·타임아웃을 제한한다. GPU 장애 시 영속 pending을 사용하며 동일 모델과 전처리가 검증된 경우에만 CPU 대체를 고려한다. P0 수용 증거에는 실제 A5000 처리 기록이 필요하다.
+내부 API는 `/health`, `/ready`, `POST /internal/v1/embeddings`를 사용한다. BGE-M3 Dense와 Mock은 실행 모드, 모델 버전, 전처리 버전으로 구분한다. GPU 장애 시 영속 Pending과 재시도를 사용한다. CPU는 명시적인 별도 모드다. P0 수용 증거에는 실제 A5000 처리와 사건 ID 기록이 필요하다. [API 계약](../contracts/ai/embedding_v1.md) · [운영 가이드](../infra/ai/README.md)
 
 문서 L2 정규화 후 기존 사건 대표 벡터/centroid와 cosine 유사도를 구한다. 시간·지역·키워드는 보조 근거다. 임계값 아래 후보는 Batch에서 묶고 기존 카탈로그와 대조해 안정적인 `event_id`와 대표 문서를 지정한다. 실제 라벨 표본으로 임계값과 분류 오류를 확인한다. 생명주기는 `emerging`, `rising`, `active`, `declining`, `dormant`, `reactivated`이며 전환 이력과 병합·분할 계보는 후속 고도화한다.
 
