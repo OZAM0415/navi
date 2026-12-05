@@ -31,6 +31,7 @@ class EmbeddingService:
 
     async def start(self) -> None:
         self.encoder = None
+        self.startup_error = "loading"
         try:
             self.encoder = await asyncio.to_thread(self.loader, self.model)
         except ModelUnavailable as error:
@@ -116,10 +117,13 @@ def create_app(service: EmbeddingService | None = None):
 
     @asynccontextmanager
     async def lifespan(_):
-        await service.start()
-        yield
-        if service.active and not service.active.done():
-            await asyncio.gather(service.active, return_exceptions=True)
+        loading = asyncio.create_task(service.start())
+        try:
+            yield
+        finally:
+            await loading
+            if service.active and not service.active.done():
+                await asyncio.gather(service.active, return_exceptions=True)
 
     app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
 

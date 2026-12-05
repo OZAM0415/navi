@@ -202,6 +202,9 @@ def test_fastapi_routes_when_runtime_is_available():
     async def exercise():
         async with app.router.lifespan_context(app):
             assert (await request("/health"))[0] == 200
+            async with asyncio.timeout(2):
+                while service.encoder is None:
+                    await asyncio.sleep(0.01)
             assert (await request("/ready"))[1]["status"] == "ready"
             path = "/internal/v1/embeddings"
             assert (await request(path, payload(item())))[0] == 401

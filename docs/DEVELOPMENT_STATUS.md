@@ -1,5 +1,21 @@
 # 개발 진행 장부
 
+## 2026-12-05 UTC · AI HTTP와 Dev 컨테이너 검증
+
+| 항목 | 결과 |
+|---|---|
+| Git | 승인된 `69c2d22`, `6b0c915`를 로컬 `main`에 fast-forward했다. HTTP 검증과 준비 상태 수정은 `test/ai-http-verification`에 분리했다. 기존 회귀·산업표 **32개 통과**. |
+| Mac 런타임 | `.data/ai-dev/.venv`의 Python 3.12.16에 FastAPI 0.165.1, Uvicorn 0.52.4, 필수 전이 의존성만 설치했다. `pip check` 통과. 기존 Pytest를 읽기 전용으로 사용했으며 Collector/Spark 환경의 패키지는 바뀌지 않았다. |
+| 실제 HTTP | **24개 통과 · 0 skip**. 이전 Skip 경로를 포함해 준비 중 `/health` 200과 `/ready`·추론 요청 503, 준비 후 단일·배치, 계약 오류, 실제 소켓 타임아웃과 429, 재시도 시각, 중단 상태 복구 및 리비전별 멱등 저장을 확인했다. [실제 Uvicorn 테스트](../ai/tests/test_live_http.py) |
+| Dev Docker | Mac의 Linux ARM64에서 `nabi-ai-dev:0.1.0` 이미지 실제 빌드·컨테이너 Healthy·재시작 후 단일/배치 재검증·`pip check` 통과. 검증 이미지 ID `sha256:e713db43a8ba27cb3692a5df643ee1753abddea39382c140ee48ed0b708c8430`. Postman 저장형 로컬 검증 4개 요청·4개 assertion 통과. |
+| 운영 호스트 | 개발자 제공 Ubuntu 24.04.5 LTS x86_64, 4 vCPU, RAM 7.7 GiB, RTX A5000 24,564 MiB, Driver 595.91.07, 드라이버 CUDA 13.2, Docker 29.9.2, Compose 5.6.1, Toolkit 1.20.1. CUDA 12.8 하위 호환 조건을 확인했다. GPU 컨테이너 빌드·장치 접근·모델 준비·실제 추론은 아직 미검증이다. [공유할 배포 증거](../infra/ai/README.md#배포-후-공유할-증거) |
+
+Mac/Dev에서 공통으로 확인한 전이 패키지는 annotated-doc 0.0.7, annotated-types 0.8.0, anyio 4.16.0, click 8.5.1, h11 0.16.0, idna 3.21, opentelemetry-api 1.46.1, pydantic 2.14.4, pydantic-core 2.50.5, starlette 1.10.0, typing-extensions 4.16.0, typing-inspection 0.4.5다. 모형 패키지와 가중치는 이 환경에 설치하지 않았다.
+
+Mac에서는 `.data/ai-dev/.venv/bin/python -m pip check`로 충돌을 확인했다. pytest는 Spark의 기존 site-packages 경로를 임시로 `sys.path` 끝에 추가해 AI 전용 Python에서 실행했다. `docker compose --profile dev build ai-dev`, `up -d --no-build --wait ai-dev`, `restart ai-dev`와 로컬 Postman 컬렉션으로 컨테이너 증거를 재현할 수 있다. [Dev와 GPU 검증 명령](../infra/ai/README.md)
+
+P0-05는 A5000의 실제 추론·문서 벡터·사건 분류 검증 대기 상태다. 정책뉴스 11개는 `blocked_source_rights`를 유지한다. 다음 작업은 기존 AI API 계약에서 독립적인 합성 사건 알고리즘 구현이다.
+
 ## 2026-12-05 UTC · Streaming 병합과 AI Dense 추론 개발
 
 | 항목 | 확인 결과 |

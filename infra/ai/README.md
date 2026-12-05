@@ -34,6 +34,8 @@ docker info --format '{{json .Runtimes}}'
 
 Mac ARM64와 Ubuntu의 실제 CPU 아키텍처는 이미지와 wheel 선택을 결정한다. 서버가 AMD64이면 Mac에서 만들어진 ARM64 이미지 대신 서버에서 소스를 빌드한다. GPU 이름, 실제 VRAM과 Driver 버전은 이 점검 결과로 기록한다.
 
+2026-12-05 개발자 제공 결과에 따르면 운영 호스트는 Ubuntu 24.04.5 LTS, `x86_64`, 4 vCPU, RAM 7.7 GiB다. 루트 파일시스템은 65 GiB, `/data`는 449 GiB가 남아 있다. RTX A5000의 VRAM은 24,564 MiB이며 Driver 595.91.07, Docker 29.9.2, Compose 5.6.1, NVIDIA Container Toolkit 1.20.1이 확인됐다. `nvidia-smi`의 CUDA 13.2는 Driver의 지원 범위다. 595.91.07은 CUDA 12.8 GA에 대응하는 Linux Driver 570.26보다 최신이므로 NVIDIA 하위 호환성 조건에 해당한다. 컨테이너의 `torch.version.cuda`, 장치 가시성과 실제 Tensor 연산을 다음 단계에서 확인한다. Docker 저장소와 모델 볼륨이 어느 파일시스템에 놓이는지는 `docker info --format '{{.DockerRootDir}}'` 및 `df -h`에서 대조한다. [NVIDIA CUDA 하위 호환성](https://docs.nvidia.com/deploy/cuda-compatibility/latest/why-cuda-compatibility.html) · [CUDA 12.8 릴리스 노트](https://docs.nvidia.com/cuda/archive/12.8.0/cuda-toolkit-release-notes/index.html)
+
 ## Ubuntu 설정 변경 절차
 
 이 절의 명령은 운영 변경 승인과 유지보수 시간을 확보한 뒤 개발자가 실행한다. 드라이버 설치·재부팅과 Docker 재시작은 기존 서비스에 영향을 줄 수 있다. Docker가 설치되어 있으면 기존 배포 방식을 먼저 확인한다.
@@ -140,9 +142,15 @@ bash infra/ai/verify_gpu.sh
 | HTTP 429/503 또는 연결 실패 | `/ready`, 서비스 로그, VM에서의 승인된 사설 경로를 확인한다. Pending 오류의 재시도 시각과 횟수를 확인한다. |
 | 릴리스 롤백 | 승인된 이전 `NABI_AI_GPU_IMAGE`와 해당 릴리스 디렉터리를 선택해 `up -d --no-build --wait ai-gpu`로 다시 올린다. 기존 모델 볼륨을 유지하고 검증 스크립트를 다시 실행한다. |
 
+### 배포 후 공유할 증거
+
+- 호스트 OS·아키텍처, `nvidia-smi`, `docker version`, `docker compose version`, `nvidia-ctk --version`과 `docker info --format '{{json .Runtimes}}'`을 기록한다. 테스트 컨테이너의 `nvidia-smi` 출력도 별도로 남긴다.
+- 배포한 Git 커밋, `docker compose build ai-gpu`의 최종 이미지 ID, `docker image inspect <이미지> --format '{{.Id}} {{.Os}}/{{.Architecture}}'` 및 컨테이너의 `pip check`를 공유한다. 캐시의 snapshot 디렉터리에서 모델 revision을 확인한다.
+- `verify_gpu.sh`의 실행 결과, 재시작 전후 `/health`, `/ready`, Compose 상태와 `logs --tail 100 ai-gpu`를 공유한다. GPU 이름·VRAM·CUDA 버전, 단일·배치 응답의 1,024차원과 정규화, 지연·처리량, 재시작 후 revision 일치 여부를 포함한다. 원문, 토큰, 접속 주소는 제외한다.
+
 ## Mac 검증과 Spark 연동
 
-새 웹 의존성 설치 승인 뒤 Dev 이미지를 빌드하고 `dev` 프로필을 올린다. Mock은 토크나이저나 모델을 다운로드하지 않는다. 실제 Mac BGE-M3 CPU 검증은 새 전용 가상환경에 Python 3.12.16, `torch==2.11.0`, API 및 모델 요구사항을 설치하고 가중치를 준비하는 별도 승인 작업이다. 해당 실행에서는 `NABI_AI_MODE=cpu`로 지정한다.
+Mac 검증에서는 승인된 웹 의존성을 전용 가상환경에 설치하고 `dev` 프로필을 실제 빌드·실행했다. Mock에는 토크나이저나 가중치가 필요 없다. 실제 Mac BGE-M3 CPU 검증은 새 전용 가상환경에 Python 3.12.16, PyPI의 `torch==2.11.0`, API 및 모델 요구사항을 설치하고 가중치를 준비하는 별도 승인 작업이다. 해당 실행에서는 `NABI_AI_MODE=cpu`로 지정한다. GPU Dockerfile은 공식 `cu128` 인덱스의 `torch==2.11.0+cu128`을 사용한다.
 
 ```sh
 docker compose --env-file infra/ai/.env -f infra/ai/compose.yaml --profile dev build ai-dev
@@ -150,6 +158,8 @@ docker compose --env-file infra/ai/.env -f infra/ai/compose.yaml --profile dev u
 docker compose --env-file infra/ai/.env -f infra/ai/compose.yaml --profile dev exec -T ai-dev \
   python -B -m ai.verify --endpoint http://127.0.0.1:8000 --expect mock
 ```
+
+루프백 Dev 서버에서 `postman collection run ai/tests/postman --env-var synthetic_token=<합성-토큰> --no-report-events`를 실행하면 `/health`, `/ready`, 배치 응답과 잘못된 입력을 재검증한다. 합성 토큰은 현재 로컬 Dev 검증에서 지정한 값이다. Mac 테스트의 실제 소켓 시나리오는 `ai/tests/test_live_http.py`에 있다.
 
 기존 테스트 환경으로 `python -B -m pytest -q -rs ai/tests`를 실행하면 서비스 핵심과 루프백 HTTP 실패·영속 재시도를 검증한다. FastAPI 설치 환경에서는 ASGI 경로 시험도 실행한다. Spark 소비자는 확정된 Mock Pending의 제목을 join한 뒤 Driver에서 전송한다. 실제 데이터 경로는 상태 개수만 읽는다.
 

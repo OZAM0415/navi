@@ -1,6 +1,6 @@
 # 내부 임베딩 API v1
 
-`GET /health`는 프로세스 상태를, `GET /ready`는 모델 로딩 결과와 배포 신원을 응답한다. 준비 실패 시 `/ready`는 503과 오류 코드를 반환한다. `POST /internal/v1/embeddings`는 단일 항목도 `items` 배열로 받는다. `Authorization: Bearer …`와 `Content-Type: application/json`을 사용한다. 호출 서버는 LAN/WireGuard의 승인된 경로에서 이 포트에 접근한다.
+`GET /health`는 프로세스 상태를, `GET /ready`는 모델 로딩 결과와 배포 신원을 응답한다. 모델 로딩 중에는 `/health`가 200, `/ready`와 유효한 임베딩 요청이 503과 `loading` 코드를 반환한다. 로딩 실패는 해당 오류 코드로 응답한다. `POST /internal/v1/embeddings`는 단일 항목도 `items` 배열로 받는다. `Authorization: Bearer …`와 `Content-Type: application/json`을 사용한다. 호출 서버는 LAN/WireGuard의 승인된 경로에서 이 포트에 접근한다.
 
 ## 식별자와 입력 상한
 
