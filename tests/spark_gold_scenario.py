@@ -7,7 +7,7 @@ from dataclasses import asdict
 from datetime import UTC, datetime
 from pathlib import Path
 
-from pyspark.sql import SparkSession
+from pyspark.sql import SparkSession, functions as F
 
 from analysis.event_catalog import CatalogStore, atomic_json
 from analysis.events import Document, EmbeddingSpace, Policy
@@ -35,9 +35,9 @@ def session(name: str) -> SparkSession:
     return spark
 
 
-def prepare(root: Path) -> None:
+def prepare(root: Path, space: EmbeddingSpace = SPACE) -> None:
     silver = root / "silver/v1/mock"
-    store = CatalogStore(root / "catalog", SPACE, POLICY)
+    store = CatalogStore(root / "catalog", space, POLICY)
     first = [
         ("a", "v1", "mock-a", at(10, 10), at(10, 15)),
         ("b", "v1", "mock-b", at(10, 40), at(10, 45)),
@@ -53,7 +53,12 @@ def prepare(root: Path) -> None:
             batch = silver / "batches" / f"{batch_id:020d}"
             values = [(doc, rev, source, True, when, None, collected, processed, "source_event_time")
                       for doc, rev, source, when, collected in records]
-            spark.createDataFrame(values, SILVER_SCHEMA).write.parquet(str(batch / "documents"))
+            spark.createDataFrame(values, SILVER_SCHEMA).withColumns({
+                "source_record_id": F.concat(F.lit("fixture-"), F.col("doc_id")),
+                "collection_id": F.lit(f"fixture-batch-{batch_id}"),
+                "bronze_sha256": F.sha2(F.concat_ws(":", "doc_id", "revision_id"), 256),
+                "canonical_url": F.lit(None).cast("string"),
+            }).write.parquet(str(batch / "documents"))
             lineage = [(doc, rev, collected, batch_id, f"file-{batch_id}", f"hash-{doc}-{rev}")
                        for doc, rev, _, _, collected in records]
             if batch_id == 1:
@@ -64,11 +69,11 @@ def prepare(root: Path) -> None:
         spark.stop()
     atomic_json(silver / "_stream.json", {"spark_query_id": "fixture-gold", "dataset": "mock"})
     store.ingest(Document(
-        SPACE, doc, revision, collected.isoformat(), (1.0, 0.0, 0.0), title="합성 표제",
+        space, doc, revision, collected.isoformat(), (1.0,) + (0.0,) * (space.dimension - 1), title="합성 표제",
         actor_id="fixture-actor", place_id="fixture-place", event_time=when.isoformat(),
         event_time_basis="source_event_time", event_evidence_ref=f"fixture:{doc}/{revision}",
     ) for doc, revision, _, when, collected in (*first, *update, *late))
-    atomic_json(root / "space.json", asdict(SPACE))
+    atomic_json(root / "space.json", asdict(space))
     atomic_json(root / "policy.json", asdict(POLICY))
     atomic_json(root / "settings.json", asdict(SETTINGS))
     with (root / "coverage.jsonl").open("w", encoding="utf-8") as file:
