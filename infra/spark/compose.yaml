@@ -93,6 +93,7 @@ services:
       - *data
       - *job-code
       - ../../ai:/opt/nabi/ai:ro
+      - ../../analysis:/opt/nabi/analysis:ro
       - ./spark-defaults.conf:/opt/nabi/spark-defaults.conf:ro
       - ./standalone_smoke.py:/opt/nabi/standalone_smoke.py:ro
 

@@ -1,0 +1,53 @@
+{
+  "schema_version": 1,
+  "documents": [
+    {
+      "space": {
+        "dataset": "mock",
+        "model_id": "fixture/dense",
+        "model_revision": "fixture-v1",
+        "preprocessing_version": "fixture-v1",
+        "inference_mode": "fixture",
+        "dimension": 3
+      },
+      "doc_id": "a",
+      "revision_id": "v2",
+      "observed_at": "2026-12-05T08:00:00.000000+00:00",
+      "vector": [
+        0.994937189022498,
+        0.10049870596186848,
+        0.0
+      ],
+      "title": "합성 문서 a",
+      "place_id": "p1",
+      "actor_id": "a1",
+      "event_time": null,
+      "event_time_basis": "unavailable",
+      "event_evidence_ref": null
+    },
+    {
+      "space": {
+        "dataset": "mock",
+        "model_id": "fixture/dense",
+        "model_revision": "fixture-v1",
+        "preprocessing_version": "fixture-v1",
+        "inference_mode": "fixture",
+        "dimension": 3
+      },
+      "doc_id": "d",
+      "revision_id": "v1",
+      "observed_at": "2026-12-05T08:00:00.000000+00:00",
+      "vector": [
+        0.0,
+        0.9798040587804069,
+        0.19996001199600144
+      ],
+      "title": "합성 문서 d",
+      "place_id": "p2",
+      "actor_id": "a2",
+      "event_time": null,
+      "event_time_basis": "unavailable",
+      "event_evidence_ref": null
+    }
+  ]
+}

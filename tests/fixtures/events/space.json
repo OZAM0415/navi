@@ -1,0 +1,8 @@
+{
+  "dataset": "mock",
+  "model_id": "fixture/dense",
+  "model_revision": "fixture-v1",
+  "preprocessing_version": "fixture-v1",
+  "inference_mode": "fixture",
+  "dimension": 3
+}
