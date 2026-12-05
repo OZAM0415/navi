@@ -10,21 +10,20 @@
 
 [Collector Bronze v1 계약](../collectors/docs/initial-plan.md#bronze-v1)이 기준이다. Spark 입력은 `<data-dir>/bronze/v1/source=<source>/ingest_date=<UTC 날짜>/<collection_id>.jsonl`이고 `ingest_date`는 파티션이다. 기존 필드, 정수 `schema_version=1`, `source`, `collection_id`, JSON 문자열 `payload`, 파일 경로를 유지한다. 정책뉴스는 어댑터가 선별한 메타데이터를 payload로 저장한다. 기존 staging과 완료 기록은 각각 `<data-dir>/staging/`, `<data-dir>/state/v1/`에 있다.
 
-Spark가 게시된 v1을 명시적 스키마로 읽은 뒤 내부 모델로 변환한다. 내부 `source_id`는 v1의 `source`에 대응하고, `collection_id`는 안정적인 논리 수집 ID로 전달한다. 실행 시도 ID는 필요할 때 별도로 정의한다. URL은 허용된 payload에서 추출한다. payload 해시를 추가할 경우 대상은 보존된 UTF-8 문자열이다. 정책·생산자 버전은 실제 기록에서 확인하며 v1 과거 파일에 없는 값을 임의로 채우지 않는다. Mock은 명시적으로 분리된 경로와 메타데이터를 사용한다. Bronze 봉투·경로 변경 및 마이그레이션은 별도 승인이 필요하다.
+Spark는 게시된 JSONL을 명시적 행 스키마로 읽고 [Bronze → Silver v1 운영 계약](../contracts/silver/bronze_to_silver_v1.md)의 타입과 출처 조건에 따라 검증한다. Silver는 Bronze의 `source`, `source_record_id`, `collection_id`와 원천 행의 경로·해시를 보존한다. URL은 허용된 payload에서 추출한다. 실데이터와 Mock은 입력·출력·체크포인트 경로를 분리한다. 정책·생산자 버전은 원천 기록에서 확인한다. Bronze 봉투·경로 변경 및 마이그레이션은 별도 승인이 필요하다.
 
 ## 시간과 식별자
 
 - 사건 발생 시각 `event_time`, 콘텐츠 게시 시각 `published_at`, 수집 시각 `collected_at`, 처리 시각 `processed_at`을 구분한다. UTC로 저장하고 화면은 KST 표시를 지원한다. 출처 시각이 불명확하면 `null` 또는 근거가 명시된 대체 시각과 `event_time_basis`를 유지한다.
 - 정책뉴스의 `ApproveDate`는 원천 메타데이터로 보존한다. 실제 의미·시간대 검증과 시간축 계약 승인 이전에는 발생·게시 시각에 매핑하지 않는다. 과거 문서의 현재 수집 시각으로 과거 기준선을 만들지 않는다.
-- Bronze 파일 중복은 출처와 논리 수집 ID로 판단한다. Silver 문서의 논리 중복은 결정론적 `doc_id`로 판정한다. 원천 ID/허용 URL을 우선 검증하고, 문서 내용 해시와 교차 출처 유사 문서 관계는 계보를 유지한다. 수집 대상 지역과 실제 사건 지역, 언어를 구분한다.
+- Bronze 파일 재게시는 출처와 논리 수집 ID로 방지한다. Silver의 `doc_id`는 출처와 원천 문서 ID로 정하고, 문서의 허용 내용이 바뀌면 별도 `revision_id`를 게시한다. 동일 리비전의 반복 관측도 계보에 남긴다. 교차 출처 유사 문서 관계는 사건 할당에서 다룬다. 수집 대상 지역과 실제 사건 지역, 언어를 구분한다.
 
-## 신규 내부 모델 후보
+## Silver v1과 후속 내부 모델
 
-아래는 승인된 방향을 구체화한 계약 후보이다. 필수 여부, 타입, 키 및 직렬화는 구현 전 합의한다. 스키마·처리·모델·카탈로그·채점 버전을 산출물에 기록한다.
+현행 Silver v1은 `documents`, `lineage`, `quarantine`, `embedding_pending`을 Parquet에 쓰고 배치별 `metrics.json`을 남긴다. [실행과 복구](../infra/spark/README.md#bronze--silver-운영-잡)와 [내부 임베딩 계약 초안](../contracts/ai/embedding_v1.md)을 함께 참조한다. 아래 후속 모델의 필수 여부, 타입, 키 및 직렬화는 구현 전 합의한다. 스키마·처리·모델·카탈로그·채점 버전을 산출물에 기록한다.
 
 | 계층 | 산출물 | 필드와 의미 |
 |---|---|---|
-| Silver | `documents` | `doc_id`, 원천 ID·링크·제목·허용 텍스트, 언어, 국가 코드와 근거, 발생/게시/수집/처리 시각, 시간 근거, 내용 해시, 원천 참조, 품질 플래그, Mock 표지 |
 | Silver | `embeddings` | `doc_id`, 모델·전처리 버전, 차원, 벡터, 정규화 여부, 생성 시각. NaN/Inf/영벡터 및 모델 세대 혼용을 검사 |
 | Silver | `event_assignments` | `doc_id`, `event_id`, 유사도·할당 방법·버전·시각, 카탈로그 버전, assigned/pending/rejected 및 이유 |
 | Gold | `events`, `event_windows` | 사건 ID·상태·대표 문서, 시간창별 고유 건수·출처 수·기준선 표본 수·점수 요소·버전·품질 상태 |

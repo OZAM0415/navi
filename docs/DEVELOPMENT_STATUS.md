@@ -1,5 +1,58 @@
 # 개발 진행 장부
 
+## 2026-12-05 UTC · 통합 병합과 Bronze → Silver
+
+| 항목 | 확인 결과 |
+|---|---|
+| 로컬 병합 | 승인 순서대로 Standalone `be0b6d1`을 fast-forward하고, 분기된 Collector `919373b`·`bfe3a74`는 병합 커밋 `da42f34`, 산업표 `e80ca87`은 `77e3321`로 반영했다. 순차 병합에 수동 충돌은 없었고 이 문서와 출처 등록부의 세 브랜치 기록을 확인했다. 현재 작업은 `feat/spark-streaming`, 기준은 `main`의 `77e3321`이다. |
+| 통합 회귀 | `main` 병합 직후와 기능 브랜치에서 Linux ARM64 Docker로 기존 29개(Collector 27·Spark 2)와 산업표 3개를 실행해 각각 **32개 통과**를 확인했다. 실패·skip·미실행은 각각 0개다. 기존 Standalone 스모크도 Batch 2건과 Streaming 2→2→0건, 정상 Worker 및 Master UI를 다시 확인했다. |
+| 운영 잡 | `jobs/streaming/bronze_to_silver.py`가 기존 Bronze v1을 읽고 문서·계보·격리·Pending Parquet 및 배치 지표를 게시한다. 60초 기본 트리거로 실행한 같은 Driver에서 첫 배치 후 두 번째 입력이 11:09:00 UTC에 처리됐다. 복구 검증은 AvailableNow로 실행했다. [Silver 계약](../contracts/silver/bronze_to_silver_v1.md) |
+| 합성 증분 | Linux ARM64 Standalone 첫 배치는 입력 8, 신규 리비전 2, 중복 1, 격리 5였다. 두 번째 배치는 입력 4, 신규 리비전 3, 중복 1, 격리 0이었다. 서로 다른 파일의 동일 문서, 갱신한 문서, 오류를 정정해 새 파일로 게시한 문서를 각각 확인했다. 격리 이유는 잘못된 JSON·버전 타입·원천 ID 누락·데이터셋 혼용·UTC offset 누락이다. |
+| 장애 복구 | 두 번째 Silver 배치가 게시된 뒤 Spark 커밋 기록 직전에 오류를 주입했다. 다른 Silver 출력에서 동일 체크포인트를 열면 거절됐다. Driver 재시작 후 원래 출력과 체크포인트의 조합에서는 `silver_batch_reused` 및 `commits/1` 생성을 확인했다. 신규 입력 없는 재실행에서도 고유 문서 ID 4개, Parquet 리비전 5개, Pending 5개를 유지했다. 배치와 검증 JSON은 `.data/spark-standalone/verify-silver.pQ8LeD/`에 있다. |
+| 기존 실수집 표본 | Collector 검증 브랜치에서 새로 수집했던 정책뉴스 11건을 macOS ARM64 Spark에서 정제했다. Silver 고유 ID 11개, 중복·격리 0개, `blocked_source_rights` Pending 11개, 임베딩 0개였다. 이 실행은 저장된 Bronze 파일만 사용했다. 이전 checkout의 참고 11건과 신규 ID가 겹치지 않았고 Collector 동일 수집 ID 재실행이 확인됐다. 실수집의 근거와 조건은 [출처 등록부](SOURCE_REGISTRY.md#2026-12-05-utc--정책뉴스-개발계정-실표본)에 있다. |
+| AI 준비 | 리비전별 Pending, 배치 요청·응답, 모델·전처리 버전, 멱등 키·재시도 규칙을 정의했다. 합성 시나리오에서 추론 서버 연결 없이 정제와 Pending 게시를 확인했다. 실제 GPU 호출, HTTP 장애 복귀, 임베딩·사건 ID는 미실행이다. [AI 계약 초안](../contracts/ai/embedding_v1.md) |
+| 산업표·환경 | 전국 2020년 실측 생산자가격 통합대분류 33×33·1,089셀 변환 및 직접·최대 2홉 거래 조회를 통합했다. Spark/PySpark 4.1.4, OpenJDK 17.0.21.1, Spark Python 3.12.16, Collector Python 3.14.7을 사용한다. 실수집 파일의 정기 수집·시간 근거, 운영 Linux AMD64 및 종단간 복구는 후속이다. |
+| 계측 시간 | 08:34:10~08:41:40 및 11:01:10~11:12:12 UTC의 착수·검증 구간은 약 **18분 32초**다. 직전 계측 36분 26초를 더하면 약 **54분 58초**다. 두 작업 사이의 대기와 미계측 이전 세션은 합산하지 않았다. |
+
+### 재현 명령과 학습
+
+```sh
+git merge-base --is-ancestor be0b6d1 main
+git merge-base --is-ancestor bfe3a74 main
+git merge-base --is-ancestor e80ca87 main
+docker compose -f infra/spark/compose.yaml config --quiet
+bash infra/spark/verify_silver.sh
+NABI_COLLECTOR_PYTHON=../bulnabang/collectors/.venv/bin/python bash infra/spark/verify_standalone.sh
+
+docker run --rm --network none --workdir /workspace \
+  --env PYTHONPATH=/workspace/collectors:/workspace \
+  --mount "type=bind,source=$PWD/collectors,target=/workspace/collectors,readonly" \
+  --mount "type=bind,source=$PWD/analysis,target=/workspace/analysis,readonly" \
+  --mount "type=bind,source=$PWD/tests,target=/workspace/tests,readonly" \
+  nabi-spark-dev:4.1.4 python -B -m pytest -q -rs -p no:cacheprovider collectors/tests tests
+```
+
+Bronze의 증분 발견은 Spark 파일 체크포인트에서 확인한다. 문서의 중복 여부는 배치 내 순위와 확정된 리비전의 Parquet 이력에서 판정한다. 확정 배치의 계보를 읽어 한 문서의 마지막 수집 관측을 복원한다. 외부 임베딩 API는 별도 소비자의 멱등 키와 영속 완료 상태를 사용하도록 설계했다. [코드와 재현 실습](../infra/spark/README.md#bronze--silver-운영-잡)
+
+실수집 검증은 macOS Spark 가상환경에서 `python -B -m jobs.streaming.bronze_to_silver`를 `--bronze-root .data/collector-validation/policy-news/bronze/v1 --dataset real --available-now` 및 별도 `--silver-root`, `--checkpoint-root`로 실행했다. 최신 검증 출력은 `.data/spark-dev/verify-real-silver.y5xpqB/`에 있다. 같은 시각에 수집된 과거 문서를 입력으로 써도 실제 게시·발생 시각과 시간대를 확보하기 전에는 이 자료로 과거 기준선을 만들 수 없다.
+
+### 현행 P0와 후속 작업
+
+| ID | 상태와 남은 증거 |
+|---|---|
+| P0-01 | Linux ARM64 Compose의 Master·Worker·Driver 연결과 UI 확인. Windows VMware Linux AMD64에서 핵심 서비스 health 미검증. |
+| P0-02 | 완료 증거 확보. 승인된 정책뉴스 실제 응답에서 신규 Bronze 11건 게시, 출처와 동일 수집 ID 재실행 기록 확인. |
+| P0-03 | ARM64 Standalone 운영 잡의 60초 트리거 두 차례 증분, 문서 중복 제거, 영속 체크포인트 확인. 운영 AMD64 및 장시간 연속 가동 미검증. |
+| P0-04 | 공식 산업표 변환과 최대 2홉 조회 완료. 실제 과거 기준선 및 사건·산업 매핑/Batch 연결 대기. |
+| P0-05 | 권리 차단과 영속 Pending 확인. 정책뉴스 임베딩 허용 범위와 실제 A5000 추론·문서 벡터·사건 ID 대기. |
+| P0-06 | 트렌드 점수·기준선 부족 표시 미구현. |
+| P0-07 | FAISS와 검색 근거 조회 미구현. |
+| P0-08 | 실데이터 FastAPI와 Gold 정합성 검증 미실행. |
+| P0-09 | 사건·시계열·산업 그래프 대시보드 미구현. |
+| P0-10 | Collector 복구와 ARM64 Silver의 게시·Spark 커밋 사이 장애 및 Driver 재시작 확인. 운영 VM 및 종단간 중복·누락 검증 대기. |
+
+`feat/spark-streaming`은 검토 후 로컬 병합 승인을 받는다. 다음 작업 브랜치는 `feat/ai-inference`다. 승인된 모델·장비 접근·런타임에서 추론 API와 재시도 검증을 진행하고, 정책뉴스 임베딩은 이용 범위가 확인된 뒤 연동한다. 과거 데이터의 시각 근거가 확보되면 `feat/spark-batch` 기준선 개발을 진행한다.
+
 ## 2026-12-05 UTC · 로컬 Spark Standalone
 
 | 항목 | 확인 결과 |
@@ -113,7 +166,7 @@ Git 확인은 `git switch main`, `git merge --ff-only docs/handoff-integration`,
 
 문서 작업의 읽기 및 Git 확인에는 `git status --short --branch`, `git rev-parse`, `git worktree list --porcelain`, `git check-ignore`, `git diff`를 사용했다. Python 표준 라이브러리 검사로 Markdown 15개와 로컬 링크·앵커 39개, 13개 작업 브랜치와 30시간 일정, 인계본과 동일한 D01~D32 및 P0 표 10개를 확인했다. 원본 인계본·기존 ADR·GDELT 기록 19개의 SHA-256을 변경 전후로 대조했다. 커밋 해시와 스테이징 검증 결과는 작업 보고와 Git 이력에서 확인한다.
 
-## P0 현황
+## 인계 통합 당시 P0 현황
 
 | ID | 상태 | 다음 증거 |
 |---|---|---|

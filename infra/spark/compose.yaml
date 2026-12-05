@@ -11,6 +11,12 @@ x-data: &data
   source: ${NABI_SPARK_DATA_DIR:-../../.data/spark-standalone}
   target: /nabi/data
 
+x-job-code: &job-code
+  type: bind
+  source: ../../jobs
+  target: /opt/nabi/jobs
+  read_only: true
+
 services:
   spark-master:
     <<: *runtime
@@ -41,6 +47,7 @@ services:
     hostname: spark-worker
     environment:
       SPARK_LOCAL_IP: spark-worker
+      PYTHONPATH: /opt/nabi
     depends_on:
       spark-master:
         condition: service_healthy
@@ -58,6 +65,7 @@ services:
       - spark://spark-master:7077
     volumes:
       - *data
+      - *job-code
     healthcheck:
       test:
         - CMD
@@ -76,12 +84,14 @@ services:
     hostname: spark-driver
     environment:
       SPARK_LOCAL_IP: spark-driver
+      PYTHONPATH: /opt/nabi
     depends_on:
       spark-worker:
         condition: service_healthy
     command: ["sleep", "infinity"]
     volumes:
       - *data
+      - *job-code
       - ./spark-defaults.conf:/opt/nabi/spark-defaults.conf:ro
       - ./standalone_smoke.py:/opt/nabi/standalone_smoke.py:ro
 

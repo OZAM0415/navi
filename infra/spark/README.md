@@ -1,6 +1,6 @@
 # 로컬 Spark 검증 환경
 
-PySpark 4.1.4 배포본은 Spark 4.1.4와 Py4J를 함께 사용한다. 검증 대상은 기존 Collector의 Bronze v1 Batch·Streaming 테스트다. 운영 Standalone과 영속 sink 복구는 별도 작업이다.
+PySpark 4.1.4 배포본은 Spark 4.1.4와 Py4J를 함께 사용한다. 이 문서의 명령으로 기존 Bronze v1 회귀 테스트, Compose Standalone, Bronze → Silver 운영 잡의 재시작을 각각 재현할 수 있다.
 
 ## macOS ARM64
 
@@ -73,4 +73,31 @@ docker compose -f infra/spark/compose.yaml stop
 3. 두 번째 Mock 파일을 게시하고 Master·Worker·Driver 컨테이너를 재시작한다. 같은 체크포인트로 새 파일 2건만 처리되는지 확인한다.
 4. 입력을 추가하지 않고 다시 제출해 입력 0건, 출력 4건을 확인한다. 실행별 로그, Parquet, 체크포인트는 호스트에 남는다.
 
-이 검증의 Parquet는 학습용 출력이다. 운영 Silver, 연속 실행과 문서 단위 중복 제거, Windows VMware의 Linux AMD64 운영 환경은 후속 검증에 해당한다.
+이 검증의 Parquet는 Standalone 구성 확인용이다. 실제 정제·문서 중복 제거의 재현 명령은 아래 운영 잡을 사용한다. Windows VMware의 Linux AMD64 환경은 후속 검증 대상이다.
+
+## Bronze → Silver 운영 잡
+
+이미 빌드한 이미지와 Compose 설정을 사용한다. 아래 예시에서 `/nabi/data/input/bronze/v1`은 호스트 저장 경로 아래의 Collector 게시 루트다. Worker와 Driver가 같은 위치에서 파일을 읽을 수 있어야 한다. 주기 실행은 60초마다 새 게시 파일을 확인한다. `--available-now`를 붙이면 제출할 때 가용한 파일을 처리하고 종료한다. 실데이터 기본 정제에는 추론 자격 증명이 필요하지 않다.
+
+```sh
+docker compose -f infra/spark/compose.yaml up -d --no-build --wait
+docker compose -f infra/spark/compose.yaml exec -T spark-driver spark-submit \
+  --properties-file /opt/nabi/spark-defaults.conf \
+  /opt/nabi/jobs/streaming/bronze_to_silver.py \
+  --bronze-root /nabi/data/input/bronze/v1 \
+  --silver-root /nabi/data/output/silver \
+  --checkpoint-root /nabi/data/checkpoints --dataset real
+```
+
+별도 합성 데이터에서 실제 운영 코드를 시험하려면 `bash infra/spark/verify_silver.sh`를 실행한다. 이 명령은 로컬 Compose의 Driver를 재시작하므로 해당 Driver에 실행 중인 작업이 없는 개발 환경에서 실행한다. 여러 파일 사이의 논리 중복, 타입 오류와 결측, 정정 파일, Silver 게시 후 Spark 커밋 전의 주입 장애를 재현한다. 체크포인트에 연결된 출력을 바꾸면 거절되고, 원래 출력으로 재개하고 새 입력 없이 다시 실행하면 확정 배치와 문서 수가 유지된다. `.data/spark-standalone/verify-silver.*/`에 배치 로그와 집계, 검증 JSON을 보존한다. [운영 데이터 계약](../../contracts/silver/bronze_to_silver_v1.md)
+
+| 학습 개념 | 코드와 관찰 지점 |
+|---|---|
+| DataFrame과 명시적 스키마 | `readStream.schema`로 JSONL 한 줄을 읽고 `decode_bronze`가 봉투의 실제 타입과 출처 규칙을 검사한다. 유효 행의 컬럼 타입도 고정한다. JSON 파서가 숫자를 문자열로 바꾸거나 실패 행을 버리는 경우를 피한다. |
+| 파일 Source와 Micro-batch | Collector가 게시한 `*.jsonl`을 Spark 파일 Source가 발견한다. `foreachBatch`는 그 구간의 DataFrame과 배치 번호를 Driver로 전달한다. 각 배치 안의 검증·정렬·쓰기 태스크는 Executor가 실행한다. |
+| Transformation, Action, Parquet | `select`, `where`, `join`은 변환 계획을 구성한다. `collect`와 `write.parquet`가 계획을 실행한다. 같은 배치의 검증 결과를 여러 출력이 공유하므로 해당 DataFrame을 일시 캐시한다. 확정 디렉터리가 문서·계보·격리·Pending·지표의 게시 단위다. |
+| Checkpoint와 멱등성 | Spark `offsets/`는 입력 진행 상황, `commits/`는 끝난 배치를 기록한다. 중단된 `foreachBatch`는 동일 배치 번호로 재실행될 수 있다. 잡은 원자적으로 게시한 배치를 찾으면 다시 쓰지 않는다. 검증에서 장애 직후 `commits/1`이 비어 있고 재개 뒤 생기는 것을 확인한다. |
+| Event time과 Watermark | 발생·게시·수집·처리 시각은 서로 다른 컬럼이다. Watermark는 이벤트 시간 지연을 고려해 스트리밍 상태 유지 범위를 정하는 수단이다. 실제 정책뉴스 시각과 지연을 확인한 뒤 적용 여부 및 분석 창을 정한다. 현행 잡에는 watermark가 없다. |
+| Stateful deduplication | Spark 체크포인트는 파일 발견 상태를, Silver의 Parquet 이력은 문서 리비전을 구분한다. 같은 배치 안에서는 `row_number`, 이전 배치와는 리비전 키 비교로 중복을 표시한다. Spark State Store의 시간 제한 중복 제거는 사용하지 않는다. 이력 스캔 비용은 표본 확대 시 측정한다. |
+| Medallion과 계보 | Bronze의 봉투와 원본을 보존하고 Silver에서 정제한다. 수집 ID·파일 URI·행 해시와 관측 시각으로 정제 행 및 중복을 원본까지 추적한다. 후속 Gold가 사건·산업·점수를 집계한다. |
+| 외부 AI 장애 복구 | Spark는 영속 Pending만 생성한다. 후속 소비자가 문서 리비전과 모델 설정을 포함한 멱등 키를 사용해 재시도하고, 결과의 영속 기록 뒤 완료를 표시한다. 실제 HTTP 장애와 결과 중복 방지 검증은 AI 연동 작업에 포함한다. [AI 계약 초안](../../contracts/ai/embedding_v1.md) |

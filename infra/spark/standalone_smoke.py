@@ -8,12 +8,7 @@ from pathlib import Path
 
 from pyspark.sql import DataFrame, SparkSession
 
-BRONZE_SCHEMA = (
-    "schema_version INT, source STRING, record_type STRING, source_record_id STRING, "
-    "collection_id STRING, target_region STRING, language STRING, event_region STRING, "
-    "event_time TIMESTAMP, published_at TIMESTAMP, collected_at TIMESTAMP, payload STRING, "
-    "ingest_date DATE"
-)
+from jobs.bronze_v1 import BRONZE_SCHEMA
 
 
 def executor_runtime(_: int) -> tuple[str, str]:
