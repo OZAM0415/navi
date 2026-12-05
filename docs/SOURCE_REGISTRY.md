@@ -5,7 +5,7 @@
 | 출처 | 현재 상태 | 확인 절차 |
 |---|---|---|
 | 정책브리핑 정책뉴스 | 첫 실출처 후보 승인. 이전 Bronze v1 11건을 확인했다. 공개 이용 조건 검토, 계정별 현재 승인·실응답·AI 이용 범위 미검증 | 실제 이용 승인·쿼터와 하루 요청 범위를 확인한다. 제1유형 표시 항목의 제목·링크·허용 메타데이터와 저장·임베딩·표시·갱신·삭제 조건을 대조한다. [API 안내](https://www.data.go.kr/data/15095335/openapi.do) · [저작권정책](https://www.korea.kr/guide/copyRight.do) |
-| 한국은행 2020년 실측표 | 생산자가격 통합대분류표 최초 검증 후보 승인. 공식 게시물·첨부 이름·이용 지침을 확인했다. 해당 XLSX의 이용 범위와 파일 내용은 미검증이다. | 공식 이용 조건 확인 후 파일·시트 구조, 기준 연도, 코드·상품/산업명, 거래 단위·방향을 대조한다. 공식 표의 중간거래 셀로 1~2홉 관계를 확인한다. [2020년 공식 게시물](https://www.bok.or.kr/portal/bbs/B0000501/view.do?menuNo=201264&nttId=10083834) |
+| 한국은행 2020년 실측표 | KOSIS에서 전국 생산자가격 통합대분류 XLSX를 확보하고 이용 조건, 12개 시트, 코드 33개, 단위, 거래 방향을 확인했다. | 사용 시 한국은행·KOSIS와 통계표를 밝히고 원천 수치의 의미를 보존한다. 실제 사건 연결과 Spark Batch 집계는 후속이다. [한국은행 공표](https://www.bok.or.kr/portal/bbs/B0000501/view.do?menuNo=201264&nttId=10083834) · [KOSIS 전국표](https://stat.kosis.kr/nsibsHtmlSvc/fileView/FileStbl/fileStblView.do?conn_path=E1&in_org_id=301&in_tbl_id=DT_301010_FILE2020&tab_yn=N) |
 | 한국은행 2024년 연장표 | 후속 비교 후보 | 2020 실측표와 분류·단위·가격 기준·편제 차이를 대조한다. [2024년 공식 게시물](https://www.bok.or.kr/portal/bbs/B0000501/view.do?menuNo=201264&nttId=11064895) |
 | GDELT GKG/Events | 대체 후보. 어댑터·실표본 미검증 | 권한 확인 후 소형 파일 하나로 버전·접근·한국 관련성·원천 시각·식별자·보존 범위를 확인한다. [공식 데이터 문서](https://gdeltproject.org/data.html) |
 | YouTube Data API·Reddit·기타 허용 커뮤니티 | 후속 후보 | 출처별 API/RSS 승인, 쿼터, 파생 지표·AI, 유지·갱신·삭제, 표본 편향 및 웹 접근 조건을 확인한다. [YouTube 개발자 정책](https://developers.google.com/youtube/terms/developer-policies) · [Reddit Data API 약관](https://redditinc.com/policies/data-api-terms) |
@@ -24,3 +24,16 @@
 - 이전 v1의 11건은 제1유형 표시를 저장하고 본문·편집자 필드를 제외했다. `ApproveDate` 11건 모두 UTC offset 표기가 없고 `event_time` 및 `published_at`은 비어 있었다. 공개 API 안내의 승인일 설명으로 정확한 시간대와 발생·게시 의미를 정할 수 없다. 신규 샘플에서 이 시간축을 검증하고 같은 날 반복 조회의 수집 구간 ID·문서 중복 처리를 설계한다. [개발 진행 장부](DEVELOPMENT_STATUS.md)
 - 한국은행 홈페이지는 제공 대상 공공데이터와 그 외 정보의 이용 경로를 구분하고 출처·가공 사실의 표기를 안내한다. ECOS는 한국은행 작성 통계의 출처 표기 조건과 사용·가공·재배포 범위를 안내한다. 공식 공표 목록과 통계 검색 경로는 확인했다. 보도자료에 첨부된 XLSX의 제공 대상 여부 또는 같은 2020년 표의 ECOS 다운로드 조건을 특정해 원본을 확보한다. 파일은 이번 단계에서 내려받지 않았다. [홈페이지 저작권방침](https://www.bok.or.kr/portal/main/contents.do?menuNo=200228) · [한국은행 공공데이터 제공 안내](https://www.bok.or.kr/portal/main/contents.do?menuNo=200668) · [ECOS 통계정보 이용지침](https://ecos.bok.or.kr/mobile/) · [한국은행 사전정보공표](https://www.bok.or.kr/portal/main/contents.do?menuNo=200672)
 - 한국은행의 공개 강의 자료 기준으로 투입산출표의 행은 상품의 배분처, 열은 해당 상품 생산에 들어간 중간투입과 부가가치를 나타낸다. 그래프에서는 중간거래 영역의 공급 측 코드에서 사용 측 코드로 방향을 두고, 2홉은 방향이 일치하는 두 관계를 연결한다. 실제 시트·단위·분류 코드 및 표 수치는 원본과 대조해야 한다. [한국은행 산업연관표 강의](https://www.bok.or.kr/portal/bbs/B0000217/view.do?menuNo=200144&nttId=10085618)
+
+## 2026-12-05 UTC · 정책뉴스 표본 검증 준비
+
+- 공개 상세 화면의 신청 조건은 개발·운영 단계 자동 승인, 개발계정 신청 가능 트래픽 1,000, 운영계정의 활용사례 등록을 통한 증량 신청이다. 자동승인은 서비스의 공개 심의 유형이다. 현재 계정의 활용 상태, 실제 일일 한도, 승인 용도, 운영 호출 주기는 마이페이지 활용신청 내역으로 확인한다. 작업 브라우저에서는 로그인 화면이 표시되어 계정 세부 범위를 확인하지 못했다. [정책뉴스 API 상세](https://www.data.go.kr/data/15095335/openapi.do)
+- 실표본은 이용 조건과 계정 범위를 확인한 뒤 기존 어댑터에서 하루치 한 요청을 시작점으로 삼는다. 기존 11건은 이전 사본에서 읽기 전용으로 보존하고, 신규 검증에는 이와 분리된 `.data/collector-validation/policy-news/`와 고유 수집 ID를 지정한다. 제1유형 확인, 허용 메타데이터와 화면 출처 표기, 요청·발행·수집·처리 시각 의미를 대조한다. 제목·메타데이터의 검색 임베딩과 보존·갱신 조건은 아직 확인되지 않았다. 인증키는 `NABI_POLICY_NEWS_SERVICE_KEY`, 공식 HTTPS 주소는 `NABI_POLICY_NEWS_END_POINT`로 준비하며 키는 로컬 환경변수 또는 권한 `600`인 `collectors/.env`로 주입한다.
+- 같은 날짜 반복 수집 후보는 공급자 조회일과 UTC 실행 구간을 조합한 수집 ID이다. 같은 구간 재시도는 같은 ID를 사용하고 새 구간에서만 하루치를 다시 조회한다. 문서 중복은 Spark에서 출처·원천 ID로 처리한다. API 응답의 시간대·페이지·조회일 의미, 빈 응답과 최신성, 허용 주기를 실제 표본에서 확인한다. 과거 범위는 `startDate/endDate`의 공개 계약만으로 확보 가능성을 단정하지 않는다. `ApproveDate` 의미와 시간대가 확인될 때까지 발생·게시 시각으로 매핑하거나 과거 기준선에 사용하지 않는다.
+
+## 2026-12-05 UTC · 한국은행 전국 2020년 표 원본 검증
+
+- KOSIS 이용지침은 통계자료의 활용과 재사용을 허용하며 출처 표기와 원천 수치·의미 보존을 요구한다. 출처는 한국은행 「산업연관표」, 전국 2020년 실측 생산자가격 통합대분류표, KOSIS, 참조일 2026-12-05로 기록한다. KOSIS의 2020년 **지역표** 항목은 비슷한 파일명을 쓰고 내부 행·열에 지역을 포함한다. 이 파일은 전국표 입력에서 제외했다. [KOSIS 이용지침](https://kosis.kr/serviceInfo/useGuide.do) · [전국 실측표](https://stat.kosis.kr/nsibsHtmlSvc/fileView/FileStbl/fileStblView.do?conn_path=E1&in_org_id=301&in_tbl_id=DT_301010_FILE2020&tab_yn=N) · [지역표](https://stat.kosis.kr/nsibsHtmlSvc/fileView/FileStbl/fileStblView.do?conn_path=E1&in_org_id=301&in_tbl_id=DT_301010_FILE20201&tab_yn=N)
+- 전국 표 원본은 `.data/industry-validation/bok-national-2020-producer-price-large-class.xlsx`에 있다. XLSX는 575,094바이트이며 SHA-256은 `52ead6419ade844a6db720885bf8ef9e8212f73b3459f9cb6174879a1c2b3858`이다. Python 표준 라이브러리 `zipfile` 및 `xml.etree.ElementTree`로 Excel을 열거나 수식을 실행하지 않고 시트와 셀을 확인했다. 12개 시트는 총·수입·국산 거래표, 투입·유발계수, 최종수요 유발액 등을 포함한다. 요약에는 `python3 -m zipfile -l <XLSX>`, 해시 재확인에는 `shasum -a 256 <XLSX>`를 사용한다.
+- `A표_총거래표(생산자)`의 기준 연도는 2020년, 가격은 생산자가격, 단위는 백만원이다. 상품분류 코드·이름은 행 A/B열과 열 헤더 5/6행에서 서로 일치한다. 중간거래 블록은 `C7:AI39`(33×33)이다. 행은 공급 상품, 열은 해당 상품을 사용하는 생산 부문이다. `AJ5=9090`과 `A40=9590` 등 합계·부가가치 영역은 거래 그래프에서 제외한다. 이 코드는 투입산출표의 상품분류이므로 별도 대조 없이 KSIC 산업 코드로 저장하지 않는다.
+- 직접 셀 검증 예시는 `E7`의 `A`(농림수산품) → `C01`(음식료품)과 `I9`의 `C01`(음식료품) → `C05`(화학제품)이다. 방향이 이어지는 두 간선을 2홉 경로로 조회할 수 있다. 거래 금액, 유발계수와 모델의 영향 가설은 서로 다른 데이터다. 실제 사건 매핑 또는 인과를 이 단계에서 검증하지 않았다.
