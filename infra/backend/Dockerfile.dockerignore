@@ -1,0 +1,12 @@
+**
+!api/*.py
+!ai/contract.py
+!ai/consumer.py
+!analysis/__init__.py
+!analysis/event_catalog.py
+!analysis/events.py
+!analysis/search_contract.py
+!analysis/search_query.py
+!analysis/search_store.py
+!analysis/vector_search.py
+!infra/backend/requirements.txt

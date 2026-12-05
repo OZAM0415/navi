@@ -1,0 +1,30 @@
+$kind: http-request
+url: '{{base_url}}/internal/v1/embeddings'
+name: Embed a batch
+order: 3000
+method: POST
+headers:
+  Authorization: 'Bearer {{synthetic_token}}'
+  Content-Type: application/json
+body:
+  type: json
+  content: |
+    {"schema_version":1,"model_id":"nabi/mock-embedding","model_revision":"mock-v1","preprocessing_version":"title-v1","dataset":"mock","items":[{"doc_id":"postman-doc","revision_id":"v1","embedding_key":"fcd63c7a975eafd40cb23d495c9083214c149880ffcc681967a87c6ad8636ceb","text":"합성 표제"},{"doc_id":"postman-doc","revision_id":"v2","embedding_key":"ebadcaa381e458b31e3bcaf300039eb6be9c3c0eeb7e68f2cb58e942d6209e1b","text":"갱신한 합성 표제"}]}
+scripts:
+  - type: afterResponse
+    language: text/javascript
+    code: |
+      pm.test("Two distinct document revisions in one Mock batch", () => {
+        pm.response.to.have.status(200);
+        const data = pm.response.json();
+        pm.expect(data.dataset).to.equal("mock");
+        pm.expect(data.dimension).to.equal(1024);
+        pm.expect(data.results.map(r => r.revision_id).sort()).to.eql(["v1", "v2"]);
+        for (const result of data.results) {
+          pm.expect(result.doc_id).to.equal("postman-doc");
+          pm.expect(result.status).to.equal("embedded");
+          pm.expect(result.vector).to.have.length(1024);
+          pm.expect(result.vector.every(Number.isFinite)).to.equal(true);
+          pm.expect(Math.hypot(...result.vector)).to.be.closeTo(1, 1e-6);
+        }
+      });

@@ -1,0 +1,44 @@
+name: nabi-backend
+
+services:
+  backend:
+    image: nabi-backend:0.1.0
+    build:
+      context: ../..
+      dockerfile: infra/backend/Dockerfile
+    init: true
+    user: "${NABI_API_UID:-1000}:${NABI_API_GID:-1000}"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    tmpfs: [/tmp]
+    restart: unless-stopped
+    environment:
+      NABI_API_SERVING_ROOT: /nabi/serving
+      NABI_API_SEARCH_ROOT: /nabi/search
+      NABI_API_REFRESH_SECONDS: ${NABI_API_REFRESH_SECONDS:-5}
+      NABI_API_AI_ORIGIN: ${NABI_API_AI_ORIGIN:-}
+      NABI_AI_TOKEN: ${NABI_AI_TOKEN:-}
+      NABI_API_AI_TIMEOUT: ${NABI_API_AI_TIMEOUT:-5}
+      NABI_API_CORS_ORIGINS: ${NABI_API_CORS_ORIGINS:-}
+    volumes:
+      - type: bind
+        source: ${NABI_SERVING_DATA:-../../.data/serving}
+        target: /nabi/serving
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: ${NABI_SEARCH_DATA:-../../.data/indexes}
+        target: /nabi/search
+        read_only: true
+        bind: {create_host_path: false}
+    ports:
+      - "${NABI_API_BIND_IP:-127.0.0.1}:${NABI_API_PORT:-18092}:8000"
+    healthcheck:
+      test: ["CMD", "python", "-c", "from urllib.request import urlopen; urlopen('http://127.0.0.1:8000/health', timeout=2).close()"]
+      interval: 5s
+      timeout: 3s
+      retries: 6
+    logging:
+      driver: json-file
+      options: {max-size: "10m", max-file: "3"}

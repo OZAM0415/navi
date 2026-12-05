@@ -1,29 +1,36 @@
-# API 및 UI 설계
+# API와 화면
 
-## API (Application Programming Interface)
-| Method | Path | 기능 |
+## FastAPI
+
+사용자 API 경로 접두어는 `/api/v1/`다. 프로세스 생존과 데이터 준비는 `/health`와 `/ready`에서 각각 확인한다. 클라이언트는 [실행에서 확인한 OpenAPI](../contracts/api/openapi.v1.json) 및 [HTTP 계약](../contracts/api/backend_v1.md)을 따른다.
+
+| Method / Path | 책임 | 단계 |
 |---|---|---|
-| GET | /api/v1/trends | 기간, 국가, 주제, 정렬, cursor 필터 |
-| GET | /api/v1/trends/{id} | 트렌드 지표 및 요약 |
-| GET | /api/v1/trends/{id}/timeline | 시간창별 관심도 및 기준선 |
-| GET | /api/v1/trends/{id}/sentiment | 출처별 감성 및 표본 수 |
-| GET | /api/v1/trends/{id}/graph?depth=2 | 영향 그래프, 최대 depth 3 |
-| GET | /api/v1/relations/{id}/evidence | 관계 근거 및 검증 상태 |
-| GET | /api/v1/nodes/{id}/neighbors | 연관 노드 확장 |
-| GET | /health | 서비스 상태 |
+| GET `/health` | 프로세스 생존 | P0 |
+| GET `/ready` | 조회 데이터 준비 상태와 활성 세대 | P0 |
+| GET `/api/v1/status` | 활성 세대, 데이터 없음·이전 세대, 산업·검색 가용성 | P0 |
+| GET `/api/v1/events` | 사건 목록, 기간과 기본 필터·정렬·페이지네이션 | P0 |
+| GET `/api/v1/events/{event_id}` | 사건, 점수 구성, 관련 문서·품질 | P0 |
+| GET `/api/v1/events/{event_id}/timeline` | 관측 창, 기준선, 건수 및 점수 | P0 |
+| GET `/api/v1/events/{event_id}/industries` | 산업 매핑 관련성과 근거, 공식 거래 노드·간선·경로 및 한도 | P0 |
+| GET `/api/v1/events/{event_id}/documents` | 현재 리비전과 출처·계보 근거 | P0 |
+| GET `/api/v1/trends` | 최신 창 점수·신뢰도·가중치로 정렬한 사건 목록 | P0 |
+| GET `/api/v1/industries` | 현행 산업 Gold의 공식 코드와 명칭 | P0 |
+| GET `/api/v1/sources` | 수집 확인, 기준선·권리 상태 | P0 |
+| POST `/api/v1/search` | 문서·사건 Top-K, 원천·사건·산업 필터 및 코사인 점수 | P0 |
+| POST `/api/v1/ask` | 근거 기반 질의와 출처·불확실성 | P1 후보 |
 
-응답은 UTC 시각, 스키마 버전, 데이터 최신 시각을 포함한다. 목록은 cursor 페이지네이션, 그래프는 노드 수 제한(초기 100개), 잘못된 입력은 400/422, 없는 리소스는 404로 처리한다.
+FastAPI는 승인된 Gold/서빙 JSON과 FAISS를 읽는다. 요청마다 `generation_id`를 고정하고 `as_of`·품질·stale 정보를 전달한다. 게시 세대가 불완전하면 이전 정상 세대로 복구하고 그 상태를 표시한다. 빈 결과, 잘못된 요청, 없는 ID, 데이터나 추론이 불가한 상태를 구분한다. 요청 길이·페이지 크기·top_k에 상한을 두고, 파일 경로는 사용자 입력으로 열지 않는다. 운영 조작은 승인된 CLI에서 수행한다. 같은 origin에서 Vue와 API를 제공하는 사설 HTTP 구성을 우선 검토한다.
 
-## 그래프 응답 예시 (가상)
-```json
-{"nodes":[{"id":"t1","type":"Trend","label":"폭염"},{"id":"i1","type":"Industry","label":"수처리"}],"edges":[{"id":"r1","source":"t1","target":"i1","type":"INCREASES_DEMAND","status":"hypothesis","mechanism":"수질 악화에 따른 수요 가능성","evidence_ids":[]}],"truncated":false}
-```
-실제 그래프에서는 중간 현상 노드를 유지한다.
+사건 목록·상세·시계열·트렌드·산업 그래프는 고정 Gold와 `event_id`를 공통으로 사용한다. `/api/v1/search`는 Serving manifest가 지정한 FAISS 게시본을 사용하며 `analysis.search_query.search_text`가 내부 AI API와 근거 조회를 연결한다. 임베딩 서비스 장애나 검색 준비 실패는 검색 경로에서 503으로 보고한다. API 클라이언트는 `dataset`, `stale`, 각 `generation`, `analysis_status`, `truncated`를 화면 상태와 연결한다. [검색 세대 계약](../contracts/search/faiss_v1.md) · [실제 HTTP 응답 예시](../contracts/api/examples)
 
-## 화면
-- 대시보드: 급상승 트렌드, 최초 감지 시각, 증가율, 출처 수, 기간·국가 필터.
-- 상세: 관심도와 기준선 그래프, 출처별 여론, 근거 기사 및 영상 링크.
-- 산업 그래프: 중앙 사건, 1~3단계 영향, 방향 화살표, 노드 클릭 확장, 확대/축소, 관계 상세 패널. 수혜 가능성 녹색, 피해 가능성 적색, 불확실 회색; 가설은 점선과 텍스트로 구분. 색만으로 의미를 전달하지 않는다.
-- 운영 화면: 마지막 수집 시각, 지연, 실패율, 처리량.
+## Vue 3
 
-Vue Flow를 우선 사용한다. 그래프 레이아웃은 계층형을 기본으로 하고 마인드맵형 배치를 추가할 수 있다. 로딩/빈 결과/오류/오래된 데이터 상태를 구현한다.
+Vue 3 Composition API와 TypeScript를 사용한다. ECharts와 Vue Flow는 버전 검증 후 선정할 시계열·그래프 후보 라이브러리이다.
+
+- **목록**은 사건, 절대 문서 수, 증가, 점수, 상태, 출처, 최신 시각과 품질을 표시한다. 기본 기간 필터와 의미 검색 결과에서 상세로 이동한다.
+- **상세**는 실제 시계열, 현재와 기준선, 점수 구성, 대표 문서, 출처·표본 한계를 표시한다. 시각은 UTC 원본과 KST 표시의 의미를 맞춘다.
+- **산업 그래프**는 1~2홉 방향·산업 코드·표 기준 연도·단위와 근거를 제공한다. 거래 관계·관측·추론·가설을 라벨로 구분한다.
+- **화면 상태**는 로딩·빈 결과·오류·오래된 데이터를 구분한다. 초기 갱신 30초를 목표로 중복 요청, 페이지 이동에 따른 취소, 타임아웃을 다룬다. Mock은 별도 개발 설정과 화면 표지를 사용한다.
+
+고급 필터, 사건 비교·이력, 북마크, 가중치 설정, RAG와 상세 운영·품질 화면은 P1이다. 사용자 계정, 회원가입, 외부 공개는 초기 범위 밖이다.

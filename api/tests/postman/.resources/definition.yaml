@@ -1,0 +1,4 @@
+$kind: collection
+name: NABI Backend local Serving checks
+variables:
+  base_url: 'http://127.0.0.1:18092'

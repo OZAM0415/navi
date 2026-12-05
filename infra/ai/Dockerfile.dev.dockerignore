@@ -1,0 +1,6 @@
+**
+!ai/
+!ai/*.py
+!infra/
+!infra/ai/
+!infra/ai/requirements-api.txt

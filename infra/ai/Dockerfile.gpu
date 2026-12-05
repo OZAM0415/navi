@@ -1,0 +1,15 @@
+FROM python:3.12.16-slim-bookworm
+
+ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 HF_HOME=/models/hf HF_HUB_DISABLE_TELEMETRY=1
+WORKDIR /app
+COPY infra/ai/requirements-api.txt infra/ai/requirements-model.txt /tmp/
+# The pinned CUDA-enabled wheel installs the user-space CUDA libraries.
+RUN python -m pip install --no-cache-dir --index-url https://download.pytorch.org/whl/cu128 torch==2.11.0+cu128 \
+    && python -m pip install --no-cache-dir -r /tmp/requirements-api.txt -r /tmp/requirements-model.txt \
+    && python -m pip check \
+    && mkdir -p /models/hf \
+    && chown 10001:10001 /models/hf
+COPY ai/ /app/ai/
+USER 10001:10001
+EXPOSE 8000
+CMD ["python", "-m", "uvicorn", "ai.service:create_app", "--factory", "--host", "0.0.0.0", "--port", "8000", "--workers", "1", "--no-access-log"]

@@ -1,0 +1,20 @@
+$kind: http-request
+url: '{{base_url}}/internal/v1/embeddings'
+name: Reject malformed input
+order: 4000
+method: POST
+headers:
+  Authorization: 'Bearer {{synthetic_token}}'
+  Content-Type: application/json
+body:
+  type: json
+  content: |
+    {
+scripts:
+  - type: afterResponse
+    language: text/javascript
+    code: |
+      pm.test("Malformed JSON returns a structured error", () => {
+        pm.response.to.have.status(400);
+        pm.expect(pm.response.json().error_code).to.equal("invalid_json");
+      });
