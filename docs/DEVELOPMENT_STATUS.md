@@ -60,6 +60,22 @@ docker run --rm --network none --workdir /workspace \
 
 다음은 승인된 웹 의존성을 쓰는 Mac Dev 컨테이너 검증과 개발자가 수행하는 A5000 점검·배포다. 정책뉴스 임베딩 권리와 모델 검증 후, `feat/event-detection`에서 사건 할당과 Silver 임베딩 소비를 연결한다. 실제 과거 시각 근거를 확보하면 `feat/spark-batch`를 이어간다.
 
+## 2026-12-05 UTC · 사건 할당과 카탈로그
+
+| 항목 | 검증 결과 |
+|---|---|
+| Git | `main`에 승인된 AI 커밋 `69c2d22`·`6b0c915`를 fast-forward했다. `test/ai-http-verification`의 `495b017`에 모델 로딩 상태 수정·HTTP 검증·배포 증거를 분리했다. `feat/event-detection`은 승인된 `main`의 `6b0c915`에서 분기했으며 사건 기능 커밋은 `1f4be2f` (`feat(events): assign documents and publish catalog generations`)다. |
+| AI 검증 요약 | Mac 전용 FastAPI 0.165.1·Uvicorn 0.52.4 설치 및 `pip check` 통과. AI 24개 통과, 기존 Skip 해소. Linux ARM64 Dev 이미지를 빌드해 컨테이너 기동·재시작 후 Mock 단일·배치를 확인했다. Postman 로컬 4개 assertion 통과. 운영 호스트의 RTX A5000 24,564 MiB와 Driver 595.91.07은 개발자 출력으로 확인했다. GPU 컨테이너가 CUDA 12.8로 실제 연산하는 증거는 대기 중이다. |
+| 사건 알고리즘 | 명시적 공간·리비전을 검증하고 코사인, 장소·주체·시각에 근거해 기존 사건을 잠정 할당한다. 미분류의 신규 후보와 centroid 갱신은 Batch만 맡는다. 반복 관측, 최신 리비전, 현재·이전 정상 세대, 동시 실행 중 스냅샷 고정을 검증했다. [카탈로그 계약](../contracts/events/catalog_v1.md) |
+| 합성 Fixture | 첫 Batch에서 사건 1개·할당 2개·미분류 1개, 다음 Batch에서 사건 2개·할당 4개·미분류 0개였다. 재실행에서 새 세대가 게시되지 않았고 기존 사건 ID를 유지했다. 임계값 0.8·0.85·24시간은 실험용이다. |
+| Spark 통합 | Linux ARM64 Spark에서 실제 Mock Dev API로 합성 임베딩 리비전 5개를 생성했다. Streaming에 모두 게시하고 Batch는 고유 문서 4개를 미분류로 남겼다. Silver에 검증된 장소·주체 ID가 아직 없다. 재실행의 `already_seen`은 5개였고 카탈로그 세대가 유지됐다. 네트워크 차단 별도 검증에서 실제 정책뉴스 Pending 11개의 권리 차단을 다시 확인했다. |
+| 회귀 | 기존 32개와 사건 22개가 Linux ARM64 Docker에서 **54개 통과**. 사건 22개는 Mac Python 3.12의 표준 라이브러리 경로와 기존 NumPy 2.5.5가 있는 Mac Python 3.14 환경에서 각각 통과했다. 분석용 신규 패키지 설치는 없다. |
+| 계측 시간 | 12:32:30~12:44:36 UTC 기준 약 12분 06초. 직전 계측 기록을 포함한 누계는 약 **1시간 24분 26초**다. |
+
+재현 명령은 [사건 Fixture 및 Spark 입력](EVENT_DETECTION.md)에 있다. 새 관측은 Streaming inbox에 불변 파일로 먼저 게시한다. Batch는 이전 카탈로그·최신 리비전·미분류 관측을 읽고 현재 포인터만 최종 단계에서 교체한다. 이 구조에서 포인터 교체 직전 장애와 재실행을 검증했다.
+
+P0-02는 실제 수집 증거를 확보했다. P0-01·03·10은 로컬 Compose·Silver·사건 카탈로그 및 HTTP 복구 근거가 있고 운영 AMD64와 종단간 검증이 남았다. P0-04는 공식 산업표 검증을 끝냈으며 실제 과거 기준선과 사건·산업 연결은 대기다. P0-05는 합성 사건 ID와 Mock 연동을 확인했으며 A5000 실추론·실제 벡터·사건 분류와 권리 확인은 미완료다. P0-06·07·08·09는 미구현이다. 두 작업 브랜치는 별도 승인 뒤 통합한다. 다음 분석 브랜치는 신뢰할 수 있는 발생·게시 시각과 과거 표본이 확보된 후 시작하는 `feat/spark-batch`다.
+
 ## 2026-12-05 UTC · 통합 병합과 Bronze → Silver
 
 | 항목 | 확인 결과 |

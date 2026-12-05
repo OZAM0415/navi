@@ -8,6 +8,11 @@ flowchart TD
   Stream --> Silver[Silver Parquet]
   Silver --> Pending[별도 Spark Pending 소비자]
   Pending <--> GPU[A5000 추론 API]
+  Pending --> EventStream[증분 사건 할당]
+  EventStream --> EventInbox[사건 관측 기록]
+  EventInbox --> EventBatch[Batch 후보 발견·중심 갱신]
+  EventBatch --> Catalog[사건 카탈로그 세대]
+  Catalog --> EventStream
   Silver --> Batch[Spark Batch]
   Table[한국은행 산업연관표] --> Batch
   Batch --> Gold[Gold Parquet]
@@ -30,6 +35,7 @@ flowchart TD
 - Collector는 기존 `staging/`에서 닫은 파일을 동일한 파일시스템의 `bronze/v1/`에 원자적으로 게시한다. 출처별 단일 작성자 규칙을 따른다. Spark는 게시된 경로만 읽고, Driver와 Executor에 같은 데이터 경로를 마운트한다.
 - Stream과 Batch는 서로 다른 출력 경로를 사용한다. 단일 게시자가 검증된 세대의 manifest를 원자적으로 교체한다. JSON·FAISS·ID 매핑은 동일 세대로 묶고 실패 시 이전 정상 세대를 유지한다.
 - 쿼리별 체크포인트를 영속화한다. `foreachBatch` 재실행은 배치 ID와 논리 데이터 키로 처리하고, 확정된 산출물 뒤에 완료 상태를 기록한다. 게시 전후 실패, 체크포인트 재개, 중복·누락을 검증한다. 한 호스트와 저장소 장애는 단일 장애점으로 남는다.
+- 사건 Streaming 작업은 완료 임베딩 관측을 증분 게시하고 한 세대의 카탈로그를 읽는다. 사건 Batch 단일 작성자는 새 카탈로그를 준비한 후 포인터를 교체한다. [사건 카탈로그 계약](../contracts/events/catalog_v1.md)
 - Backfill·Replay는 live와 입력, 출력, 배치 ID 범위, 체크포인트를 분리하고 검증 후 승인된 결과만 승격한다. 백업·복원은 출처 권리·보존 조건을 적용하고 이후 RTO/RPO까지 측정한다.
 
 ## 장비와 배포
