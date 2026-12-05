@@ -1,42 +1,49 @@
-# 시스템 아키텍처
-
-## 기술 선택 (초안)
-Python, Kafka, Spark Structured Streaming, Spark Batch, HDFS (Hadoop Distributed File System), Parquet, YARN (Yet Another Resource Negotiator), Airflow, Neo4j, PostgreSQL, FastAPI, Vue 3, Vue Flow, Prometheus/Grafana. 로컬 개발은 Spark local 및 단일 Kafka로 시작하고 분산 환경으로 확장한다. LLM (Large Language Model) 공급자는 미정이다.
+# 시스템 아키텍처와 운영 환경
 
 ```mermaid
 flowchart TD
- A[뉴스 / 유튜브 / 커뮤니티] --> B[Python Collectors]
- B --> C[Kafka raw topics]
- C --> D[Spark Structured Streaming]
- D --> E[HDFS Bronze]
- D --> F[HDFS Silver]
- F --> G[Window aggregation]
- H[Airflow historical ingestion] --> E
- E --> I[Spark Batch]
- I --> F
- I --> J[Historical baselines]
- J --> G
- G --> K[Trend events / Gold]
- K --> L[Async analysis worker]
- M[Industry reference data] --> N[Neo4j]
- N --> L
- L --> N
- L --> O[PostgreSQL serving tables]
- K --> O
- N --> P[FastAPI]
- O --> P
- P --> Q[Vue 3 / Vue Flow]
+  Source[승인된 원천] --> Collector[기존 Collector]
+  Collector --> Bronze[Bronze v1 JSONL]
+  Bronze --> Stream[Spark Structured Streaming]
+  Stream <--> GPU[A5000 추론 API]
+  Stream --> Silver[Silver Parquet]
+  Silver --> Batch[Spark Batch]
+  Table[한국은행 산업연관표] --> Batch
+  Batch --> Gold[Gold Parquet]
+  Stream --> Windows[증분 사건 집계]
+  Windows --> Snapshot[서빙 JSON 세대]
+  Gold --> Snapshot
+  Silver --> Index[FAISS와 문서 ID 매핑]
+  Snapshot --> API[FastAPI]
+  Index --> API
+  API --> UI[Vue]
 ```
 
-## 처리 원칙
-- Bronze 저장과 Silver 정제는 독립 스트리밍 쿼리로 구성 가능하며 각 쿼리에 별도 checkpoint를 둔다. Bronze는 재처리의 기준이다.
-- 배치와 스트리밍은 동일한 정제 함수와 스키마를 공유한다. 과거 재처리와 신규 적재의 경합은 날짜 범위 및 단일 작성자 정책으로 제어한다.
-- 외부 LLM 호출은 Spark UDF (User Defined Function) 안에서 수행하지 않는다. 트렌드 후보만 비동기 작업 큐로 전달한다.
-- Kafka 전달은 중복 가능성을 전제로 하고 저장소별 고유 키 및 upsert로 멱등성을 확보한다. 전체 시스템 exactly-once를 보장한다고 주장하지 않는다.
-- 스트리밍 기준선은 배치 산출물 버전을 고정하고 주기적으로 갱신한다. 늦게 도착한 데이터는 배치로 보정한다.
+- Collector는 원천 권리 검사, 수집, Bronze 게시와 완료 기록을 맡는다. Spark는 정제·격리·중복 제거, 사건 할당, 창 집계, 배치 기준선과 산업 연관을 맡는다.
+- 독립 GPU API는 버전이 지정된 배치 임베딩을 제공한다. Spark UDF에서 외부 추론을 호출하지 않는다. 요청 크기와 병렬도를 제한하고 장애 시 영속 pending을 남긴다. Collector 수집은 이어진다.
+- Parquet는 정제·임베딩·집계의 기준 원본이다. 서빙 JSON과 FAISS는 재생성 가능한 산출물이다. FastAPI는 세대 단위 조회·검색을 맡고 Vue는 시각화를 맡는다. 웹 요청에서 Spark 잡을 시작하지 않는다.
+- P0의 저장과 처리 기반은 단일 Linux VM의 파일 저장소와 Spark Standalone이다. 기존 Kafka/HDFS/YARN/Airflow/PostgreSQL/Neo4j 계획은 이전 설계로 기록한다. DuckDB/SQLite는 파일 조회에 필요성이 확인될 때 검토하며 장기 저장 고도화 후보는 MariaDB다. 전문 벡터 DB는 초기 범위에서 제외한다.
 
-## 저장소 역할
-HDFS: 원천·정제·집계 이력. PostgreSQL: 트렌드 및 API 조회용 데이터. Neo4j: 산업 관계 및 근거. Kafka: 전달 및 제한 기간 재생. Airflow: 배치 스케줄 및 의존성.
+## 게시와 복구
 
-## 운영
-수집 실패 재시도(지수 백오프), 호출 제한 준수, DLQ (Dead Letter Queue), checkpoint 복구, 데이터 지연·실패율 알림. 로컬과 클러스터 설정 분리. Spark UI로 stage/task/shuffle 및 처리량 비교.
+- Collector는 기존 `staging/`에서 닫은 파일을 동일한 파일시스템의 `bronze/v1/`에 원자적으로 게시한다. 출처별 단일 작성자 규칙을 따른다. Spark는 게시된 경로만 읽고, Driver와 Executor에 같은 데이터 경로를 마운트한다.
+- Stream과 Batch는 서로 다른 출력 경로를 사용한다. 단일 게시자가 검증된 세대의 manifest를 원자적으로 교체한다. JSON·FAISS·ID 매핑은 동일 세대로 묶고 실패 시 이전 정상 세대를 유지한다.
+- 쿼리별 체크포인트를 영속화한다. `foreachBatch` 재실행은 배치 ID와 논리 데이터 키로 처리하고, 확정된 산출물 뒤에 완료 상태를 기록한다. 게시 전후 실패, 체크포인트 재개, 중복·누락을 검증한다. 한 호스트와 저장소 장애는 단일 장애점으로 남는다.
+- Backfill·Replay는 live와 입력, 출력, 배치 ID 범위, 체크포인트를 분리하고 검증 후 승인된 결과만 승격한다. 백업·복원은 출처 권리·보존 조건을 적용하고 이후 RTO/RPO까지 측정한다.
+
+## 장비와 배포
+
+| 장비 | 역할과 확인 항목 |
+|---|---|
+| Windows i5 32GB / VMware Workstation | Linux VM의 Docker Compose에서 Spark Master·Worker·Driver, Collector, API·UI, 파일 저장소를 운영한다. vCPU·RAM·디스크와 가상 네트워크 방식은 현장 검증 후 정한다. |
+| Mac M4 24GB | 개발, Git, 로컬 테스트. ARM64와 Linux AMD64 이미지 차이를 확인한다. |
+| Mac M1 32GB | 후속 선택 Worker 및 장애 실험. |
+| RTX A5000 호스트 | 독립 추론 API. OS·드라이버·CUDA·PyTorch·VRAM·실제 추론을 확인한다. |
+
+- Windows의 기존 WireGuard와 VM의 왕복 경로, CIDR 및 `AllowedIPs`, 방화벽과 반환 경로를 확인한다. 학원 네트워크 정책과 접근 권한을 확인한 뒤 Bridged/NAT를 판단한다. VM 직접 WireGuard 연결은 별도 승인 후 검토한다. Windows·VMware·방화벽·WireGuard의 운영 설정 변경은 개발자 승인 대상이다.
+- 웹은 허용 장비의 LAN/WireGuard에서 HTTP로 제공한다. 인터넷 포트포워딩, 자체 로그인과 HTTPS는 초기 범위에서 제외한다. 동일 Compose 네트워크 서비스는 내부 포트를 우선 사용하며 Spark shuffle과 공유 파일 접근은 VM 내부에 둔다. GPU 요청은 사설 경로에서 배치 크기·타임아웃·전송량을 검증한다.
+- VM에서 시간 동기화, 볼륨·디스크, 재시작 정책을 확인한다. 개발·운영 프로필과 서비스별 의존성을 고정한다. Spark 진행 상태·Docker·시스템·GPU·데이터 품질을 우선 확인하며 상세 운영 화면과 Prometheus/Grafana는 후속이다.
+
+## 저장소 경계
+
+`collectors/`와 내부 개발 환경을 유지한다. 신규 작업은 `jobs/batch/`, `jobs/streaming/`, `analysis/`, `api/`, `web/`, `infra/`를 사용한다. 독립 추론 서비스의 경로 후보는 `ai/`이며 계약·테스트·벤치마크는 `contracts/`, `tests/`, `benchmarks/`에 둘 수 있다. 실제 데이터·체크포인트·가중치·VM 파일은 Git 관리 경로 밖에 둔다.

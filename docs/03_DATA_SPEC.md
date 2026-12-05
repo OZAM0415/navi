@@ -1,46 +1,39 @@
-# 데이터 수집 및 모델
+# 수집 및 데이터 계약
 
-## 수집 계획 (실제 접근 조건 확인 필요)
-| 출처 | 대상 | 초기 주기 | 방식 |
-|---|---|---|---|
-| GDELT GKG / Events | 글로벌 뉴스 메타데이터, 주제, URL | 15분 | 공개 파일 및 아카이브 |
-| YouTube Data API v3 | 영상 메타데이터, 조회수 스냅샷, 댓글 | 1시간 | 공식 API, 발견된 주제 중심 |
-| Reddit 또는 허용된 웹 커뮤니티 | 게시글 및 댓글 | 1시간 | 공식 API/RSS 우선 |
-| 한국은행 ECOS / OECD 산업연관표 | 산업 간 거래 관계 | 공표 시 | 파일/API |
-| 공식 환경·산업 통계 | 영향 검증 근거 | 공표 시 | 파일/API |
+## 원천과 수집 운영
 
-GDELT는 기사 전체 본문 제공을 전제로 하지 않는다. YouTube 검색은 쿼터를 고려하고 댓글은 대표 표본이 아님을 표시한다. 웹 크롤링은 약관·robots.txt·권한을 확인하고 우회하지 않는다. 원문 저장 범위와 보존 기간은 출처별 정책에 맞춘다.
+[출처 등록부](SOURCE_REGISTRY.md)에서 인증·쿼터, 요청 조건, 허용 필드, 저장·임베딩·표시 권리, 출처 표기, 갱신·삭제·보존을 확인한다. 실출처는 정책브리핑 정책뉴스를 우선 검증한다. 한국은행 산업연관표는 공식 산업 관계 데이터로 따로 관리한다. GDELT, 영상, 커뮤니티, 기타 공식 통계는 별도 출처 검토 후 연동한다.
 
-## 공통 문서 스키마
-| 필드 | 타입 | 설명 |
+수동 CLI로 실제 하루치 응답을 먼저 검증한다. 현행 CLI의 동일 `collection_id` 재시도는 완료 결과나 게시 파일을 재사용한다. 승인된 주기 수집에서는 동일 날짜의 새 실행 구간과 같은 구간의 재시도를 구분할 ID 정책이 필요하다. 날짜·타임존·페이지·빈 응답의 실제 동작을 확인해 cursor와 재시도 정책을 정한다. 실패한 요청의 cursor는 전진시키지 않는다. timeout, 제한된 backoff/jitter, Retry-After 및 쿼터 준수는 실제 출처 규칙 적용 후 검증한다.
+
+## 현행 Bronze v1
+
+[Collector Bronze v1 계약](../collectors/docs/initial-plan.md#bronze-v1)이 기준이다. Spark 입력은 `<data-dir>/bronze/v1/source=<source>/ingest_date=<UTC 날짜>/<collection_id>.jsonl`이고 `ingest_date`는 파티션이다. 기존 필드, 정수 `schema_version=1`, `source`, `collection_id`, JSON 문자열 `payload`, 파일 경로를 유지한다. 정책뉴스는 어댑터가 선별한 메타데이터를 payload로 저장한다. 기존 staging과 완료 기록은 각각 `<data-dir>/staging/`, `<data-dir>/state/v1/`에 있다.
+
+Spark가 게시된 v1을 명시적 스키마로 읽은 뒤 내부 모델로 변환한다. 내부 `source_id`는 v1의 `source`에 대응하고, `collection_id`는 안정적인 논리 수집 ID로 전달한다. 실행 시도 ID는 필요할 때 별도로 정의한다. URL은 허용된 payload에서 추출한다. payload 해시를 추가할 경우 대상은 보존된 UTF-8 문자열이다. 정책·생산자 버전은 실제 기록에서 확인하며 v1 과거 파일에 없는 값을 임의로 채우지 않는다. Mock은 명시적으로 분리된 경로와 메타데이터를 사용한다. Bronze 봉투·경로 변경 및 마이그레이션은 별도 승인이 필요하다.
+
+## 시간과 식별자
+
+- 사건 발생 시각 `event_time`, 콘텐츠 게시 시각 `published_at`, 수집 시각 `collected_at`, 처리 시각 `processed_at`을 구분한다. UTC로 저장하고 화면은 KST 표시를 지원한다. 출처 시각이 불명확하면 `null` 또는 근거가 명시된 대체 시각과 `event_time_basis`를 유지한다.
+- 정책뉴스의 `ApproveDate`는 원천 메타데이터로 보존한다. 실제 의미·시간대 검증과 시간축 계약 승인 이전에는 발생·게시 시각에 매핑하지 않는다. 과거 문서의 현재 수집 시각으로 과거 기준선을 만들지 않는다.
+- Bronze 파일 중복은 출처와 논리 수집 ID로 판단한다. Silver 문서의 논리 중복은 결정론적 `doc_id`로 판정한다. 원천 ID/허용 URL을 우선 검증하고, 문서 내용 해시와 교차 출처 유사 문서 관계는 계보를 유지한다. 수집 대상 지역과 실제 사건 지역, 언어를 구분한다.
+
+## 신규 내부 모델 후보
+
+아래는 승인된 방향을 구체화한 계약 후보이다. 필수 여부, 타입, 키 및 직렬화는 구현 전 합의한다. 스키마·처리·모델·카탈로그·채점 버전을 산출물에 기록한다.
+
+| 계층 | 산출물 | 필드와 의미 |
 |---|---|---|
-| document_id | string | source + source_id의 안정적 식별자 |
-| source / source_id | string | 플랫폼 및 원천 ID |
-| kind | enum | news, video, post, comment |
-| parent_id | nullable string | 댓글의 상위 문서 |
-| title / text | nullable string | 허용된 텍스트 |
-| url | nullable string | 근거 링크 |
-| published_at / collected_at | timestamp UTC | 발생 및 수집 시각 |
-| language | string | 언어 코드 또는 und |
-| country | nullable string | 근거가 있는 지역만 기록 |
-| country_basis | nullable string | 사건 위치/출처 위치 등 구분 |
-| content_hash | string | 정규화된 내용 해시 |
-| schema_version | integer | 스키마 버전 |
+| Silver | `documents` | `doc_id`, 원천 ID·링크·제목·허용 텍스트, 언어, 국가 코드와 근거, 발생/게시/수집/처리 시각, 시간 근거, 내용 해시, 원천 참조, 품질 플래그, Mock 표지 |
+| Silver | `embeddings` | `doc_id`, 모델·전처리 버전, 차원, 벡터, 정규화 여부, 생성 시각. NaN/Inf/영벡터 및 모델 세대 혼용을 검사 |
+| Silver | `event_assignments` | `doc_id`, `event_id`, 유사도·할당 방법·버전·시각, 카탈로그 버전, assigned/pending/rejected 및 이유 |
+| Gold | `events`, `event_windows` | 사건 ID·상태·대표 문서, 시간창별 고유 건수·출처 수·기준선 표본 수·점수 요소·버전·품질 상태 |
+| Gold | `industry_edges` | 산업 코드·분류 버전·기준 연도·방향·hop, 공식 표 거래량/가중치, 의미 유사도, 영향 가설과 근거 문서 ID |
+| Gold | `quality_runs` | 출처·run·시각·버전, 입력·출력·중복·격리·pending 건수 및 분모·신선도 |
+| 서빙·인덱스 | 세대 manifest | generation ID, 시각, 버전, 완전성, Mock 여부, JSON·FAISS·ID 매핑 경로. 요청은 한 세대를 사용 |
 
-engagement_snapshot: document_id, observed_at, views, likes, comment_count. 조회수 누적값을 반복 합산하지 않고 스냅샷 차이를 계산한다. 개인정보 식별자는 필요하지 않으면 저장하지 않는다.
+## 품질과 보존
 
-## Kafka topics
-raw.news.v1, raw.youtube.v1, raw.community.v1, trend.detected.v1, analysis.requested.v1, ingest.dlq.v1. 메시지 키는 document_id 또는 trend_id. payload 스키마와 호환성 테스트를 저장소에 포함한다.
+Python/Spark에서 필수 필드, 타입, ID·시간·근거 참조·산업 단위·벡터·점수 범위를 확인한다. 오류는 허용된 메타데이터와 이유만 격리하고, 정상·중복·격리·pending의 집계 정의와 분모를 기록한다. 등록되지 않은 권리 범위의 원문을 격리 디렉터리에도 저장하지 않는다.
 
-## Lake 모델
-- Bronze: source, ingest_date 기준 파티션, 원천 payload와 수집 메타데이터.
-- Silver: documents, engagement_snapshots, document_topics, sentiment_results. 날짜 기준 파티션, 작은 파일은 배치 압축.
-- Gold: topic_window_metrics, topic_baselines, trend_events, analysis_runs.
-
-## 그래프 모델
-노드: Trend, Phenomenon, Industry, Product, Evidence. 산업 ID는 분류 체계 및 버전과 연결한다.
-관계: CAUSES, INCREASES_DEMAND, DECREASES_DEMAND, SUPPLIES, EXPOSED_TO, SUPPORTED_BY.
-각 영향 관계는 relation_id, source_id, target_id, direction, mechanism, status(observed/hypothesis/rejected), evidence_ids, created_at, model_version을 가진다. 산업연관표의 거래 관계를 인과관계로 자동 변환하지 않는다. 근거가 없으면 hypothesis 상태로 표시한다.
-
-## 품질 규칙
-필수 ID·시간 검증, 원천별 중복 제거, 재전송 및 유사 기사 군집화, 결측값과 0 구분, 언어 미확인 처리, 지연 데이터 측정. 오류 레코드는 원인 코드와 함께 격리한다.
+Bronze 90일, Silver·임베딩 365일, Gold·중요 장애 이력 장기, 로그 30일을 기본으로 두며 출처 제한이 우선한다. 별도 아카이빙 계층은 두지 않는다. 만료·삭제 처리는 승인된 정책으로 상태 기록, 체크포인트, 파생물, 백업 및 인덱스 재생성 필요 여부를 함께 검증한다. 계약 변경은 호환성, 마이그레이션·재처리, 롤백, 테스트를 기록하고 승인받는다.

@@ -16,6 +16,8 @@ Spark 입력 루트는 `<data-dir>/bronze/v1/`이다. 파일은 `source=<source>
 
 Bronze의 파일 중복 기준은 출처와 `collection_id`다. 문서·스냅샷의 분석 목적 중복 제거는 후속 처리에서 한다. Spark는 [통합 테스트의 봉투 스키마](../tests/test_spark_bronze.py)를 사용하며, Batch와 Streaming은 별도 결과 경로를 사용한다. 스트리밍 체크포인트는 Bronze 밖에 둔다.
 
+[인계 통합 ADR](../../docs/adr/0002-handoff-integration.md)은 이 경로와 v1 봉투를 유지한다. Spark가 명시적 스키마로 기존 데이터를 읽고 [내부 모델](../../docs/03_DATA_SPEC.md)로 매핑한다. 신규 내부 필드의 세부 계약은 별도로 검토한다.
+
 ## 게시와 재실행
 
 출처별 단일 실행이 `<data-dir>/staging/`에 파일을 쓰고, 같은 파일시스템에서 검증된 완성 파일을 rename으로 게시한다. 완료 기록은 게시가 성공한 뒤 `<data-dir>/state/v1/`에 남긴다. 파일 게시 직후에 중단된 경우 재실행이 기존 파일을 찾아 완료 기록을 복구한다. 완료 ID를 다시 실행하면 기존 파일을 사용한다. 새로운 논리 수집에는 새 ID를 지정한다.

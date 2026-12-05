@@ -2,6 +2,8 @@
 
 대한민국 중심의 트렌드 분석에 필요한 원천 데이터를 수집하는 Python 프로젝트입니다. Mock 수집기와 정책브리핑 정책뉴스 수집기가 로컬 Bronze JSONL을 게시합니다. Spark가 Bronze를 읽어 후속 정제와 분석을 담당합니다.
 
+정책뉴스는 NABI의 첫 실출처 검증 후보입니다. 현재 checkout의 테스트·실수집 재현 상태는 [개발 진행 장부](../docs/DEVELOPMENT_STATUS.md)에, 출처 이용 조건과 실표본 검증 범위는 [출처 등록부](../docs/SOURCE_REGISTRY.md)에 기록합니다. 기존 Bronze v1 계약은 유지하고 Spark에서 내부 데이터 모델로 매핑합니다.
+
 ## Mock 수집 실행
 
 저장소 루트에서 아래 명령을 실행합니다. 가상환경이 이미 있으면 마지막 명령부터 실행하면 됩니다. Collector는 macOS와 Linux의 파일 잠금을 사용합니다.
