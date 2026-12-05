@@ -26,13 +26,15 @@
 | `docs/handoff-integration` | 기존 문서, D01~D32, 개발 규칙 통합 | 착수 승인 |
 | `chore/dev-environment` | 기존 경로 확인, 독립 환경 구성안, Git 제외 설정 | 문서 통합 병합 |
 | `feat/collector-validation` | 회귀 테스트와 실표본·반복 수집 확인 | 테스트 환경, 실제 호출 시 출처 승인 |
+| `feat/policy-news-history` | 예산이 정해진 과거 정책뉴스 조회와 완전성·권리 확인 | 승인된 공개 API 계정과 호출 범위 |
 | `feat/spark-standalone` | Compose와 Spark Standalone | 런타임 검증 및 운영 접근 |
 | `feat/ai-inference` | Mac에서 내부 임베딩 API·Pending 구현, Ubuntu에서 개발자가 A5000 검증 | Silver 병합·계약, GPU 검증 단계의 승인된 환경·모델 |
 | `feat/spark-streaming` | Bronze v1 → Silver 증분·체크포인트 | Bronze 호환 및 Spark 검증, GPU 계약 |
 | `feat/event-detection` | 사건 카탈로그, 발견과 할당 | Silver·임베딩 계약 |
 | `feat/spark-batch` | 과거 기준선과 사건 점수 | Silver·사건 데이터 |
 | `feat/industry-analysis` | 산업연관표 기반 관계 | 승인된 공식 표, 사건 입력 |
-| `feat/faiss-index` | 벡터·ID 매핑과 검색 | 임베딩 세대·차원 계약 |
+| `feat/event-industry-mapping` | 사건과 공식 상품분류의 관련성, 산업 Gold | 공식 거래 표, 사건 카탈로그와 추세 Gold |
+| `feat/faiss-index` | 벡터·ID 매핑과 검색 | 임베딩·Gold 세대 계약과 승인된 FAISS 의존성 |
 | `feat/backend-api` | 버전이 지정된 실제 데이터 조회 | 서빙 및 인덱스 세대 계약 |
 | `feat/frontend-dashboard` | Vue 대시보드와 산업 그래프 | 승인된 API 계약. 명시적 Mock 개발은 독립 가능 |
 | `test/mvp-integration` | 종단간·재시작·접근 검증 | 선행 기능과 승인된 운영 환경 |
