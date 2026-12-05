@@ -1,5 +1,49 @@
 # 개발 진행 장부
 
+## 2026-12-05 UTC · 개발 환경 확인과 Collector 회귀 검증
+
+| 항목 | 확인한 상태 |
+|---|---|
+| 브랜치 | 개발자 승인 후 `docs/handoff-integration`의 `89afd35`, `6537f4d`를 로컬 `main`에 fast-forward로 반영했다. 현재 작업은 `chore/dev-environment`, 기준 커밋 `6537f4d`이다. |
+| 현재와 이전 작업 사본 | 현재 루트는 `/Users/jmoh/Projects/navi`이며 reflog에 2026-12-05 15:34 KST clone 기록이 있다. 이전 사본은 형제 디렉터리 `../bulnabang`의 `feat/collector-policy-news`(`65b916b`)다. 두 저장소에 원래 main 커밋 `e8b01ba`가 존재한다. 설정된 origin은 호스트는 같고 저장소 경로는 다르다. |
+| 환경과 비밀 관리 | 이전 `collectors/.venv`의 ARM64 Python 3.14.7, pip 26.2.1, pytest 9.2.0을 확인했다. 원래 경로의 인터프리터로 현재 코드를 테스트했다. 이전 Collector의 권한 `600`인 `.env`에 필요한 두 변수명이 있다. 현재 사본에는 `.env`가 없으며 키 설정·복사는 수행하지 않았다. 템플릿과 루트 Git 제외 규칙을 추가했다. |
+| 기존 실데이터 | 이전 사본의 `collectors/.data/policy-news-live/bronze/v1/source=policy-news/ingest_date=2026-12-04/policy-news-2026-12-03.jsonl`에 Bronze v1 정책뉴스 11건이 있고 원천 ID 11개가 고유하다. 완료 기록의 건수와 파티션이 일치한다. 11건의 payload에 제1유형 표시가 있으며 본문·편집자 필드는 없었다. 이전 파일을 읽기 전용으로 확인했다. |
+| 원천 시각 | 기존 11건에 `ApproveDate`가 있었고 문자열에 UTC offset 표기는 없었다. 발생·게시 시각은 모두 `null`이었다. 공식 시간대와 발생·게시 시각과의 관계는 미검증이며 과거 기준선 산출에 적용하지 않았다. |
+| 테스트 | **27 통과 · 0 실패 · 2 skip · 0 미실행**. 두 Spark 테스트는 이전 가상환경에 PySpark가 없어 skip됐다. 독립 Mock 실행에서 Bronze v1 2건과 완료 기록을 확인했고 동일 ID 재호출은 `already_completed`를 반환했다. 파일 개수, SHA-256, 수정 시각이 일치했다. |
+| Spark | 로컬 Java 검색에서 런타임을 찾지 못했고 이전 환경에 PySpark와 Py4J가 없다. 로컬 Docker의 Spark 이미지 조회에서도 후보를 찾지 못했다. [런타임 후보](06_ROADMAP.md#spark-런타임-후보)를 문서화했다. |
+| 권리·산업표 | 공개 문서의 정책뉴스 제1유형·출처 표기를 확인했다. 계정별 현재 승인·쿼터, 제목 임베딩과 실제 API 응답은 미검증이다. 한국은행 2020년 표의 게시물과 공식 이용 지침을 확인했다. 보도자료 XLSX의 적용 조건과 파일 내부는 [출처 등록부](SOURCE_REGISTRY.md)에 남겼다. |
+
+### 재현한 명령과 동작 원리
+
+```sh
+# 현재 checkout의 collectors/에서 실행
+env -u NABI_POLICY_NEWS_END_POINT -u NABI_POLICY_NEWS_SERVICE_KEY \
+  -u NABI_DATA_DIR -u PYTEST_ADDOPTS -u PYTEST_PLUGINS -u PYTHONPATH \
+  PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 \
+  ../../bulnabang/collectors/.venv/bin/python -B -m pytest -q -rs -p no:cacheprovider tests
+```
+
+작업 사본과 인터프리터의 경로를 분리하면 Python은 현재 작업 디렉터리의 Collector 코드를 불러오고, pytest는 기존 가상환경에서 재사용한다. 회귀 테스트에서 쓰기 실패 시 staging 밖에 부분 파일이 생기지 않는지, Bronze 게시 후 완료 기록 쓰기 실패와 UTC 날짜 변경 시 기존 파일로 완료 기록을 복구하는지 확인했다. 독립 Mock 검증은 임시 데이터 경로에서 `python3 -B -m nabi_collector --source mock --collection-id dev-env-check --data-dir <임시 경로>`를 같은 ID로 두 번 실행했다.
+
+Git 확인은 `git switch main`, `git merge --ff-only docs/handoff-integration`, `git switch -c chore/dev-environment`, `git status`, `git reflog`, `git check-ignore`, `git diff --check`를 사용했다. Compose 검증, Spark JVM 실행, 실 API 재호출과 파일 다운로드는 수행하지 않았다.
+
+### P0 현황과 다음 작업
+
+| P0 | 이번 확인 이후 상태 |
+|---|---|
+| P0-01 | VM Compose 미구현 · 미검증 |
+| P0-02 | 기존 정책뉴스 실수집 파일·완료 기록 확인 · 현재 운영용 재수집과 권리 확인 대기 |
+| P0-03 | 기존 Spark 테스트 2개 skip · 증분 파이프라인 미구현 |
+| P0-04 | 후보 표와 구조 안내 확인 · 실제 과거 기준선과 공식 표 매핑 미구현 |
+| P0-05 | A5000 임베딩·분류 미구현 · 장비 미검증 |
+| P0-06 | 사건 점수 미구현 |
+| P0-07 | FAISS 미구현 |
+| P0-08 | 실데이터 API 미구현 |
+| P0-09 | Vue 대시보드 미구현 |
+| P0-10 | Collector 게시 후 복구 테스트 통과 · Spark/VM 재시작 미검증 |
+
+`chore/dev-environment`의 검증 및 병합 승인 이후 `feat/collector-validation`에서 정책뉴스 활용 상태와 실제 표본을 확인한다. 별도 승인된 Spark 런타임에서 읽기 테스트 2개를 재현하고 `feat/spark-standalone`으로 운영 구성을 검증한다. 운영 설정 변경은 별도 승인 대상이다.
+
 ## 2026-12-05 UTC · 인계 통합
 
 | 항목 | 확인한 상태 |
@@ -32,7 +76,7 @@
 | P0-09 | 미구현 | 실제 사건·시계열·산업 그래프와 근거 표시 |
 | P0-10 | 부분 구현 · 운영 미검증 | Collector 완료 복구와 별도로 VM/컨테이너 재시작·파이프라인 중복 및 누락 검증 |
 
-## 다음 작업
+### 당시 후속 계획
 
 1. `docs/handoff-integration`을 검토하고 개발자의 병합 승인을 받는다.
 2. 승인·병합 이후 `chore/dev-environment`에서 현재와 이전 프로젝트 경로·Git 관계, 가상환경과 데이터 위치, 키의 환경 주입 절차를 민감 정보 없이 확인한다. 기존 환경이 재사용 불가하면 공식 지원 및 아키텍처 근거를 갖춘 독립 런타임 후보를 제시한다.
