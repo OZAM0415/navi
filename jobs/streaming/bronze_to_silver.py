@@ -77,13 +77,18 @@ def batch_directories(target: Path) -> list[Path]:
     )
 
 
-def read_current_documents(session: SparkSession, target: Path) -> DataFrame:
+def read_current_documents(
+    session: SparkSession, target: Path, *, batches: list[Path] | None = None, observed_through: datetime | None = None,
+) -> DataFrame:
     """Resolve one current row per document from one listing of committed batches."""
-    batches = batch_directories(target)
+    if batches is None:
+        batches = batch_directories(target)
     if not batches:
         raise FileNotFoundError(f"No Silver batches published at {target}")
     documents = session.read.parquet(*(str(batch / "documents") for batch in batches))
     observations = session.read.parquet(*(str(batch / "lineage") for batch in batches))
+    if observed_through is not None:
+        observations = observations.where(F.col("collected_at") <= F.lit(observed_through))
     latest = Window.partitionBy("doc_id").orderBy(
         F.desc("collected_at"), F.desc("batch_id"), F.desc("bronze_file"), F.desc("bronze_sha256")
     )
