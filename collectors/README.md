@@ -22,6 +22,8 @@ python3 -m venv .venv
 
 공공데이터포털에서 정책뉴스 API 활용 승인을 받은 뒤, `collectors/.env`에 `NABI_POLICY_NEWS_END_POINT`와 `NABI_POLICY_NEWS_SERVICE_KEY`를 넣습니다. 파일 권한은 `600`으로 설정합니다. 같은 이름의 환경변수가 있으면 그 값이 우선합니다. 엔드포인트로는 `serviceKey` 쿼리가 붙기 전의 공식 HTTPS 주소를 사용합니다. [정책뉴스 API](https://www.data.go.kr/data/15095335/openapi.do)
 
+새 작업 사본에서는 [환경 변수 예시](.env.example)를 참고합니다. 승인된 계정의 활용 상태와 쿼터를 확인한 뒤 로컬 환경변수 또는 권한이 제한된 `.env`에 직접 설정합니다. API 키는 명령 인자와 Git 기록에 남기지 않습니다. 이전 수집 파일의 위치는 [개발 진행 장부](../docs/DEVELOPMENT_STATUS.md)에 기록합니다.
+
 `collectors/`에서 하루치 조회를 실행합니다. `--date`에는 API 조회 날짜를, `--collection-id`에는 해당 날짜를 식별할 안정적인 값을 지정합니다.
 
 ```sh

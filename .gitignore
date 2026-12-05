@@ -1,0 +1,40 @@
+# Local credentials and development environments
+.env
+.env.*
+!.env.example
+.venv/
+__pycache__/
+.pytest_cache/
+node_modules/
+/web/dist/
+
+# Local data, job state and generated artifacts
+/.data/
+/data/
+/artifacts/
+/checkpoints/
+/indexes/
+/logs/
+*.faiss
+*.ckpt
+*.gguf
+*.onnx
+*.pt
+*.pth
+*.safetensors
+pytorch_model*.bin
+*.log
+
+# VPN configuration and VM files
+/wireguard/
+privatekey
+*.key
+wg[0-9]*.conf
+/vm/
+*.vmwarevm/
+*.nvram
+*.vmdk
+*.vmem
+*.vmss
+*.vmsn
+*.vmx
