@@ -1,0 +1,68 @@
+name: nabi-ai
+
+x-common: &common
+  init: true
+  read_only: true
+  tmpfs: [/tmp]
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+  logging:
+    driver: json-file
+    options:
+      max-size: 10m
+      max-file: "3"
+  healthcheck:
+    test: ["CMD", "python", "-c", "from urllib.request import urlopen; urlopen('http://127.0.0.1:8000/ready', timeout=2).close()"]
+    interval: 10s
+    timeout: 3s
+    retries: 6
+
+services:
+  ai-dev:
+    <<: *common
+    profiles: [dev]
+    image: nabi-ai-dev:0.1.0
+    build:
+      context: ../..
+      dockerfile: infra/ai/Dockerfile.dev
+    environment:
+      NABI_AI_MODE: mock
+      NABI_AI_TOKEN: ${NABI_AI_TOKEN:?set NABI_AI_TOKEN}
+      NABI_AI_TIMEOUT_SECONDS: ${NABI_AI_TIMEOUT_SECONDS:-20}
+    ports:
+      - "127.0.0.1:${NABI_AI_DEV_PORT:-18090}:8000"
+
+  ai-gpu:
+    <<: *common
+    profiles: [gpu]
+    image: ${NABI_AI_GPU_IMAGE:-nabi-ai-gpu:0.1.0}
+    build:
+      context: ../..
+      dockerfile: infra/ai/Dockerfile.gpu
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "python", "-c", "from urllib.request import urlopen; urlopen('http://127.0.0.1:8000/ready', timeout=2).close()"]
+      interval: 10s
+      timeout: 3s
+      retries: 6
+      start_period: 120s
+    environment:
+      NABI_AI_MODE: cuda
+      NABI_AI_TOKEN: ${NABI_AI_TOKEN:?set NABI_AI_TOKEN}
+      NABI_AI_TIMEOUT_SECONDS: ${NABI_AI_TIMEOUT_SECONDS:-20}
+      HF_HUB_OFFLINE: "1"
+      NVIDIA_DRIVER_CAPABILITIES: compute,utility
+    ports:
+      - "${NABI_AI_BIND_IP:-127.0.0.1}:${NABI_AI_GPU_PORT:-18091}:8000"
+    volumes:
+      - ai-models:/models
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+
+volumes:
+  ai-models:

@@ -92,6 +92,7 @@ services:
     volumes:
       - *data
       - *job-code
+      - ../../ai:/opt/nabi/ai:ro
       - ./spark-defaults.conf:/opt/nabi/spark-defaults.conf:ro
       - ./standalone_smoke.py:/opt/nabi/standalone_smoke.py:ro
 

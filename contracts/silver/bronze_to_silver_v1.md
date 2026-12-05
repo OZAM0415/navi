@@ -27,7 +27,7 @@ Bronze Collector는 실행 ID에 따른 파일 재게시를 방지한다. Silver
 
 `<silver-root>/v1/<dataset>/batches/<batch_id>/`에 `documents/`, `lineage/`, `quarantine/`, `embedding_pending/` Parquet와 `metrics.json`이 함께 게시된다. 격리는 원천 참조·행 해시·사유·처리 시각을 보존한다. 잘못된 레코드의 원천은 Bronze에 유지하고, 정정한 입력은 기존 봉투를 덮어쓰지 않고 새 수집 ID의 Bronze 파일로 게시할 수 있다. 정책이 허용하는 과거 재생은 별도 출력·체크포인트 쌍으로 진행한다.
 
-지표는 전체 입력, 새 리비전, 중복 행, 격리 건수와 사유별 건수, 큐 레코드 수를 포함한다. `입력 = 새 리비전 + 중복 + 격리`이며 같은 batch의 Pending 수는 새 리비전 수와 같다. Pending의 권리 차단과 Mock 정책은 [AI 계약 초안](../ai/embedding_v1.md)에 정의한다.
+지표는 전체 입력, 새 리비전, 중복 행, 격리 건수와 사유별 건수, 큐 레코드 수를 포함한다. `입력 = 새 리비전 + 중복 + 격리`이며 같은 batch의 Pending 수는 새 리비전 수와 같다. Pending의 권리 차단과 Mock 정책은 [AI 계약 v1](../ai/embedding_v1.md)에 정의한다.
 
 체크포인트는 `<checkpoint-root>/silver-v1/<dataset>/`에 영속 저장한다. 배치는 Spark 쓰기가 모두 끝난 뒤 같은 파일시스템의 staging에서 한 번의 디렉터리 rename으로 게시한다. 출력과 체크포인트에 각각 단일 작성자 잠금을 적용한다. 체크포인트에는 출력 경로를, Silver에는 Spark 쿼리 ID·입력 URI·정제 버전을 기록한다. Spark가 같은 batch를 재요청하면 이미 게시된 batch를 재사용한다. 바인딩 불일치나 게시 배치 유실이 발견되면 실행을 중단한다. 이 규칙은 로컬 파일 게시와 재시작을 다룬다.
 
