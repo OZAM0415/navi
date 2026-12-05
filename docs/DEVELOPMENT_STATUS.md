@@ -76,6 +76,26 @@ Git 확인은 `git switch main`, `git merge --ff-only docs/handoff-integration`,
 
 `chore/dev-environment`의 검증 및 병합 승인 이후 `feat/collector-validation`에서 정책뉴스 활용 상태와 실제 표본을 확인한다. 별도 승인된 Spark 런타임에서 읽기 테스트 2개를 재현하고 `feat/spark-standalone`으로 운영 구성을 검증한다. 운영 설정 변경은 별도 승인 대상이다.
 
+## 2026-12-05 UTC · Collector 및 산업표 검증
+
+| 항목 | 확인 결과 |
+|---|---|
+| 브랜치 | `feat/collector-validation`, 기준 `b8a2d6a`. 로컬 Spark 구성 브랜치의 변경에 의존하지 않는다. |
+| 정책뉴스 회귀 | 이전 Python 3.14.7 환경에서 현재 코드의 `tests/test_policy_news.py`를 단독 실행했다. **12 통과 · 0 실패 · 0 skip**. 합성 XML 및 모의 HTTP 검증이다. |
+| 정책뉴스 실표본 | 기존 11건의 참조 위치와 신규 검증 경로를 분리했다. 포털 공개 조건을 확인했고 작업 브라우저에서 현재 계정의 승인 상태·쿼터는 확인하지 못했다. 실 API 호출, 새 Bronze 생성 및 Postman 실응답 검증은 미실행이다. 필드 의미·시간대·임베딩·보존 범위와 실제 과거 표본은 대기 상태다. |
+| 산업표 원본 | 이용지침을 확인한 KOSIS 전국 2020년 실측표에서 생산자가격 통합대분류 XLSX를 확보했다. 별도로 내려받은 지역표는 문서와 코드 헤더의 지역 차원으로 구분했다. 전국표의 시트 12개, 33개 상품분류, 백만원 단위, 행→열 방향과 직접 셀 예제를 확인했다. 신규 XLSX 라이브러리는 설치하지 않았다. [출처와 구조](SOURCE_REGISTRY.md) |
+| P0 | P0-02의 현재 계정·신규 Bronze 증거가 남아 있다. P0-04는 공식 표를 확보했고 실제 과거 기준선 및 사건-산업 연결·Batch 결과가 남아 있다. |
+
+정책뉴스 테스트는 `collectors/`에서 기존 가상환경의 `python -B -m pytest -q -rs -p no:cacheprovider tests/test_policy_news.py`로 재현한다. 산업표의 XLSX 패키지는 표준 ZIP으로 열고 `xl/workbook.xml`에서 시트 이름, `xl/worksheets/sheet1.xml`에서 셀과 공유 문자열 참조를 읽어 좌표를 대조했다. 원본 파일은 Git 제외 경로에 보관한다.
+
+### 정책뉴스 실수집 후속 · 2026-12-05 UTC
+
+`feat/collector-validation`의 기존 `919373b`를 보존하고 후속 기록을 추가했다. 개발자가 REST 자동승인 개발계정, 활용신청 승인 및 기간 2026-12-04~2028-12-04를 확인했다. Collector로 2026-12-04의 실응답을 한 차례 조회해 별도 Bronze v1 경로에 공공누리 제1유형 메타데이터 11건을 게시했다. 이전 표본과 원천 ID 중복은 0개이며, 같은 수집 ID 재실행에서 기존 파일을 재사용했다.
+
+**P0-02의 승인된 실출처·새 Bronze 증거를 확보했다.** `ApproveDate` 11건에 UTC offset 표시가 없어 게시·발생 시각 및 기준선에 사용하지 않았다. 임베딩 범위와 정기 수집의 실제 주기 검증은 남았다. [출처·경로·해시와 재실행 기록](SOURCE_REGISTRY.md#2026-12-05-utc--정책뉴스-개발계정-실표본)
+
+승인된 환경 활성화 후 `collectors/`에서 같은 경로·ID로 `python -B -m nabi_collector --source policy-news --date 2026-12-04 --collection-id policy-news-2026-12-04-approval-validation --data-dir ../.data/collector-validation/policy-news`를 실행하면 완료 기록을 재확인할 수 있다. 검증에서는 기존 권한 600 설정에서 환경 변수를 안전하게 주입했다. 실제 키·응답 원문은 로그나 Git에 남기지 않았다.
+
 ## 2026-12-05 UTC · 인계 통합
 
 | 항목 | 확인한 상태 |
