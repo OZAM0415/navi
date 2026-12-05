@@ -1,5 +1,20 @@
 # 개발 진행 장부
 
+## 2026-12-05 UTC · 로컬 Spark Standalone
+
+| 항목 | 확인 결과 |
+|---|---|
+| 작업 기준 | `chore/spark-dev-environment`의 `35d5c83`을 로컬 `main`에 fast-forward했다. `feat/spark-standalone`은 이 커밋에서 분기했다. `feat/collector-validation`의 `919373b`는 별도 이력으로 유지했다. 공통 기반 `b8a2d6a`에서 읽기 전용으로 병합을 미리 계산한 결과 문서의 편집 구간은 겹치지 않았다. |
+| 승인 버전 | Spark/PySpark 4.1.4, OpenJDK 17.0.21.1, Spark Python 3.12.16, Collector Python 3.14.7. macOS ARM64 로컬 검증과 Linux ARM64 Docker 검증을 완료했다. Windows VMware의 Linux AMD64 운영 환경은 미검증이다. |
+| Compose 설정 | Master·Worker가 등록되고 Driver가 client 모드로 제출했다. 작업을 실행한 Executor는 `spark-worker`, Driver/Executor Python은 모두 3.12.16, 세션 시간대는 UTC였다. Worker가 2 cores·1 GiB를 광고하고 Executor 1 core·512 MiB, Driver 768 MiB를 사용한다. |
+| 실측 | Batch 2건, 첫 Streaming 입력/출력 2/2건. 두 번째 파일 게시 및 컨테이너 재시작 후 입력 2건·누적 출력 4건. 같은 체크포인트로 다시 제출했을 때 입력 0건·출력 4건이었다. 두 수집 ID별 2건을 확인했고 커밋 기록이 호스트 볼륨에 남았다. 이 검증은 합성 Bronze에서 실행했다. |
+| UI·로그 | 기존 포트 충돌을 피하고 Spark 서비스 이름으로 바인딩했다. Master UI `http://127.0.0.1:18088/`에서 ALIVE Worker를 확인했다. Worker와 Driver 포트는 호스트에 게시하지 않는다. 로그 및 검증 산출물은 `.data/spark-standalone/verify.UZhen4/`에 기록했다. |
+| 회귀 | 승인된 Linux ARM64 이미지에서 **29 통과 · 0 실패 · 0 skip**을 재확인했다. 기존 Collector·Bronze v1 소스와 테스트는 유지했다. |
+| 수용 상태 | P0-01은 로컬 Spark 서비스까지, P0-03과 P0-10은 로컬 파일 증분·체크포인트 재개까지 확인했다. 운영 VM, 실제 서비스의 Silver 쓰기와 문서 수준 멱등 처리는 후속이다. 정책뉴스 계정 확인 대기는 개발자가 전달한 개발계정 승인 정보로 해소됐고, 하루치 별도 실표본은 Collector 작업에 기록한다. 한국은행 전국 2020년 표의 확보와 산업 입력 정규화는 별도 작업으로 관리한다. |
+| 시간 | 이번 지시 착수 07:50:17 UTC부터 Standalone 검증 및 회귀 재확인 08:15:20 UTC까지 **25분 03초** 경과했다. 이전 단계의 작업 시간은 일관되게 기록된 값이 없어 프로젝트 전체 누적과 구분한다. |
+
+다시 실행할 명령과 Master·Worker·Driver·Executor의 역할은 [Spark 검증 문서](../infra/spark/README.md#compose-standalone-검증)에 정리했다. 다음 작업은 `feat/spark-streaming`에서 Bronze v1 → Silver 내부 매핑을 구현하는 것이다. 선행 브랜치인 `feat/spark-standalone`의 병합은 별도 승인 대상이다.
+
 ## 2026-12-05 UTC · Spark 로컬 환경과 저장소 기준
 
 | 항목 | 확인 결과 |
@@ -27,7 +42,7 @@ P0-03의 로컬 Batch·Streaming 읽기와 증분 확인이 진전됐다. 운영
 | 기존 실데이터 | 이전 사본의 `collectors/.data/policy-news-live/bronze/v1/source=policy-news/ingest_date=2026-12-04/policy-news-2026-12-03.jsonl`에 Bronze v1 정책뉴스 11건이 있고 원천 ID 11개가 고유하다. 완료 기록의 건수와 파티션이 일치한다. 11건의 payload에 제1유형 표시가 있으며 본문·편집자 필드는 없었다. 이전 파일을 읽기 전용으로 확인했다. |
 | 원천 시각 | 기존 11건에 `ApproveDate`가 있었고 문자열에 UTC offset 표기는 없었다. 발생·게시 시각은 모두 `null`이었다. 공식 시간대와 발생·게시 시각과의 관계는 미검증이며 과거 기준선 산출에 적용하지 않았다. |
 | 테스트 | **27 통과 · 0 실패 · 2 skip · 0 미실행**. 두 Spark 테스트는 이전 가상환경에 PySpark가 없어 skip됐다. 독립 Mock 실행에서 Bronze v1 2건과 완료 기록을 확인했고 동일 ID 재호출은 `already_completed`를 반환했다. 파일 개수, SHA-256, 수정 시각이 일치했다. |
-| Spark | 로컬 Java 검색에서 런타임을 찾지 못했고 이전 환경에 PySpark와 Py4J가 없다. 로컬 Docker의 Spark 이미지 조회에서도 후보를 찾지 못했다. [런타임 후보](06_ROADMAP.md#spark-런타임-후보)를 문서화했다. |
+| Spark | 로컬 Java 검색에서 런타임을 찾지 못했고 이전 환경에 PySpark와 Py4J가 없다. 로컬 Docker의 Spark 이미지 조회에서도 후보를 찾지 못했다. 후보 검토 결과는 [런타임 기준](06_ROADMAP.md#spark-런타임-기준)에 연결했다. |
 | 권리·산업표 | 공개 문서의 정책뉴스 제1유형·출처 표기를 확인했다. 계정별 현재 승인·쿼터, 제목 임베딩과 실제 API 응답은 미검증이다. 한국은행 2020년 표의 게시물과 공식 이용 지침을 확인했다. 보도자료 XLSX의 적용 조건과 파일 내부는 [출처 등록부](SOURCE_REGISTRY.md)에 남겼다. |
 
 ### 재현한 명령과 동작 원리

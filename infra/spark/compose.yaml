@@ -1,0 +1,90 @@
+name: nabi-spark-standalone
+
+x-runtime: &runtime
+  image: nabi-spark-dev:4.1.4
+  build: .
+  init: true
+  networks: [spark-local]
+
+x-data: &data
+  type: bind
+  source: ${NABI_SPARK_DATA_DIR:-../../.data/spark-standalone}
+  target: /nabi/data
+
+services:
+  spark-master:
+    <<: *runtime
+    hostname: spark-master
+    environment:
+      SPARK_LOCAL_IP: spark-master
+    command:
+      - spark-class
+      - org.apache.spark.deploy.master.Master
+      - --host
+      - spark-master
+      - --port
+      - "7077"
+      - --webui-port
+      - "8080"
+    ports:
+      - target: 8080
+        published: "${NABI_SPARK_UI_PORT:-18088}"
+        host_ip: 127.0.0.1
+    healthcheck:
+      test: ["CMD", "python", "-c", "from urllib.request import urlopen; urlopen('http://spark-master:8080/json/', timeout=2).close()"]
+      interval: 3s
+      timeout: 3s
+      retries: 15
+
+  spark-worker:
+    <<: *runtime
+    hostname: spark-worker
+    environment:
+      SPARK_LOCAL_IP: spark-worker
+    depends_on:
+      spark-master:
+        condition: service_healthy
+    command:
+      - spark-class
+      - org.apache.spark.deploy.worker.Worker
+      - --host
+      - spark-worker
+      - --cores
+      - "${NABI_SPARK_WORKER_CORES:-2}"
+      - --memory
+      - "${NABI_SPARK_WORKER_MEMORY:-1g}"
+      - --work-dir
+      - /nabi/data/worker
+      - spark://spark-master:7077
+    volumes:
+      - *data
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - >-
+          import json; from urllib.request import urlopen;
+          status = json.load(urlopen('http://spark-master:8080/json/', timeout=2));
+          raise SystemExit(not any(w['host'] == 'spark-worker' and w['state'] == 'ALIVE' for w in status['workers']))
+      interval: 3s
+      timeout: 3s
+      retries: 15
+
+  spark-driver:
+    <<: *runtime
+    hostname: spark-driver
+    environment:
+      SPARK_LOCAL_IP: spark-driver
+    depends_on:
+      spark-worker:
+        condition: service_healthy
+    command: ["sleep", "infinity"]
+    volumes:
+      - *data
+      - ./spark-defaults.conf:/opt/nabi/spark-defaults.conf:ro
+      - ./standalone_smoke.py:/opt/nabi/standalone_smoke.py:ro
+
+networks:
+  spark-local:
+    driver: bridge

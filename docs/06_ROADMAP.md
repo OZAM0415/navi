@@ -43,11 +43,10 @@
 - Collector, Spark, AI, API는 독립 환경으로 관리한다. Collector의 기존 로컬 기준은 Python 3.14이며, Spark의 Python/Java는 Spark 릴리스의 공식 호환 범위와 local/Standalone 실행 결과로 정한다. A5000은 GPU 드라이버·CUDA·PyTorch와 모델을 실제 추론으로 확인한다. FAISS/NumPy는 API 대상 아키텍처에서 같은 패키지 조합으로 검증한다. Vue·ECharts·Vue Flow는 Node 지원 범위와 빌드 결과로 선정한다.
 - 호환성 후보 버전, 지원 근거, 실측 명령, 이미지 digest와 잠금 파일을 제안하고 실제 설치·신규 의존성은 승인 이후 적용한다. [PySpark 설치](https://spark.apache.org/docs/latest/api/python/getting_started/install.html) · [Spark Standalone](https://spark.apache.org/docs/latest/spark-standalone.html) · [PyTorch 설치](https://docs.pytorch.org/get-started/locally/) · [FAISS 설치](https://github.com/facebookresearch/faiss/blob/main/INSTALL.md)
 
-### Spark 런타임 후보
+### Spark 런타임 기준
 
-- **Spark/PySpark 4.1.4, OpenJDK 17, Python 3.12.** Spark 4.1.4의 공식 지원 범위는 Java 17/21과 Python 3.10 이상이다. 기존 Collector 테스트는 Python 3.11에 추가된 `datetime.UTC`를 사용하므로 Ubuntu 24.04의 Python 3.12가 포함된 독립 Spark 개발·운영 이미지를 제안한다. 기존 Collector 자체 환경은 재사용이 확인된 Python 3.14.7을 사용한다. [Spark 4.1.4 지원 범위](https://spark.apache.org/docs/4.1.4/) · [Ubuntu Python 버전](https://ubuntu.com/developers/docs/reference/availability/python/)
-- 공식 4.1.4 Java 17/Python 이미지의 AMD64·ARM64 정의를 확인했다. 이 이미지는 Jammy 기본 Python 3.10을 사용하므로 기존 Collector fixture를 함께 실행할 개발 이미지로는 Ubuntu 24.04 기반을 우선 검토한다. Spark 배포본의 서명·체크섬과 이미지 digest를 게이트에서 확인한다. 별도 PySpark 환경에는 `pyspark==4.1.4`와 검증용 pytest를 두고, 배포본에 이미 포함된 PySpark·Py4J는 같은 릴리스 조합을 사용한다. [Docker 공식 이미지 정의](https://github.com/docker-library/official-images/blob/master/library/spark) · [Spark 이미지 기반](https://github.com/apache/spark-docker/blob/master/4.1.4/scala2.13-java17-ubuntu/Dockerfile) · [PySpark 배포본](https://pypi.org/project/pyspark/4.1.4/)
-- 승인된 확인 순서는 로컬 ARM64의 Spark 테스트 2개 → Linux AMD64의 동일 테스트 → Compose Standalone의 Bronze 읽기·Parquet 쓰기·재시작이다. Driver와 Executor의 Python 버전과 동일 데이터 마운트를 확인한다. Python Standalone 작업은 VM 내부 Driver 컨테이너에서 `spark-submit --deploy-mode client`로 실행하는 구성을 먼저 검증한다. API·AI는 별도 환경을 유지하고 A5000 호스트의 드라이버와 CUDA를 실측한 후 모델 환경을 선택한다. [Spark 제출 모드](https://spark.apache.org/docs/4.1.4/submitting-applications.html)
+- **Spark/PySpark 4.1.4, OpenJDK 17.0.21.1, Spark Python 3.12.16, Collector Python 3.14.7**을 개발 기준으로 승인했다. macOS ARM64는 Temurin JDK, Linux ARM64 Docker는 Debian OpenJDK를 사용해 검증했다. Docker 이미지 빌드, 고정 의존성과 재현 명령은 [Spark 환경 문서](../infra/spark/README.md)에 기록한다. 기존 Collector 테스트에서 사용하는 `datetime.UTC`는 Python 3.11 이상에서 사용할 수 있다. [Spark 4.1.4 지원 범위](https://spark.apache.org/docs/4.1.4/)
+- Compose의 Driver와 Executor는 같은 Python 버전과 공유 데이터 마운트를 사용한다. Python Standalone은 VM 내부 Driver에서 `spark-submit --deploy-mode client`로 제출한다. macOS ARM64 및 Linux ARM64 Docker 결과와 Windows VMware Linux AMD64 운영 검증을 구분한다. API·AI 환경은 독립 관리하며 A5000 환경은 GPU 드라이버와 CUDA를 실측해 확정한다. [Spark 제출 모드](https://spark.apache.org/docs/4.1.4/submitting-applications.html)
 
 ## 검증과 학습
 
