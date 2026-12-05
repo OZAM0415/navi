@@ -35,6 +35,8 @@ macOS Python에 기본 CA가 없어 `tls_certificate_verification_failed`가 나
 
 API의 XML 응답에서 공공누리 제1유형으로 표시된 기사의 ID, 제목, 원문 링크, 승인일, 부처 코드, 이용 유형과 출처를 저장합니다. `ApproveDate`는 원천 메타데이터에 보존합니다. 원문 본문과 편집자 식별자는 저장 대상에서 제외하며, `published_at`은 실제 게시 시각을 확인할 수 있을 때만 기록합니다. 파일은 지정한 데이터 폴더 아래 `bronze/v1/source=policy-news/ingest_date=<UTC 수집 날짜>/`에 생성됩니다. 같은 수집 ID를 다시 실행하면 파일을 재사용합니다. [정책브리핑 저작권정책](https://www.korea.kr/guide/copyRight.do)
 
+승인된 과거 표본 조사는 `python -m nabi_collector.policy_news_history`를 사용합니다. `--data-dir`과 `--end-day`로 범위를 고정합니다. `--stage 1`은 단일 이틀과 범위·반복을 최대 4회 비교합니다. `--stage 2`는 같은 조사 원장의 검증 결과와 `--account-limit`·`--other-known-attempts`를 사용합니다. 각 요청 전에 호출을 기록하고, 불완전 응답·범위 불일치에서는 종료합니다. `source_reported_zero`는 원천 응답 상태로만 기록합니다. 기존 조사 결과와 중단 지점은 [출처 등록부](../docs/SOURCE_REGISTRY.md#2026-12-05-utc--승인된-정책뉴스-과거-조회)에 있습니다.
+
 ## 검증
 
 `collectors/`에서 실행합니다. 로컬 검증 기준은 Python 3.14이며, 개발 의존성 설치에는 pip 25.1 이상이 필요합니다.

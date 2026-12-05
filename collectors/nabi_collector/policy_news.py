@@ -21,6 +21,13 @@ class PolicyNewsError(RuntimeError):
     """A diagnostic code that can be logged without including an upstream response."""
 
 
+class IncompleteResponse(PolicyNewsError):
+    def __init__(self, declared_count: int, returned_count: int) -> None:
+        super().__init__("incomplete_response")
+        self.declared_count = declared_count
+        self.returned_count = returned_count
+
+
 class _NoRedirect(HTTPRedirectHandler):
     def redirect_request(self, *args: object, **kwargs: object) -> None:
         return None
@@ -31,7 +38,7 @@ class _NoDoctype(ET.TreeBuilder):
         raise PolicyNewsError("xml_doctype_disallowed")
 
 
-def _download(settings: PolicyNewsSettings, day: date) -> bytes:
+def _download(settings: PolicyNewsSettings, day: date, end_day: date | None = None) -> bytes:
     endpoint = urlsplit(settings.endpoint)
     if (
         endpoint.scheme != "https"
@@ -42,11 +49,13 @@ def _download(settings: PolicyNewsSettings, day: date) -> bytes:
     ):
         raise PolicyNewsError("invalid_endpoint")
 
-    date_parameter = day.strftime("%Y%m%d")
+    end = end_day or day
+    if end < day:
+        raise PolicyNewsError("invalid_date_range")
     query = urlencode({
         "serviceKey": unquote(settings.service_key),
-        "startDate": date_parameter,
-        "endDate": date_parameter,
+        "startDate": day.strftime("%Y%m%d"),
+        "endDate": end.strftime("%Y%m%d"),
     })
     request = Request(f"https://{HOST}{LIST_PATH}?{query}", headers={"Accept": "application/xml"})
     try:
@@ -68,7 +77,7 @@ def _download(settings: PolicyNewsSettings, day: date) -> bytes:
     return data
 
 
-def _records(data: bytes) -> Iterator[SourceRecord]:
+def _response_items(data: bytes) -> list[ET.Element]:
     try:
         root = ET.fromstring(data, parser=ET.XMLParser(target=_NoDoctype()))
     except ET.ParseError:
@@ -87,9 +96,11 @@ def _records(data: bytes) -> Iterator[SourceRecord]:
     if not count.isascii() or not count.isdecimal() or len(count) > 8:
         raise PolicyNewsError("invalid_total_count")
     if int(count) != len(items):
-        raise PolicyNewsError("incomplete_response")
+        raise IncompleteResponse(int(count), len(items))
+    return items
 
-    eligible_count = 0
+
+def _eligible_records(items: list[ET.Element]) -> Iterator[SourceRecord]:
     for item in items:
         if item.findtext("KoglType", "").strip() != "1":
             continue
@@ -108,7 +119,6 @@ def _records(data: bytes) -> Iterator[SourceRecord]:
             or any(key.casefold() == "servicekey" for key, _ in parse_qsl(link.query))
         ):
             raise PolicyNewsError("invalid_article_url")
-        eligible_count += 1
         yield SourceRecord(
             record_type="news",
             source_record_id=item_id,
@@ -116,8 +126,14 @@ def _records(data: bytes) -> Iterator[SourceRecord]:
             payload={**metadata, "KoglType": "1", "provider": "대한민국 정책브리핑"},
         )
 
-    if eligible_count == 0:
+
+def _records(data: bytes) -> Iterator[SourceRecord]:
+    records = _eligible_records(_response_items(data))
+    first = next(records, None)
+    if first is None:
         raise PolicyNewsError("no_eligible_articles")
+    yield first
+    yield from records
 
 
 class PolicyNewsCollector:
