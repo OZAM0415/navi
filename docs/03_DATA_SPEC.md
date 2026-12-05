@@ -27,7 +27,7 @@ Spark는 게시된 JSONL을 명시적 행 스키마로 읽고 [Bronze → Silver
 | Silver | `embeddings` | `doc_id`, 모델·전처리 버전, 차원, 벡터, 정규화 여부, 생성 시각. NaN/Inf/영벡터 및 모델 세대 혼용을 검사 |
 | Silver | `event_assignments` | `doc_id`, `event_id`, 유사도·할당 방법·버전·시각, 카탈로그 버전, assigned/pending/rejected 및 이유 |
 | Gold | `events`, `event_windows`, `event_window_sources` | 사건 ID·상태·대표 문서, 시간창별 고유 건수와 원천별 계수, 기준선 표본·점수·신뢰도·게시 세대. [Gold v1 계약](../contracts/gold/trends_v1.md) |
-| Gold | `industry_edges` | 산업 코드·분류 버전·기준 연도·방향·hop, 공식 표 거래량/가중치, 의미 유사도, 영향 가설과 근거 문서 ID |
+| Gold | `event_industries`, `industry_paths`, `industry_edges`, `industry_nodes` | 대표 문서 근거와 의미 점수, 방향별 1~2홉 경로, 공식 표의 거래액·단위·셀, 고유 산업 노드 및 참조 세대. [산업 Gold v1 계약](../contracts/industry/event_mapping_v1.md) |
 | Gold | `quality_runs` | 출처·run·시각·버전, 입력·출력·중복·격리·pending 건수 및 분모·신선도 |
 | 서빙·인덱스 | 세대 manifest | generation ID, 시각, 버전, 완전성, Mock 여부, JSON·FAISS·ID 매핑 경로. 요청은 한 세대를 사용 |
 

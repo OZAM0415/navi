@@ -34,7 +34,9 @@ docker info --format '{{json .Runtimes}}'
 
 Mac ARM64와 Ubuntu의 실제 CPU 아키텍처는 이미지와 wheel 선택을 결정한다. 서버가 AMD64이면 Mac에서 만들어진 ARM64 이미지 대신 서버에서 소스를 빌드한다. GPU 이름, 실제 VRAM과 Driver 버전은 이 점검 결과로 기록한다.
 
-2026-12-05 개발자 제공 결과에 따르면 운영 호스트는 Ubuntu 24.04.5 LTS, `x86_64`, 4 vCPU, RAM 7.7 GiB다. 루트 파일시스템은 65 GiB, `/data`는 449 GiB가 남아 있다. RTX A5000의 VRAM은 24,564 MiB이며 Driver 595.91.07, Docker 29.9.2, Compose 5.6.1, NVIDIA Container Toolkit 1.20.1이 확인됐다. `nvidia-smi`의 CUDA 13.2는 Driver의 지원 범위다. 595.91.07은 CUDA 12.8 GA에 대응하는 Linux Driver 570.26보다 최신이므로 NVIDIA 하위 호환성 조건에 해당한다. 컨테이너의 `torch.version.cuda`, 장치 가시성과 실제 Tensor 연산을 다음 단계에서 확인한다. Docker 저장소와 모델 볼륨이 어느 파일시스템에 놓이는지는 `docker info --format '{{.DockerRootDir}}'` 및 `df -h`에서 대조한다. [NVIDIA CUDA 하위 호환성](https://docs.nvidia.com/deploy/cuda-compatibility/latest/why-cuda-compatibility.html) · [CUDA 12.8 릴리스 노트](https://docs.nvidia.com/cuda/archive/12.8.0/cuda-toolkit-release-notes/index.html)
+개발자가 확인한 현재 운영 호스트는 Ubuntu 24.04.5 LTS, `x86_64` / Xen, 8 vCPU, 시스템 RAM 24GB다. RTX A5000의 VRAM은 24,564 MiB이며 Driver 595.91.07, Docker 29.9.2, Compose v5.6.1, NVIDIA Container Toolkit 1.20.1을 사용한다. 초기 4 vCPU·7.7 GiB 출력은 이전 점검 기록으로 보존한다. 현재 배포 시 Docker 저장소와 모델 볼륨의 여유 공간은 `docker info --format '{{.DockerRootDir}}'`와 `df -h`로 확인한다.
+
+기존 컨테이너에서 장치 사용과 LLM 실행은 개발자가 확인했다. `nvidia-smi`의 CUDA 13.2는 Driver의 지원 범위다. 595.91.07은 CUDA 12.8 GA에 대응하는 Linux Driver 570.26보다 최신이므로 NVIDIA 하위 호환성 조건에 해당한다. NABI 전용 BGE-M3 컨테이너 빌드, `torch.version.cuda`, 실제 Tensor 연산 및 임베딩은 이 가이드로 별도 검증한다. [NVIDIA CUDA 하위 호환성](https://docs.nvidia.com/deploy/cuda-compatibility/latest/why-cuda-compatibility.html) · [CUDA 12.8 릴리스 노트](https://docs.nvidia.com/cuda/archive/12.8.0/cuda-toolkit-release-notes/index.html)
 
 ## Ubuntu 설정 변경 절차
 

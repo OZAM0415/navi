@@ -34,6 +34,7 @@ flowchart TD
 
 - Collector는 기존 `staging/`에서 닫은 파일을 동일한 파일시스템의 `bronze/v1/`에 원자적으로 게시한다. 출처별 단일 작성자 규칙을 따른다. Spark는 게시된 경로만 읽고, Driver와 Executor에 같은 데이터 경로를 마운트한다.
 - Stream과 Batch는 서로 다른 출력 경로를 사용한다. 단일 게시자가 검증된 세대의 manifest를 원자적으로 교체한다. JSON·FAISS·ID 매핑은 동일 세대로 묶고 실패 시 이전 정상 세대를 유지한다.
+- 산업 Batch는 추세 Gold가 고정한 사건 카탈로그를 읽고, 관련성·거래 경로·간선·노드를 별도의 확정 세대로 게시한다. 조회 단계는 산업 결과를 참조 추세 `gold_generation` 및 `event_id`로 결합한다. [산업 Gold 계약](../contracts/industry/event_mapping_v1.md)
 - 쿼리별 체크포인트를 영속화한다. `foreachBatch` 재실행은 배치 ID와 논리 데이터 키로 처리하고, 확정된 산출물 뒤에 완료 상태를 기록한다. 게시 전후 실패, 체크포인트 재개, 중복·누락을 검증한다. 한 호스트와 저장소 장애는 단일 장애점으로 남는다.
 - 사건 Streaming 작업은 완료 임베딩 관측을 증분 게시하고 한 세대의 카탈로그를 읽는다. 사건 Batch 단일 작성자는 새 카탈로그를 준비한 후 포인터를 교체한다. [사건 카탈로그 계약](../contracts/events/catalog_v1.md)
 - Gold Batch는 확정 Silver 배치와 카탈로그 세대를 고정해 시간창·원천별 점수 근거를 묶는다. 세 Parquet 테이블의 쓰기가 끝나면 하나의 포인터를 교체한다. [Gold 데이터 계약](../contracts/gold/trends_v1.md)

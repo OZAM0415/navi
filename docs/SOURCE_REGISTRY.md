@@ -5,7 +5,7 @@
 | 출처 | 현재 상태 | 확인 절차 |
 |---|---|---|
 | 정책브리핑 정책뉴스 | 승인된 개발계정으로 하루치 요청을 실행했다. 신규 Bronze v1 제1유형 메타데이터 11건과 완료 기록을 확인했다. 이전 참고 표본 11건 및 Mock 경로는 분리되어 있다. | 출처 표기를 유지한다. 정기 수집 주기, 시각의 의미·시간대, 표제어 임베딩과 갱신·삭제 조건은 추가 검증한다. [API 안내](https://www.data.go.kr/data/15095335/openapi.do) · [저작권정책](https://www.korea.kr/guide/copyRight.do) |
-| 한국은행 2020년 실측표 | KOSIS에서 전국 생산자가격 통합대분류 XLSX를 확보하고 이용 조건, 12개 시트, 코드 33개, 단위, 거래 방향을 확인했다. | 사용 시 한국은행·KOSIS와 통계표를 밝히고 원천 수치의 의미를 보존한다. 실제 사건 연결과 Spark Batch 집계는 후속이다. [한국은행 공표](https://www.bok.or.kr/portal/bbs/B0000501/view.do?menuNo=201264&nttId=10083834) · [KOSIS 전국표](https://stat.kosis.kr/nsibsHtmlSvc/fileView/FileStbl/fileStblView.do?conn_path=E1&in_org_id=301&in_tbl_id=DT_301010_FILE2020&tab_yn=N) |
+| 한국은행 2020년 실측표 | KOSIS에서 전국 생산자가격 통합대분류 XLSX를 확보하고 이용 조건, 12개 시트, 코드 33개, 단위, 거래 방향을 확인했다. 합성 사건과 연결한 거래표를 Spark 산업 Gold로 게시했다. | 사용 시 한국은행·KOSIS와 통계표를 밝히고 원천 수치의 의미를 보존한다. 실제 사건의 의미 매핑은 별도 검증한다. [한국은행 공표](https://www.bok.or.kr/portal/bbs/B0000501/view.do?menuNo=201264&nttId=10083834) · [KOSIS 전국표](https://stat.kosis.kr/nsibsHtmlSvc/fileView/FileStbl/fileStblView.do?conn_path=E1&in_org_id=301&in_tbl_id=DT_301010_FILE2020&tab_yn=N) |
 | 한국은행 2024년 연장표 | 후속 비교 후보 | 2020 실측표와 분류·단위·가격 기준·편제 차이를 대조한다. [2024년 공식 게시물](https://www.bok.or.kr/portal/bbs/B0000501/view.do?menuNo=201264&nttId=11064895) |
 | GDELT GKG/Events | 대체 후보. 어댑터·실표본 미검증 | 권한 확인 후 소형 파일 하나로 버전·접근·한국 관련성·원천 시각·식별자·보존 범위를 확인한다. [공식 데이터 문서](https://gdeltproject.org/data.html) |
 | YouTube Data API·Reddit·기타 허용 커뮤니티 | 후속 후보 | 출처별 API/RSS 승인, 쿼터, 파생 지표·AI, 유지·갱신·삭제, 표본 편향 및 웹 접근 조건을 확인한다. [YouTube 개발자 정책](https://developers.google.com/youtube/terms/developer-policies) · [Reddit Data API 약관](https://redditinc.com/policies/data-api-terms) |
@@ -43,6 +43,7 @@
 - 전국 표 원본은 `.data/industry-validation/bok-national-2020-producer-price-large-class.xlsx`에 있다. XLSX는 575,094바이트이며 SHA-256은 `52ead6419ade844a6db720885bf8ef9e8212f73b3459f9cb6174879a1c2b3858`이다. Python 표준 라이브러리 `zipfile` 및 `xml.etree.ElementTree`로 Excel을 열거나 수식을 실행하지 않고 시트와 셀을 확인했다. 12개 시트는 총·수입·국산 거래표, 투입·유발계수, 최종수요 유발액 등을 포함한다. 요약에는 `python3 -m zipfile -l <XLSX>`, 해시 재확인에는 `shasum -a 256 <XLSX>`를 사용한다.
 - `A표_총거래표(생산자)`의 기준 연도는 2020년, 가격은 생산자가격, 단위는 백만원이다. 상품분류 코드·이름은 행 A/B열과 열 헤더 5/6행에서 서로 일치한다. 중간거래 블록은 `C7:AI39`(33×33)이다. 행은 공급 상품, 열은 해당 상품을 사용하는 생산 부문이다. `AJ5=9090`과 `A40=9590` 등 합계·부가가치 영역은 거래 그래프에서 제외한다. 이 코드는 투입산출표의 상품분류이므로 별도 대조 없이 KSIC 산업 코드로 저장하지 않는다.
 - 직접 셀 검증 예시는 `E7`의 `A`(농림수산품) → `C01`(음식료품)과 `I9`의 `C01`(음식료품) → `C05`(화학제품)이다. 방향이 이어지는 두 간선을 2홉 경로로 조회할 수 있다. 거래 금액, 유발계수와 모델의 영향 가설은 서로 다른 데이터다. 실제 사건 매핑 또는 인과를 이 단계에서 검증하지 않았다.
+- 후속 산업 Batch에서 같은 실측 원본으로 노드 33개, 방향별 경로 3,932개, 고유 간선 1,024개를 게시하고 전 간선의 코드·셀·거래액·단위를 원본과 대조했다. 음수 9건을 보존했다. `A`와 `C01`을 선택한 의미 매핑은 합성 프로파일을 사용했다. 거래 관계의 기준연도는 2020년이며 사건의 영향 방향·규모는 추론하지 않는다. [검증과 재현](EVENT_INDUSTRY.md)
 
 ## 2026-12-05 UTC · 사건 근거와 과거 구간 조사
 
