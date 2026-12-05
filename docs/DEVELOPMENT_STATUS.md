@@ -1,5 +1,36 @@
 # 개발 진행 장부
 
+## 2026-12-05 UTC · FAISS·정책뉴스 진단 병합과 사용자 Backend
+
+| 항목 | 실행 결과 |
+|---|---|
+| Git | `faa9d63`에서 `8137d1e`·`feae443`을 fast-forward했다. 정책뉴스 진단 `94ef3e3`은 이력을 보존한 병합 `0ee3955`로 반영했다. `feat/backend-api`의 기준은 `0ee3955`, 기능 커밋은 `458f502` (`feat(api): serve versioned analytics and semantic search`)다. |
+| 전체 회귀 | 병합 직후 Docker 75·Mac AI 24·FAISS 17로 **고유 116개 통과**. 최종 Backend HTTP 18개를 포함해 고유 134개가 통과했다. Linux ARM64 Docker의 실제 HTTP와 Postman 저장 요청 5개·assertion 5개도 통과했다. 기존 FastAPI의 OpenTelemetry import에서 사용 중단 예정 경고 1건을 관찰했다. 자동 원격 텔레메트리는 비활성화했다. |
+| 주요 복구 재현 | Silver Driver 재시작 이후 고유 문서 4·리비전 5·격리 5 및 ID 보존을 확인했다. Gold 부분 Parquet 쓰기 실패 후 정상 세대 유지, 산업 Gold 33노드·1,024간선·3,932경로와 동일 세대 재사용, FAISS 체크섬 손상·부분 게시 후 재구축을 검증했다. `.data/spark-standalone/verify-silver.i0wIa5/`, `.data/backend-gold.I7XNLe/`, `.data/backend-industry.NMWT2g/`에 실행 결과가 있다. |
+| 실행 환경 | Backend 전용 CPython 3.12.16, FastAPI 0.165.1, Uvicorn 0.52.4, FAISS CPU 1.14.3, NumPy 2.5.2. 필수 전이 의존성은 잠금 목록에 있다. Mac과 Linux ARM64 이미지 `nabi-backend:0.1.0`에서 `pip check` 통과. Collector·Spark·AI 실행 환경은 독립적으로 유지했다. [실행 절차](../infra/backend/README.md) |
+| Serving 세대 | Spark가 최신 Silver, 사건 카탈로그, 트렌드 Gold, 산업 Gold와 정확히 참조가 일치하는 FAISS 게시를 고정해 JSONL·manifest로 게시했다. `b47cfa7d…`의 합성 HTTP 증거에는 창 건수 1→2, 기준선 부족 시 `null`, 실제 BOK `A → C01`의 `E7`·38,265,702백만원과 그래프 제한, 검색의 `b/v2` 근거가 있다. 로더는 체크섬·세대·권리·그래프 연결을 검증한다. |
+| 동시성·장애 | 새 세대가 활성화되는 동안 이미 시작한 검색 응답은 이전 세대·제목·세대 헤더를 유지했다. 부분 게시·세대 불일치·FAISS 권리 불일치·체크섬 손상을 거절하고 이전 정상 상태로 읽었다. Docker 재시작 후 같은 분석 세대를 사용했고, Mock AI 중지 때 사건·트렌드·산업·Ready는 200, 검색은 `semantic_embedding_unavailable` 503이었다. |
+| API 및 실측 | 12개 경로의 OpenAPI, 공통 세대 헤더, 페이지네이션·정렬·필터와 오류, 프런트엔드용 실제 응답 예시를 기록했다. Linux ARM64 Docker 순차 각 40회 기준 일반 조회 p50/p95 **1.316/2.406ms**, Mock AI 포함 의미 검색 **2.672/3.888ms**다. `.data/backend-e2e.JExGeB/http-final/` 및 `postman-final.txt`에 원래 결과가 있다. [OpenAPI](../contracts/api/openapi.v1.json) · [응답 예시](../contracts/api/examples) |
+| 실제 입력 대기 | 정책뉴스 실호출 원장은 4+16회로 그대로다. 승인 최대 34회 중 14회 잔여. 정책뉴스 `insufficient_baseline`·`blocked_source_rights`, 11월 24일 응답 불일치 미해결을 유지한다. RTX A5000 운영 서버 및 Linux AMD64 VM의 NABI 실제 운영 검증은 남아 있다. |
+| 누적 시간 | 16:45 UTC부터 약 24분 계측했다. 이전 누계 약 2시간 42분을 포함해 약 **3시간 06분**이다. |
+
+### P0 현황
+
+| ID | 상태 |
+|---|---|
+| P0-01 | 로컬 Linux ARM64 Spark·Backend·Mock AI Compose 확인. 운영 AMD64 VM 검증 대기. |
+| P0-02 | 정책뉴스 승인 실수집 증거 확보. 추가 호출은 제공기관 확인 대기. |
+| P0-03 | 로컬 Silver 증분·재시작·입력 없는 재실행과 문서 ID 보존 확인. |
+| P0-04 | 실측 거래표의 방향·근거를 Backend까지 연결했다. 실제 과거 기준선과 BGE-M3 산업 매핑 검증 대기. |
+| P0-05 | NABI 전용 A5000 임베딩, 실제 사건 분류 및 자료 권리 확인 대기. |
+| P0-06 | 합성 트렌드 점수와 결측·기준선 상태를 API에 제공했다. 실제 트렌드 산출 대기. |
+| P0-07 | 합성 FAISS 검색의 세대·정확 순위·권리 필터·근거와 재구축을 확인했다. 실제 검색 검증 대기. |
+| P0-08 | 합성 Gold·산업·FAISS를 사용자 API로 검증했다. 승인된 실제 분석 데이터 연동 대기. |
+| P0-09 | Vue가 사용할 경로·OpenAPI·응답 예시를 마련했다. Vue 구현 대기. |
+| P0-10 | Silver·Gold·FAISS·Backend의 로컬 복구와 장애 격리를 확인했다. 운영 환경 종단간 복구 대기. |
+
+`feat/backend-api`의 로컬 병합을 검토한다. 다음은 `feat/frontend-dashboard`에서 승인된 Vue·ECharts·Vue Flow 의존성으로 사건 목록·시계열·산업 그래프·근거 검색을 연결하는 작업이다. [Backend 실행과 운영](../infra/backend/README.md)
+
 ## 2026-12-05 UTC · 정책뉴스·산업 매핑 병합과 FAISS 정확 검색
 
 | 항목 | 검증 결과 |

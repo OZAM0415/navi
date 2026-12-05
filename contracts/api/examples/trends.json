@@ -1,0 +1,67 @@
+{
+  "dataset": "mock",
+  "serving_generation": "b47cfa7d4281fb99fc6bdf02715e0d975a025024fbfae45848453c98167d14b1",
+  "gold_generation": "3260206d589baefd53426304ae3c2b92aa671b752a2f36c031b215ae4ba44921",
+  "catalog_generation": "70ae74dc9cf4c892ad32ec65d03a9dd9ecaf0c04a91c2f32411df4af475c72ce",
+  "silver_snapshot": "22181ce9a800c23b186c052374e801056bebba8b8cce18c447a5a62a636eccb2",
+  "industry_generation": "edb8a8a35c4971929f4aa6c4efeb8f65ff2997bfac62405fe2ecf6a3b613f515",
+  "search_generation": "fd53edc5d4475e1ea716375cfd20e7494a694a412012c5cb4a5fb99391b46fab",
+  "analysis_as_of": "2026-12-05T12:05:00Z",
+  "scoring_version": "trend-v1",
+  "time_basis": "event_time",
+  "stale": false,
+  "data": {
+    "items": [
+      {
+        "event_id": "evt-fa7367381af59ec66d73a56ba17e3197d9bc56de133fb6f9410de8520d3c2c2c",
+        "title": "합성 정책 문서 a",
+        "status": "emerging",
+        "representative_doc_id": "a",
+        "representative_revision_id": "v1",
+        "first_observed_at": "2026-12-05T10:15:00Z",
+        "last_observed_at": "2026-12-05T11:50:00Z",
+        "document_count": 3,
+        "catalog_document_count": 4,
+        "sources": [
+          "mock-a",
+          "mock-b"
+        ],
+        "latest_window": {
+          "event_id": "evt-fa7367381af59ec66d73a56ba17e3197d9bc56de133fb6f9410de8520d3c2c2c",
+          "event_window_id": "ceb131fa6a4036cf51b0a77ca58bed9c29b61cac637e6b57de646e69c52ced33",
+          "window_start": "2026-12-05T11:00:00Z",
+          "window_end": "2026-12-05T12:00:00Z",
+          "document_count": 2,
+          "source_count": 2,
+          "covered_sources": 2,
+          "source_cohort_size": 2,
+          "coverage_complete": true,
+          "baseline_status": "available",
+          "baseline_mean": 1.0,
+          "baseline_total_documents": 1,
+          "baseline_windows_observed": 1,
+          "volume_score": 0.23804628387473528,
+          "growth_score": 0.5238095238095238,
+          "growth_raw_ratio": 1.0,
+          "diversity_score": 1.0,
+          "persistence_score": 1.0,
+          "recency_score": 0.6666666666666666,
+          "confidence": 0.130435,
+          "analysis_status": "scored",
+          "trend_score": 54.283756
+        },
+        "analysis_status": "scored",
+        "weights": {
+          "diversity": 0.15,
+          "growth": 0.25,
+          "persistence": 0.1,
+          "recency": 0.1,
+          "volume": 0.4
+        }
+      }
+    ],
+    "limit": 1,
+    "offset": 0,
+    "total": 1
+  }
+}

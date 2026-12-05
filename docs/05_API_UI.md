@@ -2,22 +2,27 @@
 
 ## FastAPI
 
-P0의 클라이언트 경로 접두어는 `/api/v1/`로 관리한다. 아래 요청·응답과 자원 경로는 계약 승인 전 후보이다. `/health`는 서비스 및 데이터 준비 상태를 보고하는 후보 경로다.
+사용자 API 경로 접두어는 `/api/v1/`다. 프로세스 생존과 데이터 준비는 `/health`와 `/ready`에서 각각 확인한다. 클라이언트는 [실행에서 확인한 OpenAPI](../contracts/api/openapi.v1.json) 및 [HTTP 계약](../contracts/api/backend_v1.md)을 따른다.
 
 | Method / Path | 책임 | 단계 |
 |---|---|---|
-| GET `/health` | 프로세스·데이터 상태, 민감 설정 제외 | P0 |
+| GET `/health` | 프로세스 생존 | P0 |
+| GET `/ready` | 조회 데이터 준비 상태와 활성 세대 | P0 |
+| GET `/api/v1/status` | 활성 세대, 데이터 없음·이전 세대, 산업·검색 가용성 | P0 |
 | GET `/api/v1/events` | 사건 목록, 기간과 기본 필터·정렬·페이지네이션 | P0 |
 | GET `/api/v1/events/{event_id}` | 사건, 점수 구성, 관련 문서·품질 | P0 |
 | GET `/api/v1/events/{event_id}/timeline` | 관측 창, 기준선, 건수 및 점수 | P0 |
-| GET `/api/v1/events/{event_id}/industries` | 산업 코드·노드·관계 방향·연도·단위·근거·가설 | P0 |
-| POST `/api/v1/search` | 질의, top_k, 필터 후보와 문서·사건 검색 결과 | P0 |
-| GET `/api/v1/status` | 집계 세대, 출처 신선도·지연·품질 상세 | P1 후보 |
+| GET `/api/v1/events/{event_id}/industries` | 산업 매핑 관련성과 근거, 공식 거래 노드·간선·경로 및 한도 | P0 |
+| GET `/api/v1/events/{event_id}/documents` | 현재 리비전과 출처·계보 근거 | P0 |
+| GET `/api/v1/trends` | 최신 창 점수·신뢰도·가중치로 정렬한 사건 목록 | P0 |
+| GET `/api/v1/industries` | 현행 산업 Gold의 공식 코드와 명칭 | P0 |
+| GET `/api/v1/sources` | 수집 확인, 기준선·권리 상태 | P0 |
+| POST `/api/v1/search` | 문서·사건 Top-K, 원천·사건·산업 필터 및 코사인 점수 | P0 |
 | POST `/api/v1/ask` | 근거 기반 질의와 출처·불확실성 | P1 후보 |
 
 FastAPI는 승인된 Gold/서빙 JSON과 FAISS를 읽는다. 요청마다 `generation_id`를 고정하고 `as_of`·품질·stale 정보를 전달한다. 게시 세대가 불완전하면 이전 정상 세대로 복구하고 그 상태를 표시한다. 빈 결과, 잘못된 요청, 없는 ID, 데이터나 추론이 불가한 상태를 구분한다. 요청 길이·페이지 크기·top_k에 상한을 두고, 파일 경로는 사용자 입력으로 열지 않는다. 운영 조작은 승인된 CLI에서 수행한다. 같은 origin에서 Vue와 API를 제공하는 사설 HTTP 구성을 우선 검토한다.
 
-`feat/backend-api`는 서비스 상태·사건 목록/상세·시계열·트렌드 근거·산업 매핑과 그래프에서 고정 Gold와 `event_id`를 공통으로 사용한다. `/api/v1/search`는 `analysis.search_store.load_current`에서 동일 세대의 검색 스냅샷을 읽고 `analysis.search_query.search_text`로 내부 AI API, FAISS, 근거 메타데이터를 연결할 수 있다. 임베딩 서비스 장애나 검색 세대 준비 실패는 검색 경로에서 사용 불가로 반환하고 사건·트렌드·산업 조회는 Gold를 계속 제공한다. 각 응답의 출처·세대·데이터 부족 또는 미검증 상태는 계약 승인 시 확정한다. [검색 세대 계약](../contracts/search/faiss_v1.md)
+사건 목록·상세·시계열·트렌드·산업 그래프는 고정 Gold와 `event_id`를 공통으로 사용한다. `/api/v1/search`는 Serving manifest가 지정한 FAISS 게시본을 사용하며 `analysis.search_query.search_text`가 내부 AI API와 근거 조회를 연결한다. 임베딩 서비스 장애나 검색 준비 실패는 검색 경로에서 503으로 보고한다. API 클라이언트는 `dataset`, `stale`, 각 `generation`, `analysis_status`, `truncated`를 화면 상태와 연결한다. [검색 세대 계약](../contracts/search/faiss_v1.md) · [실제 HTTP 응답 예시](../contracts/api/examples)
 
 ## Vue 3
 

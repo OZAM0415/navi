@@ -1,0 +1,337 @@
+{
+  "dataset": "mock",
+  "serving_generation": "b47cfa7d4281fb99fc6bdf02715e0d975a025024fbfae45848453c98167d14b1",
+  "gold_generation": "3260206d589baefd53426304ae3c2b92aa671b752a2f36c031b215ae4ba44921",
+  "catalog_generation": "70ae74dc9cf4c892ad32ec65d03a9dd9ecaf0c04a91c2f32411df4af475c72ce",
+  "silver_snapshot": "22181ce9a800c23b186c052374e801056bebba8b8cce18c447a5a62a636eccb2",
+  "industry_generation": "edb8a8a35c4971929f4aa6c4efeb8f65ff2997bfac62405fe2ecf6a3b613f515",
+  "search_generation": "fd53edc5d4475e1ea716375cfd20e7494a694a412012c5cb4a5fb99391b46fab",
+  "analysis_as_of": "2026-12-05T12:05:00Z",
+  "scoring_version": "trend-v1",
+  "time_basis": "event_time",
+  "stale": false,
+  "data": {
+    "mappings": [
+      {
+        "publisher": "한국은행",
+        "distributor": "KOSIS",
+        "source_url": "https://stat.kosis.kr/nsibsHtmlSvc/fileView/FileStbl/fileStblView.do?conn_path=E1&in_org_id=301&in_tbl_id=DT_301010_FILE2020&tab_yn=N",
+        "source_sha256": "52ead6419ade844a6db720885bf8ef9e8212f73b3459f9cb6174879a1c2b3858",
+        "reference_year": 2020,
+        "price_basis": "producer_price",
+        "unit": "million_KRW",
+        "sheet": "A표_총거래표(생산자)",
+        "classification": "BOK_2020_NATIONAL_PRODUCT_LARGE_CLASS",
+        "limitations": [
+          "bok_2020_structure",
+          "intermediate_transactions_at_producer_prices",
+          "semantic_relevance_only",
+          "no_causal_effect_estimate"
+        ],
+        "event_id": "evt-fa7367381af59ec66d73a56ba17e3197d9bc56de133fb6f9410de8520d3c2c2c",
+        "mapping_status": "mapped",
+        "mapping_algorithm_version": "event-industry-cosine-v1",
+        "industry_code": "A",
+        "industry_name": "농림수산품",
+        "relevance_score": 1.0,
+        "rank": 1,
+        "doc_id": "a",
+        "revision_id": "v1",
+        "description": "농림수산품 합성 설명",
+        "description_ref": "fixture:A",
+        "profile_count": 3,
+        "official_product_count": 33
+      },
+      {
+        "publisher": "한국은행",
+        "distributor": "KOSIS",
+        "source_url": "https://stat.kosis.kr/nsibsHtmlSvc/fileView/FileStbl/fileStblView.do?conn_path=E1&in_org_id=301&in_tbl_id=DT_301010_FILE2020&tab_yn=N",
+        "source_sha256": "52ead6419ade844a6db720885bf8ef9e8212f73b3459f9cb6174879a1c2b3858",
+        "reference_year": 2020,
+        "price_basis": "producer_price",
+        "unit": "million_KRW",
+        "sheet": "A표_총거래표(생산자)",
+        "classification": "BOK_2020_NATIONAL_PRODUCT_LARGE_CLASS",
+        "limitations": [
+          "bok_2020_structure",
+          "intermediate_transactions_at_producer_prices",
+          "semantic_relevance_only",
+          "no_causal_effect_estimate"
+        ],
+        "event_id": "evt-fa7367381af59ec66d73a56ba17e3197d9bc56de133fb6f9410de8520d3c2c2c",
+        "mapping_status": "mapped",
+        "mapping_algorithm_version": "event-industry-cosine-v1",
+        "industry_code": "C01",
+        "industry_name": "음식료품",
+        "relevance_score": 0.8,
+        "rank": 2,
+        "doc_id": "a",
+        "revision_id": "v1",
+        "description": "음식료품 합성 설명",
+        "description_ref": "fixture:C01",
+        "profile_count": 3,
+        "official_product_count": 33
+      }
+    ],
+    "nodes": [
+      {
+        "publisher": "한국은행",
+        "distributor": "KOSIS",
+        "source_url": "https://stat.kosis.kr/nsibsHtmlSvc/fileView/FileStbl/fileStblView.do?conn_path=E1&in_org_id=301&in_tbl_id=DT_301010_FILE2020&tab_yn=N",
+        "source_sha256": "52ead6419ade844a6db720885bf8ef9e8212f73b3459f9cb6174879a1c2b3858",
+        "reference_year": 2020,
+        "price_basis": "producer_price",
+        "unit": "million_KRW",
+        "sheet": "A표_총거래표(생산자)",
+        "classification": "BOK_2020_NATIONAL_PRODUCT_LARGE_CLASS",
+        "limitations": [
+          "bok_2020_structure",
+          "intermediate_transactions_at_producer_prices",
+          "semantic_relevance_only",
+          "no_causal_effect_estimate"
+        ],
+        "event_id": "evt-fa7367381af59ec66d73a56ba17e3197d9bc56de133fb6f9410de8520d3c2c2c",
+        "industry_code": "A",
+        "industry_name": "농림수산품",
+        "is_mapped": true,
+        "id": "A"
+      },
+      {
+        "publisher": "한국은행",
+        "distributor": "KOSIS",
+        "source_url": "https://stat.kosis.kr/nsibsHtmlSvc/fileView/FileStbl/fileStblView.do?conn_path=E1&in_org_id=301&in_tbl_id=DT_301010_FILE2020&tab_yn=N",
+        "source_sha256": "52ead6419ade844a6db720885bf8ef9e8212f73b3459f9cb6174879a1c2b3858",
+        "reference_year": 2020,
+        "price_basis": "producer_price",
+        "unit": "million_KRW",
+        "sheet": "A표_총거래표(생산자)",
+        "classification": "BOK_2020_NATIONAL_PRODUCT_LARGE_CLASS",
+        "limitations": [
+          "bok_2020_structure",
+          "intermediate_transactions_at_producer_prices",
+          "semantic_relevance_only",
+          "no_causal_effect_estimate"
+        ],
+        "event_id": "evt-fa7367381af59ec66d73a56ba17e3197d9bc56de133fb6f9410de8520d3c2c2c",
+        "industry_code": "C01",
+        "industry_name": "음식료품",
+        "is_mapped": true,
+        "id": "C01"
+      }
+    ],
+    "edges": [
+      {
+        "supplier_code": "A",
+        "using_code": "A",
+        "amount_million_krw": 3577731,
+        "cell": "C7",
+        "publisher": "한국은행",
+        "distributor": "KOSIS",
+        "source_url": "https://stat.kosis.kr/nsibsHtmlSvc/fileView/FileStbl/fileStblView.do?conn_path=E1&in_org_id=301&in_tbl_id=DT_301010_FILE2020&tab_yn=N",
+        "source_sha256": "52ead6419ade844a6db720885bf8ef9e8212f73b3459f9cb6174879a1c2b3858",
+        "reference_year": 2020,
+        "price_basis": "producer_price",
+        "unit": "million_KRW",
+        "sheet": "A표_총거래표(생산자)",
+        "classification": "BOK_2020_NATIONAL_PRODUCT_LARGE_CLASS",
+        "limitations": [
+          "bok_2020_structure",
+          "intermediate_transactions_at_producer_prices",
+          "semantic_relevance_only",
+          "no_causal_effect_estimate"
+        ],
+        "event_id": "evt-fa7367381af59ec66d73a56ba17e3197d9bc56de133fb6f9410de8520d3c2c2c",
+        "id": "C7",
+        "source": "A",
+        "target": "A"
+      },
+      {
+        "supplier_code": "C01",
+        "using_code": "A",
+        "amount_million_krw": 9532713,
+        "cell": "C9",
+        "publisher": "한국은행",
+        "distributor": "KOSIS",
+        "source_url": "https://stat.kosis.kr/nsibsHtmlSvc/fileView/FileStbl/fileStblView.do?conn_path=E1&in_org_id=301&in_tbl_id=DT_301010_FILE2020&tab_yn=N",
+        "source_sha256": "52ead6419ade844a6db720885bf8ef9e8212f73b3459f9cb6174879a1c2b3858",
+        "reference_year": 2020,
+        "price_basis": "producer_price",
+        "unit": "million_KRW",
+        "sheet": "A표_총거래표(생산자)",
+        "classification": "BOK_2020_NATIONAL_PRODUCT_LARGE_CLASS",
+        "limitations": [
+          "bok_2020_structure",
+          "intermediate_transactions_at_producer_prices",
+          "semantic_relevance_only",
+          "no_causal_effect_estimate"
+        ],
+        "event_id": "evt-fa7367381af59ec66d73a56ba17e3197d9bc56de133fb6f9410de8520d3c2c2c",
+        "id": "C9",
+        "source": "C01",
+        "target": "A"
+      },
+      {
+        "supplier_code": "A",
+        "using_code": "C01",
+        "amount_million_krw": 38265702,
+        "cell": "E7",
+        "publisher": "한국은행",
+        "distributor": "KOSIS",
+        "source_url": "https://stat.kosis.kr/nsibsHtmlSvc/fileView/FileStbl/fileStblView.do?conn_path=E1&in_org_id=301&in_tbl_id=DT_301010_FILE2020&tab_yn=N",
+        "source_sha256": "52ead6419ade844a6db720885bf8ef9e8212f73b3459f9cb6174879a1c2b3858",
+        "reference_year": 2020,
+        "price_basis": "producer_price",
+        "unit": "million_KRW",
+        "sheet": "A표_총거래표(생산자)",
+        "classification": "BOK_2020_NATIONAL_PRODUCT_LARGE_CLASS",
+        "limitations": [
+          "bok_2020_structure",
+          "intermediate_transactions_at_producer_prices",
+          "semantic_relevance_only",
+          "no_causal_effect_estimate"
+        ],
+        "event_id": "evt-fa7367381af59ec66d73a56ba17e3197d9bc56de133fb6f9410de8520d3c2c2c",
+        "id": "E7",
+        "source": "A",
+        "target": "C01"
+      },
+      {
+        "supplier_code": "C01",
+        "using_code": "C01",
+        "amount_million_krw": 27750206,
+        "cell": "E9",
+        "publisher": "한국은행",
+        "distributor": "KOSIS",
+        "source_url": "https://stat.kosis.kr/nsibsHtmlSvc/fileView/FileStbl/fileStblView.do?conn_path=E1&in_org_id=301&in_tbl_id=DT_301010_FILE2020&tab_yn=N",
+        "source_sha256": "52ead6419ade844a6db720885bf8ef9e8212f73b3459f9cb6174879a1c2b3858",
+        "reference_year": 2020,
+        "price_basis": "producer_price",
+        "unit": "million_KRW",
+        "sheet": "A표_총거래표(생산자)",
+        "classification": "BOK_2020_NATIONAL_PRODUCT_LARGE_CLASS",
+        "limitations": [
+          "bok_2020_structure",
+          "intermediate_transactions_at_producer_prices",
+          "semantic_relevance_only",
+          "no_causal_effect_estimate"
+        ],
+        "event_id": "evt-fa7367381af59ec66d73a56ba17e3197d9bc56de133fb6f9410de8520d3c2c2c",
+        "id": "E9",
+        "source": "C01",
+        "target": "C01"
+      }
+    ],
+    "paths": [
+      {
+        "publisher": "한국은행",
+        "distributor": "KOSIS",
+        "source_url": "https://stat.kosis.kr/nsibsHtmlSvc/fileView/FileStbl/fileStblView.do?conn_path=E1&in_org_id=301&in_tbl_id=DT_301010_FILE2020&tab_yn=N",
+        "source_sha256": "52ead6419ade844a6db720885bf8ef9e8212f73b3459f9cb6174879a1c2b3858",
+        "reference_year": 2020,
+        "price_basis": "producer_price",
+        "unit": "million_KRW",
+        "sheet": "A표_총거래표(생산자)",
+        "classification": "BOK_2020_NATIONAL_PRODUCT_LARGE_CLASS",
+        "limitations": [
+          "bok_2020_structure",
+          "intermediate_transactions_at_producer_prices",
+          "semantic_relevance_only",
+          "no_causal_effect_estimate"
+        ],
+        "event_id": "evt-fa7367381af59ec66d73a56ba17e3197d9bc56de133fb6f9410de8520d3c2c2c",
+        "anchor_industry_code": "A",
+        "direction": "within_industry",
+        "hop_count": 1,
+        "path_codes": [
+          "A",
+          "A"
+        ],
+        "route_id": "3d98fef75a99eee9969f21b66688a6f345066711066916bf6a49740d56a3ef6d",
+        "links": [
+          {
+            "supplier_code": "A",
+            "using_code": "A",
+            "amount_million_krw": 3577731,
+            "cell": "C7"
+          }
+        ]
+      },
+      {
+        "publisher": "한국은행",
+        "distributor": "KOSIS",
+        "source_url": "https://stat.kosis.kr/nsibsHtmlSvc/fileView/FileStbl/fileStblView.do?conn_path=E1&in_org_id=301&in_tbl_id=DT_301010_FILE2020&tab_yn=N",
+        "source_sha256": "52ead6419ade844a6db720885bf8ef9e8212f73b3459f9cb6174879a1c2b3858",
+        "reference_year": 2020,
+        "price_basis": "producer_price",
+        "unit": "million_KRW",
+        "sheet": "A표_총거래표(생산자)",
+        "classification": "BOK_2020_NATIONAL_PRODUCT_LARGE_CLASS",
+        "limitations": [
+          "bok_2020_structure",
+          "intermediate_transactions_at_producer_prices",
+          "semantic_relevance_only",
+          "no_causal_effect_estimate"
+        ],
+        "event_id": "evt-fa7367381af59ec66d73a56ba17e3197d9bc56de133fb6f9410de8520d3c2c2c",
+        "anchor_industry_code": "C01",
+        "direction": "demand_upstream",
+        "hop_count": 1,
+        "path_codes": [
+          "A",
+          "C01"
+        ],
+        "route_id": "2d7d77f155bfec4b87ee895bc68803e468c229723d346ba662aebbbd80325a1a",
+        "links": [
+          {
+            "supplier_code": "A",
+            "using_code": "C01",
+            "amount_million_krw": 38265702,
+            "cell": "E7"
+          }
+        ]
+      },
+      {
+        "publisher": "한국은행",
+        "distributor": "KOSIS",
+        "source_url": "https://stat.kosis.kr/nsibsHtmlSvc/fileView/FileStbl/fileStblView.do?conn_path=E1&in_org_id=301&in_tbl_id=DT_301010_FILE2020&tab_yn=N",
+        "source_sha256": "52ead6419ade844a6db720885bf8ef9e8212f73b3459f9cb6174879a1c2b3858",
+        "reference_year": 2020,
+        "price_basis": "producer_price",
+        "unit": "million_KRW",
+        "sheet": "A표_총거래표(생산자)",
+        "classification": "BOK_2020_NATIONAL_PRODUCT_LARGE_CLASS",
+        "limitations": [
+          "bok_2020_structure",
+          "intermediate_transactions_at_producer_prices",
+          "semantic_relevance_only",
+          "no_causal_effect_estimate"
+        ],
+        "event_id": "evt-fa7367381af59ec66d73a56ba17e3197d9bc56de133fb6f9410de8520d3c2c2c",
+        "anchor_industry_code": "A",
+        "direction": "supply_downstream",
+        "hop_count": 1,
+        "path_codes": [
+          "A",
+          "C01"
+        ],
+        "route_id": "c5a99e90f7a53b946eaed8cb563ca70fd15de3323d0b1520dcf16a49eeff60c6",
+        "links": [
+          {
+            "supplier_code": "A",
+            "using_code": "C01",
+            "amount_million_krw": 38265702,
+            "cell": "E7"
+          }
+        ]
+      }
+    ],
+    "max_hops": 1,
+    "node_limit": 2,
+    "edge_limit": 5,
+    "path_limit": 3,
+    "total_nodes": 33,
+    "total_edges": 1024,
+    "total_paths": 3932,
+    "truncated": true
+  }
+}

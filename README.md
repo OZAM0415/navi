@@ -4,7 +4,7 @@
 
 ## 현재 상태
 
-정책뉴스와 Mock을 지원하는 [Collector](collectors/README.md)가 Bronze v1 JSONL을 게시합니다. Spark Structured Streaming은 Silver 문서와 임베딩 Pending을 영속 저장합니다. [AI 서비스 개발·배포 가이드](infra/ai/README.md)에서 Mac의 합성 검증과 Ubuntu A5000의 운영 검증을 재현할 수 있습니다. 각 P0의 실제 검증 상태는 [개발 진행 장부](docs/DEVELOPMENT_STATUS.md)에 기록합니다.
+Collector는 정책뉴스와 합성 Bronze v1을 게시하고, Spark는 Silver·Gold와 조회용 Serving JSON을 생성합니다. Backend는 고정된 분석 세대의 사건·트렌드·산업과 FAISS 의미 검색을 제공합니다. 실제 검증 범위와 재현 절차는 아래 문서에서 확인할 수 있습니다. [Collector](collectors/README.md) · [Backend](infra/backend/README.md) · [AI 서비스](infra/ai/README.md) · [개발 진행 장부](docs/DEVELOPMENT_STATUS.md)
 
 ## 개발 문서
 
