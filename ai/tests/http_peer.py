@@ -4,7 +4,7 @@ import json
 import time
 from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from threading import Thread
+from threading import Event, Thread
 
 from ai.contract import ContractError, model_for
 from ai.service import EmbeddingService
@@ -14,7 +14,8 @@ PATH = "/internal/v1/embeddings"
 
 
 @contextmanager
-def peer(*, first_failure: int | None = None, first_delay: float = 0):
+def peer(*, first_failure: int | None = None, first_delay: float = 0, model_revision: str | None = None,
+         first_gate: Event | None = None):
     service = EmbeddingService(model_for("mock"), TOKEN)
     asyncio.run(service.start())
     calls = []
@@ -33,7 +34,11 @@ def peer(*, first_failure: int | None = None, first_delay: float = 0):
                         raise ContractError(first_failure, "synthetic_upstream_failure")
                     if first_delay:
                         time.sleep(first_delay)
+                    if first_gate is not None and not first_gate.wait(5):
+                        raise ContractError(503, "synthetic_gate_timeout")
                 data = asyncio.run(service.embed(body))
+                if model_revision is not None:
+                    data["model_revision"] = model_revision
                 status = 200
             except ContractError as error:
                 data, status = {"error_code": error.code}, error.status

@@ -1,0 +1,18 @@
+$kind: http-request
+name: Ready on one Serving generation
+order: 1000
+url: '{{base_url}}/ready'
+method: GET
+scripts:
+  - type: afterResponse
+    language: text/javascript
+    code: |
+      pm.test("Serving, industry and search references are prepared", () => {
+        pm.response.to.have.status(200);
+        const response = pm.response.json();
+        pm.expect(response.data_state).to.equal("ready");
+        pm.expect(response.active.dataset).to.equal("mock");
+        pm.expect(response.industry_available).to.equal(true);
+        pm.expect(response.search_state).to.equal("ready_to_request");
+        pm.collectionVariables.set("serving_generation", response.active.serving_generation);
+      });

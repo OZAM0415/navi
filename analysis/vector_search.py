@@ -72,6 +72,7 @@ class ExactIndex:
 
     def search(
         self, vector: ArrayLike, k: int, *, sources: frozenset[str] | None = None, event_id: str | None = None,
+        allowed_keys: frozenset[str] | None = None,
     ) -> list[Hit]:
         if type(k) is not int or k < 1:
             raise ValueError("k must be positive")
@@ -79,10 +80,11 @@ class ExactIndex:
         groups = self.evidence
         params = None
         count = len(groups)
-        if sources is not None or event_id is not None:
+        if sources is not None or event_id is not None or allowed_keys is not None:
             selected = {
                 index: tuple(row for row in group if (sources is None or row.source in sources)
-                             and (event_id is None or row.event_id == event_id))
+                             and (event_id is None or row.event_id == event_id)
+                             and (allowed_keys is None or row.key in allowed_keys))
                 for index, group in enumerate(groups)
             }
             eligible = {index: group for index, group in selected.items() if group}

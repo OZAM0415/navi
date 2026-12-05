@@ -14,7 +14,7 @@ class SemanticUnavailable(RuntimeError):
 
 def search_text(
     snapshot: Snapshot, client: EmbeddingClient, kind: str, text: str, k: int, *,
-    sources: frozenset[str] | None = None, event_id: str | None = None,
+    sources: frozenset[str] | None = None, event_id: str | None = None, allowed_keys: frozenset[str] | None = None,
 ) -> list[Hit]:
     if kind not in KINDS or type(k) is not int or k < 1:
         raise ValueError("Invalid search kind or top-k")
@@ -34,4 +34,4 @@ def search_text(
             raise ContractError(422, "input_too_long")
         raise SemanticUnavailable("semantic_embedding_unavailable")
     table = snapshot.documents if kind == "documents" else snapshot.events
-    return table.search(result["vector"], k, sources=sources, event_id=event_id)
+    return table.search(result["vector"], k, sources=sources, event_id=event_id, allowed_keys=allowed_keys)

@@ -1,0 +1,17 @@
+$kind: http-request
+name: Trend evidence with stable generation
+order: 2000
+url: '{{base_url}}/api/v1/trends?limit=1'
+method: GET
+scripts:
+  - type: afterResponse
+    language: text/javascript
+    code: |
+      pm.test("Checked trend references the active generation", () => {
+        pm.response.to.have.status(200);
+        const result = pm.response.json();
+        pm.expect(result.serving_generation).to.equal(pm.collectionVariables.get("serving_generation"));
+        pm.expect(pm.response.headers.get("X-NABI-Serving-Generation")).to.equal(result.serving_generation);
+        pm.expect(result.data.items[0].latest_window.trend_score).to.be.closeTo(54.283756, 0.00001);
+        pm.collectionVariables.set("event_id", result.data.items[0].event_id);
+      });

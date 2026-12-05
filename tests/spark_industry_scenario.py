@@ -26,9 +26,11 @@ def main() -> None:
     table = load_trade_table(args.workbook)
     labels = {product.code: product.name for product in table.products}
     profiles = args.output / "profiles.json"
+    space = json.loads((fixture / "space.json").read_text())
+    padding = [0.0] * (space["dimension"] - 3)
     profiles.write_text(json.dumps({
-        "schema_version": 1, "classification": CLASSIFICATION, "space": json.loads((fixture / "space.json").read_text()),
-        "profiles": [{"code": code, "description": f"{labels[code]} 합성 설명", "description_ref": f"fixture:{code}", "vector": vec}
+        "schema_version": 1, "classification": CLASSIFICATION, "space": space,
+        "profiles": [{"code": code, "description": f"{labels[code]} 합성 설명", "description_ref": f"fixture:{code}", "vector": vec + padding}
                      for code, vec in zip(properties, ([1, 0, 0], [0.8, 0.6, 0], [0, 0, 1]), strict=True)],
     }, ensure_ascii=False))
     command = [

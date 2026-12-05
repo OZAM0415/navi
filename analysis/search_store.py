@@ -15,7 +15,7 @@ import faiss
 from ai.contract import DIMENSION
 from analysis.event_catalog import atomic_json
 from analysis.events import EmbeddingSpace, canonical, digest
-from analysis.search_contract import References, checksum
+from analysis.search_contract import References, checksum, fsync_directory
 from analysis.vector_search import KINDS, Evidence, ExactIndex
 
 PUBLICATION = re.compile(r"([0-9a-f]{64})-[a-z0-9_]{8}")
@@ -28,14 +28,6 @@ class Snapshot:
     references: References
     documents: ExactIndex
     events: ExactIndex
-
-
-def fsync_directory(path: Path) -> None:
-    descriptor = os.open(path, os.O_RDONLY)
-    try:
-        os.fsync(descriptor)
-    finally:
-        os.close(descriptor)
 
 
 def table_identity(table: ExactIndex) -> dict:

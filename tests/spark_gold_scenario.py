@@ -58,6 +58,7 @@ def prepare(root: Path, space: EmbeddingSpace = SPACE) -> None:
                 "collection_id": F.lit(f"fixture-batch-{batch_id}"),
                 "bronze_sha256": F.sha2(F.concat_ws(":", "doc_id", "revision_id"), 256),
                 "canonical_url": F.lit(None).cast("string"),
+                "title": F.concat(F.lit("합성 정책 문서 "), F.col("doc_id")),
             }).write.parquet(str(batch / "documents"))
             lineage = [(doc, rev, collected, batch_id, f"file-{batch_id}", f"hash-{doc}-{rev}")
                        for doc, rev, _, _, collected in records]

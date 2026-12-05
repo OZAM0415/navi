@@ -1,0 +1,17 @@
+$kind: http-request
+name: Limited industry graph preserves published trade evidence
+order: 4000
+url: '{{base_url}}/api/v1/events/{{event_id}}/industries?max_hops=1&node_limit=2&edge_limit=5'
+method: GET
+scripts:
+  - type: afterResponse
+    language: text/javascript
+    code: |
+      pm.test("Edge retains supply direction, unit and source cell", () => {
+        pm.response.to.have.status(200);
+        const graph = pm.response.json().data;
+        const trade = graph.edges.find(edge => edge.cell === "E7");
+        pm.expect(graph.truncated).to.equal(true);
+        pm.expect(graph.total_edges).to.equal(1024);
+        pm.expect([trade.source, trade.target, trade.amount_million_krw, trade.unit]).to.eql(["A", "C01", 38265702, "million_KRW"]);
+      });

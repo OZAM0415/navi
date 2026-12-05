@@ -1,0 +1,15 @@
+services:
+  backend:
+    depends_on:
+      mock-ai:
+        condition: service_healthy
+  mock-ai:
+    image: nabi-ai-dev:0.1.0
+    environment:
+      NABI_AI_MODE: mock
+      NABI_AI_TOKEN: ${NABI_AI_TOKEN:?set a synthetic fixture token}
+    healthcheck:
+      test: ["CMD", "python", "-c", "from urllib.request import urlopen; urlopen('http://127.0.0.1:8000/ready', timeout=2).close()"]
+      interval: 3s
+      timeout: 3s
+      retries: 10

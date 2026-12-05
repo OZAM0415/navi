@@ -1,0 +1,22 @@
+$kind: http-request
+name: Semantic search uses eligible evidence from the same generation
+order: 5000
+url: '{{base_url}}/api/v1/search'
+method: POST
+headers:
+  - key: Content-Type
+    value: application/json
+body:
+  type: text
+  content: |
+    {"query":"합성 정책","target":"documents","top_k":1,"sources":["mock-b"],"industry_code":"A"}
+scripts:
+  - type: afterResponse
+    language: text/javascript
+    code: |
+      pm.test("Search returns the filtered latest eligible revision", () => {
+        pm.response.to.have.status(200);
+        const response = pm.response.json();
+        pm.expect(response.serving_generation).to.equal(pm.collectionVariables.get("serving_generation"));
+        pm.expect(response.data.matches.map(row => [row.document.doc_id, row.document.revision_id, row.document.embedding_rights])).to.eql([["b", "v2", "eligible"]]);
+      });

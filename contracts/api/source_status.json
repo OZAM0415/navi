@@ -1,0 +1,17 @@
+[
+  {
+    "source": "policy-news",
+    "name": "대한민국 정책브리핑",
+    "dataset": "real",
+    "collection_state": "historical_probe_stopped",
+    "analysis_state": "insufficient_baseline",
+    "embedding_state": "blocked_source_rights",
+    "metadata_count": 125,
+    "coverage_start": "2026-11-07",
+    "coverage_end": "2026-11-23",
+    "source_reported_zero_days": 6,
+    "used_calls": 20,
+    "remaining_calls": 14,
+    "source_url": "https://www.data.go.kr/data/15095335/openapi.do"
+  }
+]
