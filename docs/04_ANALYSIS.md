@@ -11,7 +11,7 @@
 
 내부 API는 `/health`, `/ready`, `POST /internal/v1/embeddings`를 사용한다. BGE-M3 Dense와 Mock은 실행 모드, 모델 버전, 전처리 버전으로 구분한다. GPU 장애 시 영속 Pending과 재시도를 사용한다. CPU는 명시적인 별도 모드다. P0 수용 증거에는 실제 A5000 처리와 사건 ID 기록이 필요하다. [API 계약](../contracts/ai/embedding_v1.md) · [운영 가이드](../infra/ai/README.md)
 
-문서 L2 정규화 후 기존 사건 대표 벡터/centroid와 cosine 유사도를 구한다. 시간·지역·키워드는 보조 근거다. 임계값 아래 후보는 Batch에서 묶고 기존 카탈로그와 대조해 안정적인 `event_id`와 대표 문서를 지정한다. 실제 라벨 표본으로 임계값과 분류 오류를 확인한다. 생명주기는 `emerging`, `rising`, `active`, `declining`, `dormant`, `reactivated`이며 전환 이력과 병합·분할 계보는 후속 고도화한다.
+사건 탐지 v1은 L2 정규화한 임베딩, 확인된 장소·주체 ID, 시간 근거로 기존 카탈로그를 조회한다. 카탈로그를 읽는 증분 작업과 카탈로그 세대를 게시하는 Batch를 분리한다. Batch는 미분류 문서의 짝별 호환성을 확인해 신규 후보를 만들고 최신 문서 리비전으로 중심을 갱신한다. 실제 라벨 표본에서 임계값과 분류 오류를 확인할 때까지 Fixture 정책만 사용한다. `rising`·`declining` 산정, 병합·분할 계보는 후속 범위다. [사건 알고리즘 실습](EVENT_DETECTION.md) · [카탈로그와 시간 근거](../contracts/events/catalog_v1.md)
 
 ## 사건별 트렌드 점수
 

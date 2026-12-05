@@ -20,7 +20,7 @@ Spark는 게시된 JSONL을 명시적 행 스키마로 읽고 [Bronze → Silver
 
 ## Silver v1과 후속 내부 모델
 
-현행 Silver v1은 `documents`, `lineage`, `quarantine`, `embedding_pending`을 Parquet에 쓰고 배치별 `metrics.json`을 남긴다. 별도 AI 소비자는 Pending과 문서 리비전을 연결하고 키별 JSON에 재시도 상태와 합성 임베딩 결과를 저장한다. 아래 후속 모델의 필수 여부, 타입, 키 및 직렬화는 구현 전 합의한다. 스키마·처리·모델·카탈로그·채점 버전을 산출물에 기록한다. [실행과 복구](../infra/spark/README.md#bronze--silver-운영-잡) · [내부 임베딩 계약](../contracts/ai/embedding_v1.md)
+현행 Silver v1은 `documents`, `lineage`, `quarantine`, `embedding_pending`을 Parquet에 쓰고 배치별 `metrics.json`을 남긴다. 별도 AI 소비자는 Pending과 문서 리비전을 연결하고 키별 JSON에 재시도 상태와 합성 임베딩 결과를 저장한다. 초기 사건 카탈로그는 자체 v1 JSON 세대에 문서 리비전·임베딩 공간·유사도·사건 ID를 기록한다. 아래 후속 모델의 필수 여부, 타입, 키 및 직렬화는 구현 전 합의한다. 스키마·처리·모델·카탈로그·채점 버전을 산출물에 기록한다. [실행과 복구](../infra/spark/README.md#bronze--silver-운영-잡) · [내부 임베딩 계약](../contracts/ai/embedding_v1.md) · [사건 카탈로그 계약](../contracts/events/catalog_v1.md)
 
 | 계층 | 산출물 | 필드와 의미 |
 |---|---|---|
