@@ -1,5 +1,22 @@
 # 개발 진행 장부
 
+## 2026-12-05 UTC · Spark 로컬 환경과 저장소 기준
+
+| 항목 | 확인 결과 |
+|---|---|
+| 로컬 병합 | `chore/dev-environment`의 `e1af63c`, `b8a2d6a`를 확인한 뒤 개발자 승인으로 로컬 `main`에 fast-forward했다. Spark 작업 브랜치는 `chore/spark-dev-environment`, 기준 커밋은 `b8a2d6a`이다. |
+| 개발 기준과 origin | 현재 개발 기준은 `/Users/jmoh/Projects/navi`의 로컬 `main`이다. 현재 `origin`은 `github.com/OZAM0415/navi`이며 `main`은 `origin/main`을 추적한다. 로컬의 이전 작업 사본 `../bulnabang`은 `github.com/coffeewoouuu/navi`를 참조한다. 양쪽에 공통 커밋 `e8b01ba`가 있고, 로컬에 저장된 원격 추적 참조의 마지막 확인값도 같다. GitHub 상의 fork 메타데이터는 조회하지 않았다. |
+| 향후 Push | 현재 `origin`의 설정에 별도 push URL이 없다. 별도 Push 승인을 받은 뒤 사용할 현재 설정상 대상은 `OZAM0415/navi`다. 원격 설정 변경, Push 및 PR 생성은 수행하지 않았다. |
+| 런타임 | macOS ARM64 전용 경로에 CPython 3.12.16, OpenJDK Temurin 17.0.21.1+2, PySpark/Spark 4.1.4 및 Py4J 0.10.9.9를 설치했다. pytest 9.2.0과 함께 설치된 7개 패키지 버전을 [요구사항 파일](../infra/spark/requirements-dev.txt)에 기록했다. 기존 Collector Python 3.14.7과 시스템 기본 설정은 유지했다. |
+| 기존 Collector 회귀 | 이전 Python 3.14.7 환경에서 Collector 27개 통과, Spark 2개 skip. 새 환경의 전체 실행에서도 Collector 27개가 통과했다. |
+| Spark 재검증 | 첫 실행은 샌드박스의 루프백 바인딩 제한으로 Py4J 초기화에서 2건 오류가 발생했다. 동일 런타임으로 허용된 재실행에서 Batch 및 Structured Streaming 2개가 통과했다. 최종 전체 결과는 **29 통과 · 0 실패 · 0 skip · 0 미실행**이다. |
+| 별도 JVM 확인 | Spark 4.1.4, Java 17.0.21.1, ARM64, 세션 UTC를 출력했다. 테스트용 쿼리를 중지한 뒤 활성 쿼리 0개, SparkContext 종료, stdin을 닫은 Java 게이트웨이의 종료 코드 0을 확인했다. |
+| Linux Docker | 로컬 Docker에서 Linux ARM64 이미지 `nabi-spark-dev:4.1.4`를 구성했다. Python 3.12.16, Debian OpenJDK 17.0.21.1, PySpark 4.1.4로 네트워크를 차단한 일회용 컨테이너에서 Spark 테스트 2개가 통과했다. Linux AMD64와 운영 VM은 미실행이다. |
+
+[설치·재현 명령](../infra/spark/README.md)은 Spark 실행에 필요한 환경 변수만 적용한다. Python 드라이버는 Py4J로 JVM에 연결하고, 파일 기반 Streaming 테스트는 두 번째 Bronze 게시 뒤 두 수집 ID의 행 수를 검증한다. 테스트 fixture는 `query.stop()`과 `session.stop()`을 호출한다.
+
+P0-03의 로컬 Batch·Streaming 읽기와 증분 확인이 진전됐다. 운영 VM의 Standalone, 영속 sink와 재시작 검증이 남아 있으므로 P0-01·03·10 상태는 부분 구현 또는 미검증으로 유지한다. 다음 운영 브랜치 후보는 `feat/spark-standalone`이다.
+
 ## 2026-12-05 UTC · 개발 환경 확인과 Collector 회귀 검증
 
 | 항목 | 확인한 상태 |
