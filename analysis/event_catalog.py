@@ -66,21 +66,24 @@ class CatalogStore:
             return None, Catalog(self.space, self.policy)
         manifest = json.loads(pointer.read_bytes())
         for generation in (manifest["current"], manifest.get("previous")):
-            if not isinstance(generation, str) or not GENERATION_ID.fullmatch(generation):
-                continue
             try:
-                data = json.loads((self.root / "generations" / f"{generation}.json").read_bytes())
-                if (digest(data) != generation or data["space"] != asdict(self.space) or data["policy"] != asdict(self.policy)
-                        or data["algorithm_version"] != ALGORITHM or data["schema_version"] != 1):
-                    continue
-                catalog = Catalog(
-                    self.space, self.policy, tuple(event_from_json(event) for event in data["events"]),
-                    tuple(document_from_json(document) for document in data["pending"]),
-                )
-                return generation, catalog
+                return generation, self.read_generation(generation)
             except (FileNotFoundError, KeyError, TypeError, ValueError):
                 continue
         raise RuntimeError("No valid published catalog generation")
+
+    def read_generation(self, generation: str) -> Catalog:
+        """Resolve the exact catalog reference carried by a committed downstream generation."""
+        if not isinstance(generation, str) or not GENERATION_ID.fullmatch(generation):
+            raise ValueError("Invalid catalog generation ID")
+        data = json.loads((self.root / "generations" / f"{generation}.json").read_bytes())
+        if (digest(data) != generation or data["space"] != asdict(self.space) or data["policy"] != asdict(self.policy)
+                or data["algorithm_version"] != ALGORITHM or data["schema_version"] != 1):
+            raise ValueError("Catalog generation does not match its declared identity")
+        return Catalog(
+            self.space, self.policy, tuple(event_from_json(event) for event in data["events"]),
+            tuple(document_from_json(document) for document in data["pending"]),
+        )
 
     def ingest(self, documents: Iterable[Document]) -> dict:
         supplied: dict[str, Document] = {}
