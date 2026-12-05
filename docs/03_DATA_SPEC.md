@@ -29,7 +29,7 @@ Spark는 게시된 JSONL을 명시적 행 스키마로 읽고 [Bronze → Silver
 | Gold | `events`, `event_windows`, `event_window_sources` | 사건 ID·상태·대표 문서, 시간창별 고유 건수와 원천별 계수, 기준선 표본·점수·신뢰도·게시 세대. [Gold v1 계약](../contracts/gold/trends_v1.md) |
 | Gold | `event_industries`, `industry_paths`, `industry_edges`, `industry_nodes` | 대표 문서 근거와 의미 점수, 방향별 1~2홉 경로, 공식 표의 거래액·단위·셀, 고유 산업 노드 및 참조 세대. [산업 Gold v1 계약](../contracts/industry/event_mapping_v1.md) |
 | Gold | `quality_runs` | 출처·run·시각·버전, 입력·출력·중복·격리·pending 건수 및 분모·신선도 |
-| 서빙·인덱스 | 세대 manifest | generation ID, 시각, 버전, 완전성, Mock 여부, JSON·FAISS·ID 매핑 경로. 요청은 한 세대를 사용 |
+| 서빙·인덱스 | 검색 Parquet 스냅샷, 문서·사건 FAISS, ID 매핑과 manifest | 참조 Silver·Gold·카탈로그, 모델 공간, 카운트·체크섬·시각, 출처 근거. [FAISS v1 계약](../contracts/search/faiss_v1.md) |
 
 ## 한국은행 산업연관표 입력
 

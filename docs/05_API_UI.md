@@ -17,6 +17,8 @@ P0의 클라이언트 경로 접두어는 `/api/v1/`로 관리한다. 아래 요
 
 FastAPI는 승인된 Gold/서빙 JSON과 FAISS를 읽는다. 요청마다 `generation_id`를 고정하고 `as_of`·품질·stale 정보를 전달한다. 게시 세대가 불완전하면 이전 정상 세대로 복구하고 그 상태를 표시한다. 빈 결과, 잘못된 요청, 없는 ID, 데이터나 추론이 불가한 상태를 구분한다. 요청 길이·페이지 크기·top_k에 상한을 두고, 파일 경로는 사용자 입력으로 열지 않는다. 운영 조작은 승인된 CLI에서 수행한다. 같은 origin에서 Vue와 API를 제공하는 사설 HTTP 구성을 우선 검토한다.
 
+`feat/backend-api`는 서비스 상태·사건 목록/상세·시계열·트렌드 근거·산업 매핑과 그래프에서 고정 Gold와 `event_id`를 공통으로 사용한다. `/api/v1/search`는 `analysis.search_store.load_current`에서 동일 세대의 검색 스냅샷을 읽고 `analysis.search_query.search_text`로 내부 AI API, FAISS, 근거 메타데이터를 연결할 수 있다. 임베딩 서비스 장애나 검색 세대 준비 실패는 검색 경로에서 사용 불가로 반환하고 사건·트렌드·산업 조회는 Gold를 계속 제공한다. 각 응답의 출처·세대·데이터 부족 또는 미검증 상태는 계약 승인 시 확정한다. [검색 세대 계약](../contracts/search/faiss_v1.md)
+
 ## Vue 3
 
 Vue 3 Composition API와 TypeScript를 사용한다. ECharts와 Vue Flow는 버전 검증 후 선정할 시계열·그래프 후보 라이브러리이다.
