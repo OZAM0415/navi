@@ -6,13 +6,13 @@ import json
 import os
 import re
 from collections import Counter, defaultdict
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
 from .config import PolicyNewsSettings, policy_news_settings
 from .models import SourceRecord
-from .policy_news import IncompleteResponse, PolicyNewsError, _download, _eligible_records, _response_items
+from .policy_news import PolicyNewsError, ResponseAudit, _download, _eligible_records, _response_items
 from .runner import run_collection
 
 DATE_VALUE = re.compile(
@@ -45,8 +45,10 @@ def digest(values: list) -> str:
     return hashlib.sha256(json.dumps(sorted(values), ensure_ascii=False, separators=(",", ":")).encode()).hexdigest()
 
 
-def inspect_response(data: bytes, start: date, end: date) -> tuple[dict, list[SourceRecord], str | None]:
-    items = _response_items(data)
+def inspect_response(
+    data: bytes, start: date, end: date, audit: ResponseAudit | None = None,
+) -> tuple[dict, list[SourceRecord], str | None]:
+    items = _response_items(data, audit)
     by_day: dict[str, list[str]] = {day.isoformat(): [] for day in days(start, end)}
     offsets, unknown, outside = 0, 0, 0
     precision: Counter = Counter()
@@ -65,7 +67,11 @@ def inspect_response(data: bytes, start: date, end: date) -> tuple[dict, list[So
             by_day[day.isoformat()].append(item_id)
         else:
             outside += 1
+    if audit is not None:
+        audit.rights_filtered_count = sum(item.findtext("KoglType", "").strip() == "1" for item in items)
     eligible = list(_eligible_records(items))
+    if audit is not None:
+        audit.deduplicated_count = len({record.source_record_id for record in eligible})
     duplicates = len(all_ids) - len(set(all_ids))
     issue = None
     if unknown or outside or duplicates or "" in all_ids:
@@ -128,24 +134,28 @@ class Probe:
         fields = {"stage": stage, "label": label, "start": start.isoformat(), "end": end.isoformat(),
                   "attempt_count": self.attempts.total()}
         self.log("attempt", **fields)
+        audit = ResponseAudit()
+        summary: dict = {}
         try:
-            summary, eligible, issue = inspect_response(_download(self.settings, start, end), start, end)
+            data = _download(self.settings, start, end, audit=audit)
+            summary, eligible, issue = inspect_response(data, start, end, audit)
             if issue:
-                self.log("result", error=issue, **fields, **summary)
                 raise PolicyNewsError(issue)
             # The range/repeat probes establish evidence; the daily pass publishes canonical files.
             if eligible and (label in ("first", "second") or label.startswith("day-")):
                 identifier = f"policy-news-history-{self.end.isoformat()}-{start.isoformat()}"
-                run_collection(SnapshotCollector(eligible), self.root, identifier)
                 summary["collection_id"] = identifier
+                audit.bronze_status = "unconfirmed"
+                audit.bronze_published_count = None
+                result = run_collection(SnapshotCollector(eligible), self.root, identifier)
+                audit.bronze_status = result.status
+                audit.bronze_collection_count = result.completion.record_count
+                audit.bronze_published_count = result.completion.record_count if result.status == "published" else 0
         except Exception as error:
             key = str(error) if isinstance(error, PolicyNewsError) else type(error).__name__
-            if key != "response_date_or_identity_unverified":
-                counts = (dict(declared_count=error.declared_count, returned_count=error.returned_count)
-                          if isinstance(error, IncompleteResponse) else {})
-                self.log("result", error=key, **fields, **counts)
+            self.log("result", error=key, **fields, **summary, **asdict(audit))
             raise PolicyNewsError(key) from None
-        result = self.log("result", **fields, **summary)
+        result = self.log("result", **fields, **summary, **asdict(audit))
         self.results[label] = result
         return result
 
@@ -201,7 +211,12 @@ def main() -> int:
         args.data_dir.mkdir(parents=True, exist_ok=True)
         with (args.data_dir / ".history.lock").open("a") as lock:
             fcntl.flock(lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-            Probe(args.data_dir, args.end_day, settings).run(args.stage, args.account_limit, args.other_known_attempts)
+            probe = Probe(args.data_dir, args.end_day, settings)
+            try:
+                probe.run(args.stage, args.account_limit, args.other_known_attempts)
+            except PolicyNewsError as error:
+                probe.log("history_stopped", stage=args.stage, reason=str(error), attempt_count=probe.attempts.total())
+                return 1
         return 0
     except (ValueError, OSError, PolicyNewsError, KeyError, TypeError) as error:
         safe_error = str(error) if isinstance(error, PolicyNewsError) else type(error).__name__

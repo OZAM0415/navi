@@ -1,6 +1,8 @@
+import hashlib
 import os
 import ssl
 from collections.abc import Iterator
+from dataclasses import dataclass
 from datetime import date
 from urllib.error import HTTPError, URLError
 from urllib.parse import parse_qsl, unquote, urlencode, urlsplit
@@ -28,6 +30,19 @@ class IncompleteResponse(PolicyNewsError):
         self.returned_count = returned_count
 
 
+@dataclass
+class ResponseAudit:
+    http_status: int | None = None
+    response_sha256: str | None = None
+    declared_count: int | None = None
+    returned_count: int | None = None
+    rights_filtered_count: int | None = None
+    deduplicated_count: int | None = None
+    bronze_published_count: int | None = 0
+    bronze_collection_count: int | None = None
+    bronze_status: str = "not_attempted"
+
+
 class _NoRedirect(HTTPRedirectHandler):
     def redirect_request(self, *args: object, **kwargs: object) -> None:
         return None
@@ -38,7 +53,9 @@ class _NoDoctype(ET.TreeBuilder):
         raise PolicyNewsError("xml_doctype_disallowed")
 
 
-def _download(settings: PolicyNewsSettings, day: date, end_day: date | None = None) -> bytes:
+def _download(
+    settings: PolicyNewsSettings, day: date, end_day: date | None = None, *, audit: ResponseAudit | None = None,
+) -> bytes:
     endpoint = urlsplit(settings.endpoint)
     if (
         endpoint.scheme != "https"
@@ -61,8 +78,12 @@ def _download(settings: PolicyNewsSettings, day: date, end_day: date | None = No
     try:
         opener = build_opener(ProxyHandler({}), _NoRedirect())
         with opener.open(request, timeout=20) as response:
+            if audit is not None:
+                audit.http_status = response.status
             data = response.read(MAX_RESPONSE_BYTES + 1)
     except HTTPError as error:
+        if audit is not None:
+            audit.http_status = error.code
         error.close()
         raise PolicyNewsError(f"http_{error.code}") from None
     except URLError as error:
@@ -74,10 +95,12 @@ def _download(settings: PolicyNewsSettings, day: date, end_day: date | None = No
 
     if len(data) > MAX_RESPONSE_BYTES:
         raise PolicyNewsError("response_too_large")
+    if audit is not None:
+        audit.response_sha256 = hashlib.sha256(data).hexdigest()
     return data
 
 
-def _response_items(data: bytes) -> list[ET.Element]:
+def _response_items(data: bytes, audit: ResponseAudit | None = None) -> list[ET.Element]:
     try:
         root = ET.fromstring(data, parser=ET.XMLParser(target=_NoDoctype()))
     except ET.ParseError:
@@ -92,11 +115,16 @@ def _response_items(data: bytes) -> list[ET.Element]:
     if body is None:
         raise PolicyNewsError("missing_response_body")
     items = body.findall("NewsItem")
+    if audit is not None:
+        audit.returned_count = len(items)
     count = body.findtext("totalCount", "").strip()
     if not count.isascii() or not count.isdecimal() or len(count) > 8:
         raise PolicyNewsError("invalid_total_count")
-    if int(count) != len(items):
-        raise IncompleteResponse(int(count), len(items))
+    declared = int(count)
+    if audit is not None:
+        audit.declared_count = declared
+    if declared != len(items):
+        raise IncompleteResponse(declared, len(items))
     return items
 
 
