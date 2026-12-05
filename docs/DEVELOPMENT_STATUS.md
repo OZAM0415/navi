@@ -1,5 +1,36 @@
 # 개발 진행 장부
 
+## 2026-12-05 UTC · Backend 병합과 Vue 산업 대시보드
+
+| 항목 | 실행 결과 |
+|---|---|
+| 병합 및 브랜치 | 작업 트리에서 제공된 PNG와 `handoff/`를 확인했다. 로컬 `main`을 `0ee3955`에서 `2c6cf8f`로 fast-forward해 승인된 `458f502`·`2c6cf8f`를 반영했다. `feat/frontend-dashboard` 기준은 `2c6cf8f`, 구현 커밋은 `bc03da2` (`feat(web): build incident intelligence dashboard`)다. |
+| Backend 회귀 | 병합 직후 Collector·Spark Docker 75개, AI HTTP 24개, FAISS 17개, Backend HTTP 18개로 **134개 통과**. Postman 5요청·5검증 통과. Backend 재시작 후 `b47cfa7d…` 세대를 읽고, Mock AI 중지 시 `/events`, `/trends`, `/industries`, `/ready`는 200, 검색은 503인 것을 확인했다. |
+| 개발 버전 | macOS ARM64 Node 22.20.0/npm 10.9.3, Vue 3.5.47, Vue Router 4.6.5, Vite 8.4.1와 Vue 플러그인 6.1.1, ECharts 6.1.0, Vue Flow 1.48.2, TypeScript 5.9.3와 vue-tsc 3.4.0. 사용자 승인 후 전용 설치와 lock 생성, `npm test` 3개 및 타입 검사·운영 번들이 통과했다. [선정·실행](../web/README.md) |
+| 실제 화면 | 종합 대시보드, 사건 탐색·상세, 산업 관계 분석, 의미 검색, 데이터 출처·시스템 상태, 없는 경로의 화면을 구현했다. PNG 시안의 네이비·주황색, 216px 탐색 영역, 64px 헤더와 12열을 사용했다. 고유 수집 문서 수의 전역 합계와 순위의 점수 변화 값은 API에 없어 추정하지 않는다. 산업 의미 관련성과 실제 공급→사용 거래를 별도 표시한다. |
+| Chrome 검증 | Linux ARM64 Docker 웹에서 실제 Backend·Mock AI로 **일반 검사 42건**이 통과했다. 런타임 예외와 가로 오버플로 없이 1920×1080, 1440×1000, 1280×800, 768×900, 390×844를 확인했다. 시계열·근거, 그래프 노드·간선 선택, 필터, 빈 검색, 존재하지 않는 사건·경로, 키보드 포커스 및 SPA 새로고침을 확인했다. 두 페이지 응답과 세대 변경은 브라우저 검증 탭에서 별도로 제어했다. |
+| 웹 장애와 복구 | 실제 Compose Mock AI 중지 시 검색에 장애를 표시했고 일반 사건 조회는 계속됐다. Backend 중지 시 연결 오류를 표시했다. 프런트엔드 재시작 후 심층 링크와 분석 세대·차트가 복구됐다. 기본 운영 빌드는 연결된 Backend가 합성 세대만 제공할 때 실제 분석 없음 상태를 표시했다. |
+| 스크린샷 | `.data/frontend-screenshots.wq1C9X/`에 PNG 15개와 `browser-normal.log`가 있다. `dashboard-1440x1000.png`, `event-detail.png`, `industry-graph.png`, `semantic-search.png`, `dashboard-390x844.png` 및 장애·재시작·운영 합성 차단 화면을 기록했다. |
+| 운영 검증과 호출 예산 | 정책뉴스 승인 34회 중 20회 사용·14회 잔여와 추가 호출 중단을 유지한다. 실제 기준선과 `ApproveDate` 시간 의미, 임베딩 권리, 전용 A5000 BGE-M3, Windows VMware Linux AMD64 운영 검증이 남아 있다. 현행 화면 증거는 합성 사건과 기존 Mock AI, 한국은행 공식 거래표다. |
+| 누적 시간 | 17:29 UTC부터 약 35분 작업했다. 이전 약 3시간 06분을 포함한 누계는 약 **3시간 41분**이다. |
+
+### P0 현황
+
+| ID | 상태 |
+|---|---|
+| P0-01 | 로컬 ARM64에서 Spark·Backend·Vue·Mock AI Compose 확인. 운영 VMware AMD64 검증 대기. |
+| P0-02 | 정책뉴스 실수집 증거 보유. 추가 조회는 제공기관 설명 대기. |
+| P0-03 | 합성 Bronze→Silver 증분 및 재시작 멱등성 확인. |
+| P0-04 | 실제 공식 거래표의 경로·셀·금액을 화면까지 표시했다. 실제 기준선과 BGE-M3 산업 매핑 대기. |
+| P0-05 | NABI 전용 A5000 추론과 실제 사건 분류·자료 권리 확인 대기. |
+| P0-06 | 합성 시계열에서 점수·기준선·신뢰도·결측 표시 확인. 실제 트렌드 검증 대기. |
+| P0-07 | 합성 FAISS 검색과 출처·문서·사건 근거 표시 확인. 실제 BGE-M3 질의 검증 대기. |
+| P0-08 | 합성 Serving의 12개 사용자 API와 Vue HTTP 연결 확인. 실제 분석 데이터 연동 대기. |
+| P0-09 | 주요 Vue 화면·그래프·검색·반응형·오류 상태의 합성 검증 완료. 승인된 실제 분석 세대 화면 검증 대기. |
+| P0-10 | Linux ARM64의 브라우저·Backend·Mock AI 장애 및 재시작 복구 확인. 운영 종단간 복구 대기. |
+
+다음은 `feat/frontend-dashboard`의 로컬 병합 검토와 전체 파이프라인 통합 검증이다. 실제 데이터와 배포 증거, 장비 재시작 복구를 기능 확대보다 우선한다. [Vue 코드로 보는 실행과 검증](../web/README.md)
+
 ## 2026-12-05 UTC · FAISS·정책뉴스 진단 병합과 사용자 Backend
 
 | 항목 | 실행 결과 |
