@@ -6,11 +6,11 @@ Mac M4가 소스와 Git의 기준이다. 개발자가 Ubuntu 24.04 LTS / RTX A50
 
 | 후보 | 선정 근거와 검증 상태 |
 |---|---|
-| Python 3.12.16, Docker `python:3.12.16-slim-bookworm` | Mac/Spark에서 쓰던 해석기 버전과 맞추되 AI 패키지는 독립 환경으로 관리한다. Ubuntu 24.04는 호스트이며 Python 이미지의 Debian은 컨테이너 사용자 공간이다. 운영 CPU 아키텍처는 현장 점검 후 확정한다. [Python Docker 이미지](https://hub.docker.com/_/python) |
+| Python 3.12.16, Docker `python:3.12.16-slim-bookworm` | Mac/Spark에서 쓰던 해석기 버전과 맞추되 AI 패키지는 독립 환경으로 관리한다. Ubuntu 24.04는 호스트이며 Python 이미지의 Debian은 컨테이너 사용자 공간이다. 현재 운영 호스트의 CPU 아키텍처는 x86_64로 확인했다. [Python Docker 이미지](https://hub.docker.com/_/python) |
 | PyTorch 2.11.0+cu128 / CUDA 12.8 | 공식 wheel 인덱스에 CPython 3.12의 Linux x86_64 wheel이 있다. Mac CPU 후보는 PyPI의 2.11.0 macOS ARM64 wheel이다. RTX A5000은 Compute Capability 8.6이다. Linux Driver는 CUDA 12.8 GA 기준 570.26 이상을 초기 호환성 기준으로 보고 실제 승인된 드라이버와 CUDA 커널로 검증한다. `nvidia-smi`의 CUDA 표시는 드라이버 지원 범위이며 wheel의 런타임은 `torch.version.cuda`로 본다. [공식 CUDA wheel](https://download.pytorch.org/whl/cu128/torch/) · [Mac wheel](https://pypi.org/project/torch/2.11.0/#files) · [CUDA 드라이버 표](https://docs.nvidia.com/cuda/archive/12.8.0/cuda-toolkit-release-notes/index.html) · [GPU 호환성](https://developer.nvidia.com/cuda/gpus) |
 | Transformers 5.12.1, NumPy 2.5.2, Hugging Face Hub 1.5.0 | 모델과 토크나이저를 직접 로드해 BGE-M3의 CLS Dense 출력만 사용한다. NumPy는 Transformers 의존성으로, Hub는 공식 모델을 캐시에 준비하는 데 쓰는 같은 의존성으로 고정한다. [Transformers 5.12.1](https://pypi.org/project/transformers/5.12.1/) · [NumPy 2.5.2](https://pypi.org/project/numpy/2.5.2/) · [Hugging Face Hub 1.5.0](https://pypi.org/project/huggingface-hub/1.5.0/) |
 | BAAI/bge-m3 | revision `5617a9f61b028005a4858fdac845db406aefb181`, MIT, 1,024차원. 공식 revision의 PyTorch 파일을 고정하고 `weights_only=True`, `trust_remote_code=False`, 실행 시 로컬 캐시를 사용한다. [모델 카드](https://huggingface.co/BAAI/bge-m3) · [고정 revision과 파일](https://huggingface.co/BAAI/bge-m3/tree/5617a9f61b028005a4858fdac845db406aefb181) · [CLS pooling](https://huggingface.co/BAAI/bge-m3/blob/5617a9f61b028005a4858fdac845db406aefb181/1_Pooling/config.json) |
-| FastAPI 0.165.1, Uvicorn 0.52.4 | Python 3.12 호환 후보. ASGI로 운영하며 모델을 워커 하나에 한 번 로딩한다. 이미지 빌드와 실제 프레임워크 로딩은 설치 승인 뒤 검증한다. [FastAPI 릴리스](https://pypi.org/project/fastapi/0.165.1/) · [Uvicorn 릴리스](https://pypi.org/project/uvicorn/0.52.4/) |
+| FastAPI 0.165.1, Uvicorn 0.52.4 | Python 3.12에서 ASGI 워커 하나가 모델을 시작 시 로딩한다. 운영 AMD64 컨테이너의 서비스 기동과 상태 응답을 확인했다. [FastAPI 릴리스](https://pypi.org/project/fastapi/0.165.1/) · [Uvicorn 릴리스](https://pypi.org/project/uvicorn/0.52.4/) |
 
 FlagEmbedding은 공식 BGE 계열 파이프라인에서 Dense/Sparse/ColBERT·재순위화까지 비교할 때 적합하다. Sentence Transformers는 pooling, Normalize 모듈과 일괄 `encode`를 묶어 배포할 때 적합하다. 이번 서비스는 Dense만 사용하며 각 단계를 직접 재현할 수 있도록 Transformers 한 경로를 선택했다. FastAPI·Uvicorn과 모델 라이브러리의 직접 버전은 빌드 파일에 고정했다. 전체 전이 패키지의 실제 해결 결과와 베이스 이미지 digest는 첫 빌드 뒤 기록한다. [FlagEmbedding](https://github.com/FlagOpen/FlagEmbedding) · [Sentence Transformers](https://sbert.net/docs/sentence_transformer/usage/usage.html)
 
@@ -36,7 +36,7 @@ Mac ARM64와 Ubuntu의 실제 CPU 아키텍처는 이미지와 wheel 선택을 �
 
 개발자가 확인한 현재 운영 호스트는 Ubuntu 24.04.5 LTS, `x86_64` / Xen, 8 vCPU, 시스템 RAM 24GB다. RTX A5000의 VRAM은 24,564 MiB이며 Driver 595.91.07, Docker 29.9.2, Compose v5.6.1, NVIDIA Container Toolkit 1.20.1을 사용한다. 초기 4 vCPU·7.7 GiB 출력은 이전 점검 기록으로 보존한다. 현재 배포 시 Docker 저장소와 모델 볼륨의 여유 공간은 `docker info --format '{{.DockerRootDir}}'`와 `df -h`로 확인한다.
 
-기존 컨테이너에서 장치 사용과 LLM 실행은 개발자가 확인했다. `nvidia-smi`의 CUDA 13.2는 Driver의 지원 범위다. 595.91.07은 CUDA 12.8 GA에 대응하는 Linux Driver 570.26보다 최신이므로 NVIDIA 하위 호환성 조건에 해당한다. 개발자는 배포 커밋 `92f9443`에서 AMD64 GPU 이미지 빌드, PyTorch 2.11.0+cu128와 CUDA Runtime 12.8, A5000 인식·행렬 연산, 2.2 GB 모델 캐시와 고정 revision을 확인했다. 서비스는 모델 import에서 UID 조회 오류가 발생해 unhealthy였다. 수정 이미지의 모델 초기화와 실제 임베딩은 재배포 검증 항목이다. [NVIDIA CUDA 하위 호환성](https://docs.nvidia.com/deploy/cuda-compatibility/latest/why-cuda-compatibility.html) · [CUDA 12.8 릴리스 노트](https://docs.nvidia.com/cuda/archive/12.8.0/cuda-toolkit-release-notes/index.html)
+기존 컨테이너에서 장치 사용과 LLM 실행은 개발자가 확인했다. `nvidia-smi`의 CUDA 13.2는 Driver의 지원 범위다. 595.91.07은 CUDA 12.8 GA에 대응하는 Linux Driver 570.26보다 최신이므로 NVIDIA 하위 호환성 조건에 해당한다. 개발자는 배포 커밋 `92f9443`에서 AMD64 GPU 이미지 빌드, PyTorch 2.11.0+cu128와 CUDA Runtime 12.8, A5000 인식·행렬 연산, 2.2 GB 모델 캐시와 고정 revision을 확인했다. 당시 서비스는 모델 import에서 UID 조회 오류가 발생해 unhealthy였다. 수정 커밋 `2915944` 재배포 결과는 [실제 AMD64 GPU 검증](#실제-amd64-gpu-검증)에 기록했다. [NVIDIA CUDA 하위 호환성](https://docs.nvidia.com/deploy/cuda-compatibility/latest/why-cuda-compatibility.html) · [CUDA 12.8 릴리스 노트](https://docs.nvidia.com/cuda/archive/12.8.0/cuda-toolkit-release-notes/index.html)
 
 ## Ubuntu 설정 변경 절차
 
@@ -179,6 +179,23 @@ bash infra/ai/verify_gpu.sh
 | HTTP 401/409 | 공유 토큰을 출력하지 않고 양쪽 주입 여부를 확인한다. `/ready`의 모델 ID·revision·전처리 버전을 요청과 대조한다. |
 | HTTP 429/503 또는 연결 실패 | `/ready`, 서비스 로그, VM에서의 승인된 사설 경로를 확인한다. Pending 오류의 재시도 시각과 횟수를 확인한다. |
 | 릴리스 롤백 | 승인된 이전 `NABI_AI_GPU_IMAGE`와 해당 릴리스 디렉터리를 선택해 `up -d --no-build --wait ai-gpu`로 다시 올린다. 기존 모델 볼륨을 유지하고 검증 스크립트를 다시 실행한다. |
+
+### 실제 AMD64 GPU 검증
+
+개발자가 Ubuntu AMD64 운영 호스트에 이미지 `nabi-ai-gpu:2915944`를 배포하고 아래 결과를 보고했다. `2915944`와 배포 아카이브 이름의 `29159443aec1`은 동일 커밋이다. 보고된 이미지 태그로 GPU 인프라와 실제 BGE-M3 CUDA 추론의 운영 호스트 검증을 완료했다.
+
+| 확인 항목 | 개발자 보고 결과 |
+|---|---|
+| 이미지와 컨테이너 | Docker GPU 이미지 빌드·실행 성공, 컨테이너 healthy. UID/GID `10001:10001`, 사용자 `nabi-ai`, 홈 `/home/nabi-ai`, 임시 캐시 쓰기 정상 |
+| GPU와 런타임 | NVIDIA RTX A5000, Compute Capability 8.6, NVIDIA Driver 595.91.07, PyTorch `2.11.0+cu128`, CUDA Runtime 12.8, Transformers import 성공 |
+| 모델과 캐시 | 기존 BGE-M3 Named Volume 재사용, 가중치 로딩 391/391. 모델 `BAAI/bge-m3`, revision `5617a9f61b028005a4858fdac845db406aefb181`, `preprocessing_version=title-v1`, `inference_mode=cuda`, 1,024차원 |
+| 상태와 추론 | `/health`의 `alive`, `/ready`의 `ready`, `bash infra/ai/verify_gpu.sh`의 단일·배치 추론 검증 통과 |
+| 코사인 유사도 | 유사 문장 쌍 0.8730491555847867, 비유사 문장 쌍 0.3822088942954042 |
+| 소규모 실측 | 85.05 documents/s, 요청 지연 중앙값 16.99 ms, 반복 3회, 보고된 VRAM 사용량 1,375 / 24,564 MiB |
+
+`ai/verify.py`는 합성 문장 단일 요청으로 먼저 확인한 뒤 합성 문장 3개 배치를 3회 순차 요청한다. 처리량은 측정한 배치의 전체 문장 수를 요청 소요 시간 합계로 나눈 값이다. 측정 범위는 해당 루프백 요청과 두 문장 쌍의 유사도 비교에 한정된다. 운영 최대 처리량과 모델 정확도는 별도 평가가 필요하다. [검증 코드](../../ai/verify.py)
+
+AI API는 현재 `localhost:18091`에 바인딩되어 있다. 데이터 처리 VM과의 사설 연결 및 방화벽 설정은 개발자가 수행한다. P0-05의 나머지 증거는 이용 권한을 확인한 실제 수집 데이터의 문서 벡터와 사건 ID다. 운영 서버 간 종단간 검증과 A5000 운영 컨테이너의 재시작 복구도 남아 있다. [개발 진행 장부](../../docs/DEVELOPMENT_STATUS.md#2026-12-06-utc--실제-amd64--a5000-운영-검증)
 
 ### 배포 후 공유할 증거
 

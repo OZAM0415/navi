@@ -522,3 +522,44 @@ Git 확인은 `git switch main`, `git merge --ff-only docs/handoff-integration`,
 | 배포 파일 | `git archive`로 `29159443aec1cf5f76d6c1b83489cb63363202c1`의 `ai/`, `infra/ai/`, `contracts/ai/`를 아카이브했다. `.data/ai-deploy.mbWuqe/nabi-ai-29159443aec1.tar`의 내장 커밋, 추적 파일 26개와 SHA-256을 검증했다. 같은 폴더의 `FILES.txt`와 `.tar.sha256`에 목록과 검증값이 있다. 실제 아카이브가 AMD64 GPU Dockerfile의 Buildx 정적 검사에서 경고 없이 통과했다. 실제 환경 파일과 모델 가중치는 운영 서버에서 기존 파일을 사용한다. |
 | 사전 점검과 다음 단계 | `verify_gpu.sh --preflight`는 Ubuntu AMD64 호스트의 `nvidia-smi`, Docker Compose와 GPU 접근이 가능한 NVIDIA Container Toolkit, 먼저 빌드한 수정 이미지 및 기존 모델 볼륨이 필요하다. 기존 `COMPOSE_PROJECT_NAME`과 절대 경로의 `NABI_AI_ENV_FILE`을 설정하고 파일에 `NABI_AI_TOKEN`을 유지한다. 빌드와 스크립트에서 같은 `NABI_AI_GPU_IMAGE` 태그를 사용한다. 점검은 컨테이너 사용자, 라이브러리 import, CUDA 행렬 연산, 기존 스냅샷 읽기를 수행한다. [볼륨 대조 및 개발자 재배포 명령](../infra/ai/README.md#기존-캐시를-사용하는-uid-장애-재배포) |
 | P0-05 | 실제 AMD64/A5000에서 수정 이미지의 사전 점검, 고정 모델 revision 로딩, Ready 및 합성 단일·배치 추론 확인이 남아 있다. 정책뉴스 임베딩 권한은 기존 확인 대기 상태다. |
+
+## 2026-12-06 UTC · 실제 AMD64 / A5000 운영 검증
+
+아래 결과는 개발자가 보고한 Ubuntu AMD64 / RTX A5000 운영 호스트의 `nabi-ai-gpu:2915944` 실행 증거다. 아카이브의 `29159443aec1`과 동일 커밋이다. GPU 인프라 검증과 실제 BGE-M3 CUDA 추론 검증을 완료로 기록한다. [운영 검증 기록 및 재현 명령](../infra/ai/README.md#실제-amd64-gpu-검증)
+
+| 항목 | 결과 |
+|---|---|
+| GPU 컨테이너 | Docker GPU 이미지 빌드·실행 성공, 컨테이너 healthy. UID/GID `10001:10001`, `nabi-ai` 사용자 조회와 `HOME=/home/nabi-ai`, 임시 캐시 쓰기 및 기존 BGE-M3 Named Volume 재사용 성공 |
+| GPU와 실행 환경 | NVIDIA RTX A5000, Compute Capability 8.6, NVIDIA Driver 595.91.07, PyTorch `2.11.0+cu128`, CUDA Runtime 12.8, Transformers import 성공 |
+| 모델과 서비스 | 가중치 로딩 391/391, 모델 `BAAI/bge-m3`, revision `5617a9f61b028005a4858fdac845db406aefb181`, 전처리 `title-v1`, `inference_mode=cuda`, 1,024차원. `/health`는 `alive`, `/ready`는 `ready`, `bash infra/ai/verify_gpu.sh` 통과 |
+| 합성 입력 지표 | 실제 CUDA 모델의 유사 문장 코사인 0.8730491555847867, 비유사 문장 코사인 0.3822088942954042. 합성 문장 3개 배치 3회 순차 요청에서 85.05 documents/s, 요청 지연 중앙값 16.99 ms. 보고된 VRAM 사용량 1,375 / 24,564 MiB. 측정 범위는 이 입력의 루프백 검증에 한정된다. |
+| P0-05 | A5000 임베딩 검증 완료. 이용 권한이 확인된 실제 수집 문서의 벡터와 사건 ID 증거가 남아 있어 P0-05는 부분 완료다. 운영 서버 간 종단간 검증도 대기다. |
+| 접속 및 출처 | AI API는 `localhost:18091`에 바인딩되어 있다. 서버 간 접속과 방화벽은 개발자가 설정·검증한다. 정책뉴스 추가 호출 중단 상태(20/34회 사용, 14회 잔여)와 `blocked_source_rights`를 유지한다. |
+
+### 승인 브랜치 통합과 회귀
+
+| 항목 | 결과 |
+|---|---|
+| 로컬 main | `2915944` → `57cbc26` fast-forward, 산업 그래프 `40d8521` → 병합 `5ad4c42`, MVP `3dc180b`를 포함한 `0eb55e8` → 병합 `d547c3e`. 계보로 각 승인 커밋이 한 번 반영된 것을 확인했다. `DEVELOPMENT_STATUS.md`는 충돌 없이 자동 병합됐다. |
+| 회귀와 화면 | Python 135개(Collector·Spark·산업·사건·Gold 75, AI·FAISS·Backend 60), Vue 9개, Postman HTTP 5개 검증, Chrome 일반 54개·희소 그래프 9개 검사가 통과했다. 실제 병합 Web·Mock AI 이미지를 로컬 Linux ARM64에서 빌드했다. OpenTelemetry의 기존 사용 중단 예정 경고 1건을 확인했다. |
+| 합성 종단간 | 병합된 `verify_mvp.sh`를 기존 공식 BOK XLSX와 로컬 Chrome으로 새 격리 경로에 실행했다. Loader의 Mock AI HTTP, Spark, FAISS, Backend, Vue를 연결했다. 현재 문서 2→3건, 리비전 2→4개, 계보 2→5건, 동일 사건 ID를 확인했다. Gold·FAISS·Serving 재실행이 같은 세대를 재사용했고, 전체 재시작 이후 Serving 응답이 증분 직후와 바이트 단위로 동일했다. |
+| 장애 회복 | Silver 게시 직후 Driver 장애 14초, Mock AI 중단·재시도 22초, Backend 중단·기동 7초, 전체 Compose 중지·재기동·대조 20초였다. 이 값은 이번 로컬 합성 실행의 관측값이다. |
+| 로컬 증거 | `.data/main-integration-worktree/.data/mvp-e2e.Tg1aYu/`의 `vue-generations.json`, `vue-initial.png`, `vue-incremental.png`와 `merged-mvp-run.wuW2y9` 실행 기록을 보존했다. 브라우저 결과는 동일 작업 트리의 `.data/merged-chrome.mq3mlV/`에 있다. |
+| VM 배포 준비 | 로컬 main `d547c3eeceee130c16cff888b355b2b60e2dda96`의 배포 아카이브는 `.data/vm-deploy.WExFy3/nabi-vm-d547c3eeceee.tar`다. 내장 커밋·추적 파일 195개·SHA-256을 검사했다. 아카이브에서 Spark·Search·Backend·Web의 AMD64 Dockerfile 정적 검사와 Compose 설정 검사가 통과했다. Linux의 작성자 전용 게시 파일에서 Backend 그룹의 읽기·탐색 권한이 필요한 경우를 격리 컨테이너에서 재현했다. [VM 절차와 수용 기준](../infra/README.md#데이터-처리-vm-준비) |
+
+### 현재 P0 상태
+
+| 기준 | 확인된 증거와 남은 조건 |
+|---|---|
+| P0-01 | 로컬 ARM64 Compose 기동을 확인했다. VMware Linux AMD64 서비스 기동·health 증거 대기. |
+| P0-02 | 승인된 정책뉴스 실수집 및 Bronze를 이전에 확보했다. 20/34회 사용, 14회 잔여, 추가 호출 중단. |
+| P0-03 | 합성 Bronze 증분, 논리 중복 제거 및 체크포인트 재개를 재현했다. 운영 VM 재현 대기. |
+| P0-04 | 합성 기준창 및 공식 산업표 연결을 확인했다. 실제 과거 기준선과 실제 사건의 산업 매핑 대기. |
+| P0-05 | AMD64/A5000 GPU 인프라와 실제 BGE-M3 합성 단일·배치 추론 완료. 이용 권한을 확인한 실제 수집 문서 벡터·사건 ID 증거와 VM 연동 대기. |
+| P0-06 | 합성 트렌드 계산·결측 표시와 점수 근거를 검증했다. 실데이터 기준선 필요. |
+| P0-07 | 합성 FAISS 검색·근거 및 인덱스 복구를 재현했다. 운영 VM·실데이터 검색 결과 필요. |
+| P0-08 | 합성 Gold/FAISS와 Backend 응답의 Serving 세대 일치를 확인했다. 실제 분석 세대 조회 대기. |
+| P0-09 | 브라우저에서 차트·산업 그래프·계보·장애·자동 갱신을 확인했다. 실제 분석 세대 표시 대기. |
+| P0-10 | 격리한 합성 경로에서 장애·전체 Compose 재시작 복구를 재현했다. 실제 VM 및 A5000 운영 재시작 복구 검증 대기. |
+
+다음 개발 단계는 VMware Linux AMD64 데이터 처리 서버의 Compose 구축이다. 개발자가 사설 경로를 마련한 뒤 VM에서 GPU API에 접근할 수 있음을 확인하고, 기존 전체 서비스를 합성 데이터로 연결해 추론·Serving·웹 조회와 재시작을 비교한다. 실제 수집 데이터의 벡터화·사건 분류는 출처 이용 범위를 확인한 뒤 별도로 검증한다.
