@@ -1,5 +1,80 @@
 # 개발 진행 장부
 
+## 2026-12-06 UTC · Frontend 로컬 병합과 산업 그래프 개선
+
+| 항목 | 실행 결과 |
+|---|---|
+| Git | `main`을 `2c6cf8f` → `92f9443`으로 fast-forward해 `bc03da2`와 `92f9443`을 반영했다. `fix/industry-graph-ux`의 기준은 `92f9443`이다. MVP 통합 검증은 같은 기준의 별도 `test/mvp-integration` 작업 트리에서 진행한다. |
+| 병합 회귀 | Python 134개(Collector·Spark·산업·사건·Gold 75, AI·FAISS·Backend 59)와 기존 Vue 3개, Postman 저장 요청 5개·assertion 5개가 통과했다. FastAPI OpenTelemetry의 기존 사용 중단 예정 경고 1건이 있었다. Linux ARM64 Docker의 기존 Serving HTTP 직접 검증과 변경 전 Chrome 42개 검사도 통과했다. |
+| 그래프 | 1·2홉 원형 배치, 공급·사용 필터, 중심 전환, 선택 및 간선 근거, 확대·이동·화면 맞춤, 전체 화면을 구현했다. 기존 Backend 계약과 Vue Flow를 재사용했다. 개별 금액과 부호, 원천 셀, 공급→사용 방향은 응답의 값을 유지했다. API 응답 한도와 화면에 표시하는 범위의 제외 개수를 따로 제공한다. |
+| 개선 검증 | `npm test` 9개, `npm run build`, Linux ARM64 Docker 빌드·실행, 같은 Backend 응답을 사용한 Chrome 54개와 희소 합성 응답 9개 검사가 통과했다. 1920×1080, 1440×1000, 1280×800, 768×900, 390×844에서 대시보드 가로 넘침이 없었다. 산업 분석도 1440×1000·390×844에서 넘침이 없었다. |
+| 디자인 및 근거 | 기존 시안의 네이비·주황색과 전체 화면 구성을 유지했다. 시안과 이전 구현의 노드 영역을 원형·방사형으로 바꾸고 대시보드는 최대 6개 직접 이웃만 표시한다. 동일 합성 사건/공식 거래 세대의 변경 전은 `.data/industry-graph-before.w5McWZ/industry-graph.png`, 변경 후는 `.data/industry-graph-gold.0X8fQ4/industry-graph.png`, 기본 1홉은 같은 폴더의 `industry-graph-1hop.png`다. 외곽·음수 거래 시나리오는 `.data/industry-graph-outer.LOsLxj/industry-graph-sparse-demo-2hop.png`에 합성으로 표시했다. |
+| P0 영향 | P0-09의 합성 그래프 가독성과 접근성을 검증했다. P0-04의 공식 거래 근거 표시를 유지한다. 실제 사건·기준선·임베딩과 운영 AMD64 검증은 별도 수용 조건으로 남아 있다. |
+
+
+## 2026-12-05 UTC · Backend 병합과 Vue 산업 대시보드
+
+| 항목 | 실행 결과 |
+|---|---|
+| 병합 및 브랜치 | 작업 트리에서 제공된 PNG와 `handoff/`를 확인했다. 로컬 `main`을 `0ee3955`에서 `2c6cf8f`로 fast-forward해 승인된 `458f502`·`2c6cf8f`를 반영했다. `feat/frontend-dashboard` 기준은 `2c6cf8f`, 구현 커밋은 `bc03da2` (`feat(web): build incident intelligence dashboard`)다. |
+| Backend 회귀 | 병합 직후 Collector·Spark Docker 75개, AI HTTP 24개, FAISS 17개, Backend HTTP 18개로 **134개 통과**. Postman 5요청·5검증 통과. Backend 재시작 후 `b47cfa7d…` 세대를 읽고, Mock AI 중지 시 `/events`, `/trends`, `/industries`, `/ready`는 200, 검색은 503인 것을 확인했다. |
+| 개발 버전 | macOS ARM64 Node 22.20.0/npm 10.9.3, Vue 3.5.47, Vue Router 4.6.5, Vite 8.4.1와 Vue 플러그인 6.1.1, ECharts 6.1.0, Vue Flow 1.48.2, TypeScript 5.9.3와 vue-tsc 3.4.0. 사용자 승인 후 전용 설치와 lock 생성, `npm test` 3개 및 타입 검사·운영 번들이 통과했다. [선정·실행](../web/README.md) |
+| 실제 화면 | 종합 대시보드, 사건 탐색·상세, 산업 관계 분석, 의미 검색, 데이터 출처·시스템 상태, 없는 경로의 화면을 구현했다. PNG 시안의 네이비·주황색, 216px 탐색 영역, 64px 헤더와 12열을 사용했다. 고유 수집 문서 수의 전역 합계와 순위의 점수 변화 값은 API에 없어 추정하지 않는다. 산업 의미 관련성과 실제 공급→사용 거래를 별도 표시한다. |
+| Chrome 검증 | Linux ARM64 Docker 웹에서 실제 Backend·Mock AI로 **일반 검사 42건**이 통과했다. 런타임 예외와 가로 오버플로 없이 1920×1080, 1440×1000, 1280×800, 768×900, 390×844를 확인했다. 시계열·근거, 그래프 노드·간선 선택, 필터, 빈 검색, 존재하지 않는 사건·경로, 키보드 포커스 및 SPA 새로고침을 확인했다. 두 페이지 응답과 세대 변경은 브라우저 검증 탭에서 별도로 제어했다. |
+| 웹 장애와 복구 | 실제 Compose Mock AI 중지 시 검색에 장애를 표시했고 일반 사건 조회는 계속됐다. Backend 중지 시 연결 오류를 표시했다. 프런트엔드 재시작 후 심층 링크와 분석 세대·차트가 복구됐다. 기본 운영 빌드는 연결된 Backend가 합성 세대만 제공할 때 실제 분석 없음 상태를 표시했다. |
+| 스크린샷 | `.data/frontend-screenshots.wq1C9X/`에 PNG 15개와 `browser-normal.log`가 있다. `dashboard-1440x1000.png`, `event-detail.png`, `industry-graph.png`, `semantic-search.png`, `dashboard-390x844.png` 및 장애·재시작·운영 합성 차단 화면을 기록했다. |
+| 운영 검증과 호출 예산 | 정책뉴스 승인 34회 중 20회 사용·14회 잔여와 추가 호출 중단을 유지한다. 실제 기준선과 `ApproveDate` 시간 의미, 임베딩 권리, 전용 A5000 BGE-M3, Windows VMware Linux AMD64 운영 검증이 남아 있다. 현행 화면 증거는 합성 사건과 기존 Mock AI, 한국은행 공식 거래표다. |
+| 누적 시간 | 17:29 UTC부터 약 35분 작업했다. 이전 약 3시간 06분을 포함한 누계는 약 **3시간 41분**이다. |
+
+### P0 현황
+
+| ID | 상태 |
+|---|---|
+| P0-01 | 로컬 ARM64에서 Spark·Backend·Vue·Mock AI Compose 확인. 운영 VMware AMD64 검증 대기. |
+| P0-02 | 정책뉴스 실수집 증거 보유. 추가 조회는 제공기관 설명 대기. |
+| P0-03 | 합성 Bronze→Silver 증분 및 재시작 멱등성 확인. |
+| P0-04 | 실제 공식 거래표의 경로·셀·금액을 화면까지 표시했다. 실제 기준선과 BGE-M3 산업 매핑 대기. |
+| P0-05 | NABI 전용 A5000 추론과 실제 사건 분류·자료 권리 확인 대기. |
+| P0-06 | 합성 시계열에서 점수·기준선·신뢰도·결측 표시 확인. 실제 트렌드 검증 대기. |
+| P0-07 | 합성 FAISS 검색과 출처·문서·사건 근거 표시 확인. 실제 BGE-M3 질의 검증 대기. |
+| P0-08 | 합성 Serving의 12개 사용자 API와 Vue HTTP 연결 확인. 실제 분석 데이터 연동 대기. |
+| P0-09 | 주요 Vue 화면·그래프·검색·반응형·오류 상태의 합성 검증 완료. 승인된 실제 분석 세대 화면 검증 대기. |
+| P0-10 | Linux ARM64의 브라우저·Backend·Mock AI 장애 및 재시작 복구 확인. 운영 종단간 복구 대기. |
+
+다음은 `feat/frontend-dashboard`의 로컬 병합 검토와 전체 파이프라인 통합 검증이다. 실제 데이터와 배포 증거, 장비 재시작 복구를 기능 확대보다 우선한다. [Vue 코드로 보는 실행과 검증](../web/README.md)
+
+## 2026-12-06 UTC · Mac ARM64에서 MVP 파이프라인 통합 검증
+
+로컬 `main`은 `2c6cf8f` → `92f9443` fast-forward로 Frontend 두 커밋을 반영했다. 병합 후 Python 고유 회귀 134개, Vue 3개, Postman 5요청·5검증과 기존 Chrome 42개를 통과했다. 통합 작업의 기준 커밋은 `92f9443`, 브랜치는 `test/mvp-integration`이다. 정식 검증은 Linux ARM64 Docker 프로젝트 `nabi-mvp-qoptbe`에서 시행했고 전체 실행의 종료 코드는 0이다.
+
+| 검증 | 실측과 판정 |
+|---|---|
+| 최초 및 증분 | Collector가 최초 2건과 다음 3건의 Bronze를 게시했다. 같은 수집 ID는 완료 기록을 사용했다. 반복 원천 1건과 리비전 변경 1건을 입력으로 주어 Silver 고유 문서가 **2→3**, 리비전 **2→4**, 계보 행 **2→5**가 됐다. 중복 원천은 계보에 남았고 조회 문서는 최신 리비전 한 개로 유지됐다. |
+| 임베딩과 사건 | 실제 로컬 Mock HTTP에서 1,024차원 임베딩 2→4개를 처리했다. 완료된 키 네 개를 다음 실행에서 재사용했다. 시험용 장소와 주체는 Collector 원천의 합성 payload에서 추적했다. 최초 두 문서는 Batch가 사건으로 생성했고 다음 두 리비전은 해당 사건에 할당했다. 최초와 증분 이후 사건 ID는 `evt-ba5f1b53…`로 일치했다. |
+| Gold 및 산업 | 기본 가중치에서 단일 출처의 다양성 정보가 부족해 종합 점수는 `null`이다. 트렌드 창의 관측·볼륨 값은 1→2건으로 계산됐다. 별도의 기존 두 출처 합성 HTTP 검증에서 종합 점수 54.283756을 확인했다. 산업 연결의 공식 증거는 2020년 생산자가격 BOK `A → C01`, `E7`, 38,265,702백만원이다. 사건 매핑 프로필은 같은 Mock HTTP로 만든 합성 대조 벡터다. |
+| FAISS와 Serving | 동일 Mock 벡터는 FAISS에 하나의 벡터로 저장됐고 서로 다른 문서 근거 2→3건을 검색으로 조회했다. Silver·카탈로그·Gold·산업·FAISS·Serving 참조가 증분에서 각각 바뀌었고, 같은 입력의 Gold·FAISS·Serving은 이미 있는 세대를 재사용했다. Serving `54689a7e…` → `81af2c79…` 전환 전후 확인 당시의 API 데이터와 세대 헤더가 일치했다. |
+| 브라우저 | 새 페이지 요청 없이 같은 사건 URL에서 근거 문서가 2→3개로 갱신됐다. Chrome 런타임 예외와 1440×1000 가로 넘침은 관찰되지 않았다. Backend 연결 중단 시 화면이 오류를 표시했고 전체 재시작 뒤 동일 세대의 심층 링크·시계열·근거가 복구됐다. |
+| 격리와 재실행 | `bash infra/spark/verify_mvp.sh`에 기존 공식 XLSX의 절대 경로와 Chrome 주소를 전달했다. 첫 실행에서 확인된 설정별 Gold 경로와 `/sources` 배열 검증을 스크립트에 반영하고 새 격리 경로에서 끝까지 다시 검증했다. Linux ARM64 Docker 실행 중 1회 관측 메모리는 Master 254 MiB, Worker 872 MiB, Driver 133 MiB, Mock AI 35 MiB, Backend 61 MiB, Vue 22 MiB였다. 이 수치는 운영 최대 자원 기준으로 사용하지 않는다. |
+
+**장애와 복구**. Collector 실패 시 게시 0건이었다. 200ms HTTP 제한을 넘긴 테스트 응답은 두 키가 재시도 상태에 남았고 다음 소비 실행이 복구했다. Silver 게시 후 체크포인트 commit이 없던 배치에서 Driver를 재시작하자 게시 세대를 재사용하고 commit을 완료했다(13초). Mock AI 중단 시 일반 사건 조회는 200, 의미 검색은 503이었다. 대기 두 건이 재호출로 완료됐다(22초). Gold와 FAISS 부분 쓰기, 이전 산업 세대를 참조한 Serving 게시를 거절했고 각 정상 세대를 유지했다. Backend 재시작은 7초, 전체 서비스 중지 후 기동과 Silver·API 대조는 21초였다. 전체 재시작의 API 증거 JSON은 증분 직후와 바이트 단위로 같았다. 시간은 Mac 수행 단계 기준이다.
+
+증거 경로는 통합 작업 트리 `.data/mvp-e2e.QopTBe/`의 `one-lineage.log`, `two-lineage.log`, `restart-lineage.log`, `one-http.json`, `two-http.json`, `vue-generations.json`, `vue-initial.png`, `vue-incremental.png`, `backend-unavailable.png`, `restarted-detail.png`다. 표준 실행과 운영 VM에서 개발자가 수행할 명령은 배포 문서에 있다. [검증·운영 실행 가이드](../infra/README.md)
+
+| P0 | 확인된 증거와 남은 조건 |
+|---|---|
+| 01 | ARM64 로컬 Compose 서비스 6개 기동. VMware Linux AMD64의 기동·health 확인이 남아 있다. |
+| 02 | 기존 승인 정책뉴스 실수집과 Bronze 증거가 있다. 호출 20/34회, 14회 잔여이며 범위 확인 전 추가 호출이 중지되어 있다. |
+| 03 | 같은 합성 Collector의 두 파일, Silver 두 배치, 체크포인트 및 재시작 처리를 확인했다. 운영 VM에서 별도 재현한다. |
+| 04 | 합성 기준창과 공식 BOK 연결의 금액·단위·원본 셀을 확인했다. 정책뉴스의 실제 과거 기준선과 실제 산업 매핑이 남아 있다. |
+| 05 | Mock HTTP 벡터 4개와 일치하는 사건 ID를 확인했다. 이후 개발자의 A5000 CUDA 연산은 확인됐고 NABI BGE-M3 로딩·실제 임베딩·사건 분류가 남아 있다. |
+| 06 | 합성 점수 요소와 단일 출처의 `null`, 별도 두 출처 테스트의 종합 점수를 확인했다. 실제 기준선이 필요하다. |
+| 07 | 정확 검색·최신 문서 근거 3건과 인덱스 복구를 확인했다. BGE-M3 실제 질의가 필요하다. |
+| 08 | 동일 합성 Gold/FAISS·Serving·Backend 참조를 HTTP에서 대조했다. 권리를 확인한 실제 Gold 연동이 필요하다. |
+| 09 | Vue 동일 페이지 자동 갱신, 시계열, 거래·문서 근거, 합성 표지와 장애 화면을 확인했다. 실제 분석 세대 표시가 필요하다. |
+| 10 | ARM64에서 Collector·Spark·Pending·Gold·FAISS·Serving·Backend·Vue 복구를 검증했다. 실제 운영 VM 강제 재시작 후 같은 검증이 남아 있다. |
+
+정책뉴스의 `ApproveDate` 의미와 시간대, 0건과 누락의 구분, 건수 불일치, 권리 확인이 남아 있다. `insufficient_baseline`과 `blocked_source_rights`를 유지한다. 현재까지 기록된 이전 누계 약 3시간 41분에 병합·그래프·통합 검증 세션 약 50분을 더해 약 **4시간 31분**이다. 다음 작업은 로컬 브랜치 병합 검토, 승인된 운영 파일 배포와 실제 장비에서의 증거 수집이다.
+
 ## 2026-12-05 UTC · FAISS·정책뉴스 진단 병합과 사용자 Backend
 
 | 항목 | 실행 결과 |
@@ -424,3 +499,80 @@ Git 확인은 `git switch main`, `git merge --ff-only docs/handoff-integration`,
 | 재현 | 실행 명령, 데이터 범위·환경·버전, 통과·실패·skip·미실행과 실제 증거 |
 | 학습 | 데이터 흐름, 핵심 코드 원리와 대안, 예외, 직접 재현법과 한계 |
 | 후속 | 미해결 문제, P0별 상태, 다음 작업·브랜치, 필요한 승인 |
+
+
+## 2026-12-06 UTC · 실제 A5000 서비스 시작 계정 장애
+
+| 항목 | 실행 결과 |
+|---|---|
+| 실제 서버 증거 | 개발자가 `92f9443`의 Linux AMD64 GPU 이미지를 빌드했다. PyTorch 2.11.0+cu128, CUDA 12.8, A5000 인식과 CUDA 행렬 연산, 지정 revision의 BGE-M3 캐시 약 2.2 GB를 확인했다. Uvicorn은 실행했지만 Transformers import의 `getpwuid(10001)` 오류로 모델이 준비되지 않았다. |
+| 원인과 수정 | 기존 ARM64 Dev 이미지에서 같은 숫자 UID/GID와 passwd 조회 오류를 재현했다. 두 Dockerfile에 `nabi-ai` 계정/그룹을 UID/GID 10001로 등록하고 `HOME=/home/nabi-ai`와 `/tmp` 라이브러리 캐시를 지정했다. 서비스는 읽기 전용 rootfs 및 tmpfs를 사용하고 기존 모델 파일 소유권과 맞는 숫자 ID로 실행된다. |
+| 진단 | 모델 시작 실패의 단계, 예외 유형과 프레임의 파일명·함수·줄 번호를 내부 구조화 로그에 남긴다. 회귀에서 민감한 예외 메시지가 로그와 HTTP 본문에 노출되지 않고 `/health` 200, `/ready`와 임베딩의 기존 503 오류가 반환됐다. |
+| Mac 검증 | ARM64 Dev 이미지 빌드 및 `pip check`, 비특권 실제 UID/GID·`getpass`·`pwd`·FastAPI/Uvicorn import·tmpfs 쓰기, 합성 Named Volume의 10001:10001 소유 파일 재사용, 실제 Mock HTTP/Postman 4요청·4검증이 통과했다. 전체 Python 회귀 135개 통과, 기존 OpenTelemetry 사용 중단 예정 경고 1건이었다. |
+| 재배포 | `fix/ai-container-user`는 배포 기준 `92f9443`에서 별도 작업 트리로 생성했다. AMD64 Dockerfile 문법 정적 검사는 통과했다. 개발자가 수정된 GPU 이미지를 빌드하고 기존 Compose 프로젝트·Named Volume에 대해 `bash infra/ai/verify_gpu.sh --preflight`와 실제 기동 후 `bash infra/ai/verify_gpu.sh`를 수행한다. 코드·문서 변경은 로컬 병합 검토 대기다. [재배포 및 동일 볼륨 확인](../infra/ai/README.md#기존-캐시를-사용하는-uid-장애-재배포) |
+| P0-05 | 실제 CUDA 연산은 확인됐다. 수정 이미지에서 고정 revision 로딩·Ready·합성 단일/배치 추론 및 권리 확인된 실데이터 사건 분류가 수용 조건으로 남아 있다. |
+
+## 2026-12-06 UTC · AI 컨테이너 수정 병합 및 배포 확인
+
+| 항목 | 확인 결과 |
+|---|---|
+| 로컬 병합 | 승인된 `2915944`를 `92f9443`에서 `git merge --ff-only 2915944`로 로컬 `main`에 반영했다. 산업 그래프 `fix/industry-graph-ux`는 `40d8521`, MVP `test/mvp-integration`은 `0eb55e8`에서 병합 승인 대기다. 이 검증 기록은 `docs/ai-merge-verification`에 남긴다. |
+| UID·권한·볼륨 | Dev와 GPU Dockerfile에 비특권 `nabi-ai` UID/GID `10001:10001`을 확인했다. GPU Compose의 해석 결과는 읽기 전용 루트, `/tmp` tmpfs, 기본 프로젝트 `nabi-ai`의 `nabi-ai_ai-models` → `/models`였다. ARM64에서 실제 계정 조회, tmpfs 쓰기와 동일 소유권의 합성 Named Volume 파일을 오프라인으로 다시 읽었다. 병합된 AI 회귀 25개를 재실행해 모두 통과했다. |
+| 버전·다운로드 | `92f9443`과 비교해 모델 ID BAAI/bge-m3, revision `5617a9f61b028005a4858fdac845db406aefb181`, Python 3.12.16, PyTorch 2.11.0+cu128 및 CUDA 12.8 빌드와 의존성 핀을 대조했다. GPU Compose는 `HF_HUB_OFFLINE=1`이고 로더는 `local_files_only=True`다. 기존 프로젝트의 동일 볼륨에 지정 revision의 파일이 읽히면 재배포에 모델 다운로드 단계가 필요 없다. |
+| 배포 파일 | `git archive`로 `29159443aec1cf5f76d6c1b83489cb63363202c1`의 `ai/`, `infra/ai/`, `contracts/ai/`를 아카이브했다. `.data/ai-deploy.mbWuqe/nabi-ai-29159443aec1.tar`의 내장 커밋, 추적 파일 26개와 SHA-256을 검증했다. 같은 폴더의 `FILES.txt`와 `.tar.sha256`에 목록과 검증값이 있다. 실제 아카이브가 AMD64 GPU Dockerfile의 Buildx 정적 검사에서 경고 없이 통과했다. 실제 환경 파일과 모델 가중치는 운영 서버에서 기존 파일을 사용한다. |
+| 사전 점검과 다음 단계 | `verify_gpu.sh --preflight`는 Ubuntu AMD64 호스트의 `nvidia-smi`, Docker Compose와 GPU 접근이 가능한 NVIDIA Container Toolkit, 먼저 빌드한 수정 이미지 및 기존 모델 볼륨이 필요하다. 기존 `COMPOSE_PROJECT_NAME`과 절대 경로의 `NABI_AI_ENV_FILE`을 설정하고 파일에 `NABI_AI_TOKEN`을 유지한다. 빌드와 스크립트에서 같은 `NABI_AI_GPU_IMAGE` 태그를 사용한다. 점검은 컨테이너 사용자, 라이브러리 import, CUDA 행렬 연산, 기존 스냅샷 읽기를 수행한다. [볼륨 대조 및 개발자 재배포 명령](../infra/ai/README.md#기존-캐시를-사용하는-uid-장애-재배포) |
+| P0-05 | 실제 AMD64/A5000에서 수정 이미지의 사전 점검, 고정 모델 revision 로딩, Ready 및 합성 단일·배치 추론 확인이 남아 있다. 정책뉴스 임베딩 권한은 기존 확인 대기 상태다. |
+
+## 2026-12-06 UTC · 실제 AMD64 / A5000 운영 검증
+
+아래 결과는 개발자가 보고한 Ubuntu AMD64 / RTX A5000 운영 호스트의 `nabi-ai-gpu:2915944` 실행 증거다. 아카이브의 `29159443aec1`과 동일 커밋이다. GPU 인프라 검증과 실제 BGE-M3 CUDA 추론 검증을 완료로 기록한다. [운영 검증 기록 및 재현 명령](../infra/ai/README.md#실제-amd64-gpu-검증)
+
+| 항목 | 결과 |
+|---|---|
+| GPU 컨테이너 | Docker GPU 이미지 빌드·실행 성공, 컨테이너 healthy. UID/GID `10001:10001`, `nabi-ai` 사용자 조회와 `HOME=/home/nabi-ai`, 임시 캐시 쓰기 및 기존 BGE-M3 Named Volume 재사용 성공 |
+| GPU와 실행 환경 | NVIDIA RTX A5000, Compute Capability 8.6, NVIDIA Driver 595.91.07, PyTorch `2.11.0+cu128`, CUDA Runtime 12.8, Transformers import 성공 |
+| 모델과 서비스 | 가중치 로딩 391/391, 모델 `BAAI/bge-m3`, revision `5617a9f61b028005a4858fdac845db406aefb181`, 전처리 `title-v1`, `inference_mode=cuda`, 1,024차원. `/health`는 `alive`, `/ready`는 `ready`, `bash infra/ai/verify_gpu.sh` 통과 |
+| 합성 입력 지표 | 실제 CUDA 모델의 유사 문장 코사인 0.8730491555847867, 비유사 문장 코사인 0.3822088942954042. 합성 문장 3개 배치 3회 순차 요청에서 85.05 documents/s, 요청 지연 중앙값 16.99 ms. 보고된 VRAM 사용량 1,375 / 24,564 MiB. 측정 범위는 이 입력의 루프백 검증에 한정된다. |
+| P0-05 | A5000 임베딩 검증 완료. 이용 권한이 확인된 실제 수집 문서의 벡터와 사건 ID 증거가 남아 있어 P0-05는 부분 완료다. 운영 서버 간 종단간 검증도 대기다. |
+| 접속 및 출처 | AI API는 `localhost:18091`에 바인딩되어 있다. 서버 간 접속과 방화벽은 개발자가 설정·검증한다. 정책뉴스 추가 호출 중단 상태(20/34회 사용, 14회 잔여)와 `blocked_source_rights`를 유지한다. |
+
+### 승인 브랜치 통합과 회귀
+
+| 항목 | 결과 |
+|---|---|
+| 로컬 main | `2915944` → `57cbc26` fast-forward, 산업 그래프 `40d8521` → 병합 `5ad4c42`, MVP `3dc180b`를 포함한 `0eb55e8` → 병합 `d547c3e`. 계보로 각 승인 커밋이 한 번 반영된 것을 확인했다. `DEVELOPMENT_STATUS.md`는 충돌 없이 자동 병합됐다. |
+| 회귀와 화면 | Python 135개(Collector·Spark·산업·사건·Gold 75, AI·FAISS·Backend 60), Vue 9개, Postman HTTP 5개 검증, Chrome 일반 54개·희소 그래프 9개 검사가 통과했다. 실제 병합 Web·Mock AI 이미지를 로컬 Linux ARM64에서 빌드했다. OpenTelemetry의 기존 사용 중단 예정 경고 1건을 확인했다. |
+| 합성 종단간 | 병합된 `verify_mvp.sh`를 기존 공식 BOK XLSX와 로컬 Chrome으로 새 격리 경로에 실행했다. Loader의 Mock AI HTTP, Spark, FAISS, Backend, Vue를 연결했다. 현재 문서 2→3건, 리비전 2→4개, 계보 2→5건, 동일 사건 ID를 확인했다. Gold·FAISS·Serving 재실행이 같은 세대를 재사용했고, 전체 재시작 이후 Serving 응답이 증분 직후와 바이트 단위로 동일했다. |
+| 장애 회복 | Silver 게시 직후 Driver 장애 14초, Mock AI 중단·재시도 22초, Backend 중단·기동 7초, 전체 Compose 중지·재기동·대조 20초였다. 이 값은 이번 로컬 합성 실행의 관측값이다. |
+| 로컬 증거 | `.data/main-integration-worktree/.data/mvp-e2e.Tg1aYu/`의 `vue-generations.json`, `vue-initial.png`, `vue-incremental.png`와 `merged-mvp-run.wuW2y9` 실행 기록을 보존했다. 브라우저 결과는 동일 작업 트리의 `.data/merged-chrome.mq3mlV/`에 있다. |
+| VM 배포 준비 | 로컬 main `d547c3eeceee130c16cff888b355b2b60e2dda96`의 배포 아카이브는 `.data/vm-deploy.WExFy3/nabi-vm-d547c3eeceee.tar`다. 내장 커밋·추적 파일 195개·SHA-256을 검사했다. 아카이브에서 Spark·Search·Backend·Web의 AMD64 Dockerfile 정적 검사와 Compose 설정 검사가 통과했다. Linux의 작성자 전용 게시 파일에서 Backend 그룹의 읽기·탐색 권한이 필요한 경우를 격리 컨테이너에서 재현했다. [VM 절차와 수용 기준](../infra/README.md#데이터-처리-vm-준비) |
+
+### 현재 P0 상태
+
+| 기준 | 확인된 증거와 남은 조건 |
+|---|---|
+| P0-01 | 로컬 ARM64 Compose 기동을 확인했다. VMware Linux AMD64 서비스 기동·health 증거 대기. |
+| P0-02 | 승인된 정책뉴스 실수집 및 Bronze를 이전에 확보했다. 20/34회 사용, 14회 잔여, 추가 호출 중단. |
+| P0-03 | 합성 Bronze 증분, 논리 중복 제거 및 체크포인트 재개를 재현했다. 운영 VM 재현 대기. |
+| P0-04 | 합성 기준창 및 공식 산업표 연결을 확인했다. 실제 과거 기준선과 실제 사건의 산업 매핑 대기. |
+| P0-05 | AMD64/A5000 GPU 인프라와 실제 BGE-M3 합성 단일·배치 추론 완료. 이용 권한을 확인한 실제 수집 문서 벡터·사건 ID 증거와 VM 연동 대기. |
+| P0-06 | 합성 트렌드 계산·결측 표시와 점수 근거를 검증했다. 실데이터 기준선 필요. |
+| P0-07 | 합성 FAISS 검색·근거 및 인덱스 복구를 재현했다. 운영 VM·실데이터 검색 결과 필요. |
+| P0-08 | 합성 Gold/FAISS와 Backend 응답의 Serving 세대 일치를 확인했다. 실제 분석 세대 조회 대기. |
+| P0-09 | 브라우저에서 차트·산업 그래프·계보·장애·자동 갱신을 확인했다. 실제 분석 세대 표시 대기. |
+| P0-10 | 격리한 합성 경로에서 장애·전체 Compose 재시작 복구를 재현했다. 실제 VM 및 A5000 운영 재시작 복구 검증 대기. |
+
+다음 개발 단계는 VMware Linux AMD64 데이터 처리 서버의 Compose 구축이다. 개발자가 사설 경로를 마련한 뒤 VM에서 GPU API에 접근할 수 있음을 확인하고, 기존 전체 서비스를 합성 데이터로 연결해 추론·Serving·웹 조회와 재시작을 비교한다. 실제 수집 데이터의 벡터화·사건 분류는 출처 이용 범위를 확인한 뒤 별도로 검증한다.
+
+## 2026-12-06 KST · 단일 VM 운영 기준과 README
+
+| 구분 | 실제 결과 |
+|---|---|
+| Git 및 범위 | 로컬 `main`을 `d547c3e`에서 승인된 `b39ede0`으로 fast-forward했다. `docs/project-readme`를 `b39ede0`에서 분기해 배포 가이드와 대표 문서를 갱신했다. |
+| 확정 VM | Windows VMware Ubuntu Server 24.04 LTS AMD64 한 대에 8 vCPU·20 GiB RAM, 동적 OS 60 GiB·데이터 150 GiB, UEFI·NVMe·Bridged/DHCP를 사용한다. VM 시간대는 `Asia/Seoul`, 데이터와 Spark의 처리 시각은 UTC다. ext4 UUID 기반 `/data` 아래 Docker, containerd 이미지 저장소가 필요한 경우의 경로, NABI 처리 데이터를 구분했다. [VM 운영 가이드](../infra/README.md#데이터-처리-vm-준비) |
+| Spark 자원 | Compose 기본 Worker 2코어·1 GiB, 앱 최대 2코어, Driver 768 MiB·Executor 512 MiB를 순차 수용 시험 기준으로 유지했다. 동시 실행은 Worker 4코어·4 GiB를 시작 후보로 두고 앱별 Executor 배정·메모리·디스크·지연을 실측한다. |
+| 배포 아카이브 | Git 전체 ID `b39ede05950b22ac7418127b4d4c474976532a81`, `.data/vm-deploy.hxq2kH/nabi-vm-b39ede05950b.tar`. SHA-256 `9f786e00f7c02b6b70d3bba1312e83830d2d47f9f71d6dfae2b1d3259c7fcda7`. `git get-tar-commit-id`, 파일 목록 195개, 제외 항목과 체크섬을 검증했다. 아카이브·체크섬·파일 목록은 로컬 산출물이다. |
+| 배포 설정 검증 | 아카이브를 별도 경로에 풀어 Compose 5개 서비스, 공유 bind, Backend의 읽기 전용 게시 디렉터리, 루프백 바인딩, Spark 자원 기본값을 검사했다. Spark·Search·Backend·Web의 `docker buildx build --check --platform linux/amd64` 4개가 경고 없이 통과했다. |
+| README 재현 | 격리 ARM64 Docker에서 Mock AI·Backend·Vue 이미지를 빌드하고 합성 Serving·FAISS를 준비했다. 동일 Origin `/healthz`, `/ready`, 사건 페이지(total 3), 의미 검색(2건), Compose 종료를 실제 확인했다. `npm --prefix web test` 9개가 통과했다. 기존 합성 전체 파이프라인·Python·Postman·Chrome 기록은 앞의 병합 검증에서 확인한다. |
+| 시각 검증 | README의 물리·논리 Mermaid 2개를 로컬 Chrome에서 Mermaid 11.12.0으로 파싱·렌더링했다. 기존 실제 DEMO DATA 화면 PNG 4장(각 1440×1000)을 브라우저로 디코딩 확인했다. [대표 화면](../README.md#화면) |
+| 미검증과 다음 작업 | 실제 VMware VM 설치·AMD64 빌드·서비스 기동·디스크 재부팅 마운트 및 A5000 사설 통신·재시작 복구는 개발자가 운영 환경에서 확인한다. A5000 실제 CUDA 합성 추론은 이미 확보한 증거를 사용한다. P0는 위 10개 항목의 상태를 유지한다. 정책뉴스는 20/34회 사용·14회 잔여, 추가 호출 중단, `blocked_source_rights`와 `insufficient_baseline` 유지다. |

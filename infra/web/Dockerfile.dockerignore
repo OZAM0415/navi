@@ -1,0 +1,6 @@
+**
+!web/**
+web/node_modules
+web/dist
+web/.env*
+!contracts/api/openapi.v1.json

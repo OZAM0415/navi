@@ -1,0 +1,25 @@
+services:
+  frontend:
+    image: nabi-web:0.1.0
+    build:
+      context: ../..
+      dockerfile: infra/web/Dockerfile
+      args:
+        VITE_ALLOW_DEMO: ${NABI_WEB_ALLOW_DEMO:-false}
+    init: true
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    restart: unless-stopped
+    environment:
+      NABI_WEB_BACKEND_ORIGIN: ${NABI_WEB_BACKEND_ORIGIN:-http://backend:8000}
+    ports:
+      - "${NABI_WEB_BIND_IP:-127.0.0.1}:${NABI_WEB_PORT:-18093}:8080"
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8080/healthz').then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))"]
+      interval: 5s
+      timeout: 3s
+      retries: 6
+    logging:
+      driver: json-file
+      options: { max-size: "10m", max-file: "3" }

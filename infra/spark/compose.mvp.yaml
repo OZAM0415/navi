@@ -1,0 +1,7 @@
+# Local integration overlay. Base infra/spark/compose.yaml comes first.
+services:
+  spark-driver:
+    networks: [spark-local, default]
+    volumes:
+      - ../../collectors:/opt/nabi/collectors:ro
+      - ../../tests:/opt/nabi/tests:ro

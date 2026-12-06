@@ -25,7 +25,7 @@
 | D19 | AI 학습 단계 | A 사전학습 모델→B NumPy/MLlib 직접 알고리즘·평가→C LoRA/QLoRA 필요시 |
 | D20 | 30시간 MVP | 종단간 동작 우선, 나머지는 수개월 고도화; 기존 코드 재사용, UI Mock 병행 |
 | D21 | Spark Standalone | 단일 호스트 Compose Master/Worker, 후속 물리적 분산 |
-| D22 | 장비 역할 | Windows i5 32GB VMware Linux VM 운영, M4 24GB 개발, M1 32GB 선택 Worker, RTX A5000 독립 추론 |
+| D22 | 장비 역할 | Windows의 VMware Ubuntu VM 한 대(8 vCPU·20 GiB)에서 데이터 처리·조회, Mac M4 24 GB 개발, RTX A5000 별도 추론. Worker 확장은 후속 검토. [확정 운영 구성](../infra/README.md#데이터-처리-vm-준비) |
 | D23 | 사설 통신 | LAN 및 학원-자택 VPN, 웹 포트포워딩 철회, 허용 장비만 접속 |
 | D24 | 초기 웹 보안 범위 | 사설 LAN/VPN HTTP, HTTPS/자체 로그인 제외; 인터넷 직접 노출 금지, 방화벽 제한 |
 | D25 | 기존 WireGuard | Windows에 설치·설정 및 VM 라우팅 검증; 필요시 VM 직접 연결 후보 |

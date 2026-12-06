@@ -1,0 +1,21 @@
+import { createApp } from 'vue'
+import { createRouter, createWebHistory } from 'vue-router'
+import App from './App.vue'
+import './style.css'
+
+const router = createRouter({
+  history: createWebHistory(),
+  scrollBehavior(to, from, saved) { return saved ?? (to.path !== from.path ? { top: 0 } : undefined) },
+  routes: [
+    { path: '/', name: 'dashboard', component: () => import('./pages/Dashboard.vue') },
+    { path: '/events', name: 'events', component: () => import('./pages/Events.vue') },
+    { path: '/events/:eventId', name: 'event', component: () => import('./pages/EventDetail.vue') },
+    { path: '/industry', name: 'industry', component: () => import('./pages/Industry.vue') },
+    { path: '/search', name: 'search', component: () => import('./pages/Search.vue') },
+    { path: '/sources', name: 'sources', component: () => import('./pages/Status.vue'), props: { sourcesPage: true } },
+    { path: '/status', name: 'status', component: () => import('./pages/Status.vue') },
+    { path: '/:pathMatch(.*)*', name: 'not-found', component: () => import('./pages/NotFound.vue') },
+  ],
+})
+
+createApp(App).use(router).mount('#app')
