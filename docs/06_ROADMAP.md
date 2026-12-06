@@ -62,3 +62,10 @@
 Collector 환경 복구 뒤 `collectors/`에서 `.venv/bin/python -m pytest -q -rs tests`를 실행한다. Spark 케이스의 skip 사유를 기록하고 호환 Java·PySpark 환경의 `python -m pytest -q -rs tests/test_spark_bronze.py`로 재현한다. 승인된 Compose 구성이 생기면 `docker compose --profile mvp config --quiet`와 `docker compose --profile mvp ps`로 검증하고, 실제 사설 health·VM 재시작 전후 건수와 오프셋을 확인한다.
 
 작업별로 동작 원리, 대안, 명령, 실측 결과, 직접 재현할 작은 표본과 한계를 남긴다. 후속 학습은 데이터 품질·사건 생명주기 → GPU/RAG → 물리 분산과 장애 → NumPy/MLlib/FAISS 비교 → 모니터링·저장 고도화 → 필요시 모델 훈련 및 예측 연구 순으로 진행한다. `benchmarks/`에는 버전, 하드웨어, 표본 출처, 모델과 전처리, 반복 조건, 결과·한계를 기록한다. 처리량·지연, 클러스터 shuffle, 검색 Recall@K와 사건 분류 정밀도·재현율을 측정하고 MLflow는 실험 관리 필요성이 확인되면 검토한다.
+
+## 실제 운영 전환 후속 순서
+
+1. [출처 이용 권한과 실제 Coverage 계약](OPERATIONS_TRANSITION.md)을 먼저 검토한다. 승인 뒤 권리가 확인된 데이터 경로와 완료 근거를 구현한다.
+2. [Event·Topic 최소 변경안](EVENT_TOPIC_DESIGN.md)을 검토하고 기존 카탈로그와 트렌드 집계에 연결할 범위를 결정한다.
+3. 실제 데이터 처리 안정화 후 현행 CLI와 Compose를 기반으로 자동화를 구현한다. 작업 순서·재시도·재부팅·세대 갱신을 [운영 자동화 수용 기준](01_PRD.md#운영-자동화-수용-기준)으로 검증한다.
+4. 권한 수정과 실제 데이터 기능을 통합 릴리스로 승인받아 개발자가 AMD64 운영 VM에서 검증한다. 기존 CUDA 결과, Silver, 체크포인트와 카탈로그를 보존한다.

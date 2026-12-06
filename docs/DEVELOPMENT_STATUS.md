@@ -588,3 +588,14 @@ Git 확인은 `git switch main`, `git merge --ff-only docs/handoff-integration`,
 | 테스트 | Linux ARM64 Collector·Spark·사건·Gold 75개, 기존 Mac AI·FAISS·Backend 60개로 Python 회귀 135개 통과. 기존 OpenTelemetry 경고 1건, 실패·Skip 0개. Vue 9개, Linux 권한 역할 검증, Compose 설정 검증, AMD64 Spark Dockerfile 정적 검사 통과. |
 | 전환과 롤백 | [운영 가이드](../infra/README.md#linux-게시-파일-권한)의 새 경로를 사용한다. 기존 `root:root` 산출물, 실제 CUDA 결과와 체크포인트는 보존한다. 신규 경로에는 새 출력·체크포인트 쌍을 사용한다. 문제 발생 시 기존 Compose 프로젝트·릴리스·이미지와 포인터를 다시 선택한다. 실제 AMD64 운영 반영은 개발자가 승인 후 수행한다. |
 | 범위 및 P0 | 운영 AMD64의 기존 수집·Silver와 실제 A5000 추론은 개발자 보고 증거로 유지한다. 이번 권한 수정의 현장 적용, 권리 확인된 사건 분석과 운영 복구는 대기다. P0 수용 기준과 정책뉴스 호출 중단은 그대로다. Event·Topic 검토안은 별도로 제출하며 계약은 미확정이다. |
+
+## Linux 권한 수정 병합과 운영 전환 설계
+
+| 구분 | 상태와 근거 |
+|---|---|
+| 로컬 병합 | `main`의 깨끗한 작업 트리에서 승인된 `6e11600`, `f341ddb`만 확인하고 `4ce684a`에서 `f341ddb4ea524f6c44370dd5b58a47dc839c80da`로 fast-forward했다. 병합 후 `main` 작업 트리는 깨끗하다. |
+| 병합 후 검증 | 로컬 Linux UID/GID 역할·독자·비인가·게시 중단 복구 재검증 통과. 병합본 Python 135개(Collector·Spark·사건·Gold 75개, AI·FAISS·Backend 60개)와 Vue 9개가 통과했다. OpenTelemetry 사용 중단 예정 경고 1건. Compose의 비특권 Spark 계정, Backend 보조 읽기 그룹·읽기 전용 마운트를 대조했다. |
+| 실제 AMD64 권한 수용 | **미완료, 통합 릴리스까지 반영 보류.** 운영 서버와 기존 CUDA 벡터·Silver·체크포인트·카탈로그를 보존한다. 이후 현장에서 실제 UID/GID, 세 역할의 접근, 게시 복구와 볼륨·세대 보존을 확인한다. |
+| 다음 계약 | `docs/operations-transition-design`에서 권리 판정·철회, Collector 시도 기록과 Coverage, 기존 Event와 Topic 후보의 최소 연결을 제안한다. 기존 계약은 승인 검토 단계다. [권리와 Coverage](OPERATIONS_TRANSITION.md) · [Event·Topic](EVENT_TOPIC_DESIGN.md) |
+| 운영 자동화 과제 | 수집 주기, 상시 Streaming, Pending·Event·Topic 증분, 정기 Batch와 산업·FAISS·Serving 갱신을 후속 작업에 추가했다. 실행 순서·단일 작성자, 실패·재시도, 재부팅 복구, UI 정상 세대 반영, 작업 상태·마지막 성공 시각의 수용 기준을 기록했다. 실제 데이터 기능 안정화 후 구현한다. [운영 수용 기준](01_PRD.md#운영-자동화-수용-기준) |
+| 실제 출처 | 정책뉴스는 34회 중 20회 사용·14회 잔여이며 추가 호출 중단을 유지한다. 권리 미확인 데이터의 AI 처리는 계속 차단한다. |
