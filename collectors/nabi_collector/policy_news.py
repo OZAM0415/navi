@@ -164,6 +164,15 @@ def _records(data: bytes) -> Iterator[SourceRecord]:
     yield from records
 
 
+def audited_records(data: bytes, audit: ResponseAudit) -> list[SourceRecord]:
+    """Keep verified empty and filtered responses distinguishable for an audited run."""
+    audit.response_sha256 = hashlib.sha256(data).hexdigest()
+    records = list(_eligible_records(_response_items(data, audit)))
+    audit.rights_filtered_count = len(records)
+    audit.deduplicated_count = len({row.source_record_id for row in records})
+    return records
+
+
 class PolicyNewsCollector:
     source = "policy-news"
 

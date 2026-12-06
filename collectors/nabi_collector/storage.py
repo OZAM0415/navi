@@ -22,6 +22,10 @@ class Completion:
     record_count: int
 
 
+def bronze_line(record: BronzeRecord) -> str:
+    return json.dumps(asdict(record), ensure_ascii=False, allow_nan=False, separators=(",", ":")) + "\n"
+
+
 @contextmanager
 def _publish_text(staging: Path, destination: Path) -> Iterator[TextIO]:
     staging.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -139,10 +143,7 @@ class CollectionStorage:
         count = 0
         with _publish_text(self.staging_dir, self.bronze_path(ingest_date)) as stream:
             for record in records:
-                json.dump(
-                    asdict(record), stream, ensure_ascii=False, allow_nan=False, separators=(",", ":")
-                )
-                stream.write("\n")
+                stream.write(bronze_line(record))
                 count += 1
             if count == 0:
                 raise ValueError("collection did not yield any records")
