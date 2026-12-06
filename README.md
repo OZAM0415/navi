@@ -10,7 +10,7 @@ Collector는 정책뉴스와 합성 Bronze v1을 게시하고, Spark는 Silver·
 
 1. [개발 규칙](AGENTS.md)과 [D01~D32 결정 원장](docs/DECISIONS.md)
 2. [제품 범위와 P0 수용 기준](docs/01_PRD.md)
-3. [시스템·인프라](docs/02_ARCHITECTURE.md), [데이터 계약](docs/03_DATA_SPEC.md), [출처 등록부](docs/SOURCE_REGISTRY.md)
+3. [시스템·인프라](docs/02_ARCHITECTURE.md), [로컬 통합 검증과 VM 배포](infra/README.md), [데이터 계약](docs/03_DATA_SPEC.md), [출처 등록부](docs/SOURCE_REGISTRY.md)
 4. [Spark·AI·산업 분석](docs/04_ANALYSIS.md), [API와 화면](docs/05_API_UI.md)
 5. [30시간 일정·검증·학습](docs/06_ROADMAP.md), [설계 변경 기록](docs/adr/0002-handoff-integration.md)
 
