@@ -83,6 +83,45 @@ try {
     await navigate('/')
     await check('운영 빌드의 합성 데이터 차단', "document.querySelector('main')?.innerText.includes('게시된 실제 분석 데이터가 없습니다') && !document.querySelector('.demo-banner')")
     await screenshot('production-no-demo', 1440, 1000)
+  } else if (mode === 'graph-sparse') {
+    const events = await fetch(`${origin}/api/v1/events?limit=1`).then(response => response.json())
+    const event = events.data.items[0].event_id
+    // This tab uses a sparse synthetic topology to exercise edges that dense official data may hide.
+    await send('Page.addScriptToEvaluateOnNewDocument', { source: `{
+      const real = window.fetch.bind(window);
+      window.fetch = async (input, init) => {
+        const url = new URL(input, location.href), response = await real(input, init);
+        if (!url.pathname.endsWith('/industries') || !url.searchParams.has('max_hops') || !response.ok) return response;
+        const body = await response.json(), graph = body.data, template = graph.edges[0];
+        const ids = ['A', 'C01', 'C02', 'C03'];
+        const edge = (source, target, cell, amount) => ({ ...template, id: cell, cell, source, target,
+          supplier_code: source, using_code: target, amount_million_krw: amount });
+        const [ab, ba, bc, aa] = [edge('A', 'C01', 'Z91', -17), edge('C01', 'A', 'Z92', 40),
+          edge('C01', 'C02', 'Z93', 70), edge('A', 'A', 'Z94', 5)];
+        graph.nodes = graph.nodes.filter(node => ids.includes(node.id) && (graph.max_hops === 2 || node.id !== 'C02'));
+        graph.nodes.forEach(node => { node.is_mapped = node.id === 'A'; });
+        graph.mappings = graph.mappings.filter(mapping => mapping.industry_code === 'A');
+        graph.edges = graph.max_hops === 2 ? [ab, ba, bc, aa] : [ab, ba, aa];
+        graph.paths = graph.max_hops === 2 ? [{ ...graph.paths[0], route_id: 'synthetic-2-hop', anchor_industry_code: 'A',
+          direction: 'supply_downstream', hop_count: 2, path_codes: ['A', 'C01', 'C02'], links: [ab, bc] }] : [];
+        graph.total_nodes = 5; graph.total_edges = 8; graph.total_paths = 4; graph.truncated = true;
+        return Response.json(body, { headers: response.headers });
+      }
+    }` })
+    await navigate(`/industry?event=${event}`)
+    await check('단일 중심 산업과 복수 역할, 1홉 기본', "document.querySelector('.demo-banner') && document.querySelectorAll('.industry-node').length === 2 && document.querySelector('.industry-node.both') && !document.querySelector('.graph-center')")
+    await check('음수 간선과 순환 거래 유지', "document.querySelector('.graph-trade.is-negative')?.getAttribute('marker-end') && document.querySelectorAll('.graph-trade').length === 3")
+    await execute("document.querySelector('.graph-trade.is-negative').dispatchEvent(new MouseEvent('click', { bubbles: true }))")
+    await check('간선 클릭 시 음수 금액과 원본 셀 표시', "document.querySelector('.graph-detail').innerText.includes('-17 백만원') && document.querySelector('.graph-detail').innerText.includes('Z91')")
+    await click('.graph-hops button:nth-child(2)')
+    await check('2홉 외곽 노드와 간접 선 표시', `document.querySelector('.industry-node[data-hop="2"][data-code="C02"]') && document.querySelector('.graph-trade.is-indirect')`)
+    await check('응답에서 생략된 수 표시', "document.querySelector('.graph-footer').innerText.includes('응답에서 산업 1개, 간선 4개')")
+    await choose('거래 방향', 'supply')
+    await check('공급만 표시하면 사용 경로 제외', `!document.querySelector('.industry-node[data-code="C02"]') && !document.querySelector('.graph-trade.is-negative')`)
+    await choose('거래 방향', 'use')
+    await check('사용만 표시하면 게시된 2홉 경로 복원', `document.querySelector('.industry-node[data-code="C02"]') && document.querySelector('.graph-trade.is-negative')`)
+    await choose('거래 방향', 'both')
+    await screenshot('industry-graph-sparse-demo-2hop', 1440, 1000)
   } else if (mode === 'restarted') {
     const data = await fetch(`${origin}/api/v1/events?limit=1`).then(response => response.json())
     const event = data.data.items[0].event_id
@@ -114,13 +153,58 @@ try {
     await check('SPA 심층 링크 새로고침', '!!document.querySelector(".component-scores")')
     await navigate(`/industry?event=${event}`)
     await check('Vue Flow 산업 그래프 및 조회 한도', "document.querySelectorAll('.vue-flow__node').length > 2 && document.querySelector('.graph-footer').innerText.includes('조회 한도 적용')")
-    await click('.industry-node')
-    await check('산업 노드 선택', "document.querySelector('.graph-detail').innerText.includes('사건 산업 관련성')")
+    await check('중심 산업은 캔버스 중심, 상세는 1홉부터', `(() => {
+      const c = document.querySelector('.industry-canvas')?.getBoundingClientRect();
+      const n = document.querySelector('.industry-node.anchor .industry-orb')?.getBoundingClientRect();
+      return c && n && Math.abs(c.x + c.width/2 - n.x - n.width/2) < 4
+        && Math.abs(c.y + c.height/2 - n.y - n.height/2) < 4
+        && document.querySelector('.industry-canvas').dataset.hops === '1'
+        && !document.querySelector('.industry-node[data-hop="2"]');
+    })()`)
+    await screenshot('industry-graph-1hop', 1440, 1000)
+    const originalCenter = await execute("document.querySelector('.industry-node.anchor').dataset.code")
+    await click('.industry-node[data-hop="1"]')
+    await check('산업 선택은 중심 산업을 유지하고 비인접 관계를 흐리게 표시', `document.querySelector('.industry-node.anchor')?.dataset.code === ${JSON.stringify(originalCenter)} && document.querySelector('.graph-detail').innerText.includes('사건 산업 관련성') && document.querySelector('.graph-trade.is-dimmed')`)
+    await click('.industry-controls > button:not(.graph-fullscreen)')
+    await check('선택 초기화', "!document.querySelector('.graph-trade.is-dimmed')")
+    const secondCenter = await execute("document.querySelector('.graph-center select option:last-child').value")
+    assert.notEqual(secondCenter, originalCenter)
+    await choose('중심 산업', secondCenter)
+    await check('복수 매핑 중 중심을 독립적으로 변경', `document.querySelector('.industry-node.anchor')?.dataset.code === ${JSON.stringify(secondCenter)}`)
+    await choose('중심 산업', '')
     const trade = await execute("document.querySelector('label.select-edge select option:nth-child(2)')?.value")
     assert.ok(trade, '게시된 거래 간선')
     await choose('거래 간선 선택', trade)
     await check('거래 간선 선택과 원본 셀', `document.querySelector('.graph-detail').innerText.includes('실제 거래 금액') && document.querySelector('.graph-detail').innerText.includes(${JSON.stringify(trade)})`)
     await screenshot('industry-graph', 1440, 1000)
+    await click('.graph-hops button:nth-child(2)')
+    await check('상세 그래프에서 2홉 전환', "document.querySelector('.industry-canvas')?.dataset.hops === '2' && document.querySelector('.graph-hops button:nth-child(2)')?.getAttribute('aria-pressed') === 'true'")
+    await click('button[aria-label="화면 맞춤"]')
+    const transform = await execute("document.querySelector('.industry-canvas .vue-flow__transformationpane').style.transform")
+    await click('button[aria-label="확대"]')
+    await check('확대 제어 반영', `document.querySelector('.industry-canvas .vue-flow__transformationpane').style.transform !== ${JSON.stringify(transform)}`)
+    await click('button[aria-label="축소"]')
+    await click('button[aria-label="화면 맞춤"]')
+    await check('화면 맞춤 시 중심과 축척 복구', `document.querySelector('.industry-canvas .vue-flow__transformationpane').style.transform === ${JSON.stringify(transform)}`)
+    const pane = await execute(`(() => {
+      const r = document.querySelector('.industry-canvas').getBoundingClientRect();
+      return { x: r.right - 48, y: r.top + 56 };
+    })()`)
+    await send('Input.dispatchMouseEvent', { type: 'mousePressed', ...pane, button: 'left', buttons: 1, clickCount: 1 })
+    await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: pane.x - 75, y: pane.y + 22, buttons: 1 })
+    await send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: pane.x - 75, y: pane.y + 22, button: 'left' })
+    await check('캔버스 드래그 이동', `document.querySelector('.industry-canvas .vue-flow__transformationpane').style.transform !== ${JSON.stringify(transform)}`)
+    await delay(180)
+    await click('button[aria-label="화면 맞춤"]')
+    if (await execute("Boolean(document.querySelector('.graph-fullscreen'))")) {
+      await click('.graph-fullscreen')
+      await check('전체 화면 그래프 진입', "document.querySelector('.graph-dialog[open] .industry-canvas') && document.querySelector('.graph-dialog .demo-banner')")
+      await click('.graph-fullscreen')
+      await check('전체 화면 그래프 닫기', '!document.querySelector(".graph-dialog[open]") && document.activeElement.matches(".graph-fullscreen")')
+    }
+    await screenshot('industry-graph-2hop', 1440, 1000)
+    await screenshot('industry-graph-390x844', 390, 844)
+    await send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 1000, deviceScaleFactor: 1, mobile: false })
     await navigate('/search')
     await check('검색 준비', "document.querySelector('.search-form button[type=submit]') && !document.querySelector('.search-form button[type=submit]').disabled")
     await submitSearch()
