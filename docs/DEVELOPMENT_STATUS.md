@@ -43,6 +43,38 @@
 
 다음은 `feat/frontend-dashboard`의 로컬 병합 검토와 전체 파이프라인 통합 검증이다. 실제 데이터와 배포 증거, 장비 재시작 복구를 기능 확대보다 우선한다. [Vue 코드로 보는 실행과 검증](../web/README.md)
 
+## 2026-12-06 UTC · Mac ARM64에서 MVP 파이프라인 통합 검증
+
+로컬 `main`은 `2c6cf8f` → `92f9443` fast-forward로 Frontend 두 커밋을 반영했다. 병합 후 Python 고유 회귀 134개, Vue 3개, Postman 5요청·5검증과 기존 Chrome 42개를 통과했다. 통합 작업의 기준 커밋은 `92f9443`, 브랜치는 `test/mvp-integration`이다. 정식 검증은 Linux ARM64 Docker 프로젝트 `nabi-mvp-qoptbe`에서 시행했고 전체 실행의 종료 코드는 0이다.
+
+| 검증 | 실측과 판정 |
+|---|---|
+| 최초 및 증분 | Collector가 최초 2건과 다음 3건의 Bronze를 게시했다. 같은 수집 ID는 완료 기록을 사용했다. 반복 원천 1건과 리비전 변경 1건을 입력으로 주어 Silver 고유 문서가 **2→3**, 리비전 **2→4**, 계보 행 **2→5**가 됐다. 중복 원천은 계보에 남았고 조회 문서는 최신 리비전 한 개로 유지됐다. |
+| 임베딩과 사건 | 실제 로컬 Mock HTTP에서 1,024차원 임베딩 2→4개를 처리했다. 완료된 키 네 개를 다음 실행에서 재사용했다. 시험용 장소와 주체는 Collector 원천의 합성 payload에서 추적했다. 최초 두 문서는 Batch가 사건으로 생성했고 다음 두 리비전은 해당 사건에 할당했다. 최초와 증분 이후 사건 ID는 `evt-ba5f1b53…`로 일치했다. |
+| Gold 및 산업 | 기본 가중치에서 단일 출처의 다양성 정보가 부족해 종합 점수는 `null`이다. 트렌드 창의 관측·볼륨 값은 1→2건으로 계산됐다. 별도의 기존 두 출처 합성 HTTP 검증에서 종합 점수 54.283756을 확인했다. 산업 연결의 공식 증거는 2020년 생산자가격 BOK `A → C01`, `E7`, 38,265,702백만원이다. 사건 매핑 프로필은 같은 Mock HTTP로 만든 합성 대조 벡터다. |
+| FAISS와 Serving | 동일 Mock 벡터는 FAISS에 하나의 벡터로 저장됐고 서로 다른 문서 근거 2→3건을 검색으로 조회했다. Silver·카탈로그·Gold·산업·FAISS·Serving 참조가 증분에서 각각 바뀌었고, 같은 입력의 Gold·FAISS·Serving은 이미 있는 세대를 재사용했다. Serving `54689a7e…` → `81af2c79…` 전환 전후 확인 당시의 API 데이터와 세대 헤더가 일치했다. |
+| 브라우저 | 새 페이지 요청 없이 같은 사건 URL에서 근거 문서가 2→3개로 갱신됐다. Chrome 런타임 예외와 1440×1000 가로 넘침은 관찰되지 않았다. Backend 연결 중단 시 화면이 오류를 표시했고 전체 재시작 뒤 동일 세대의 심층 링크·시계열·근거가 복구됐다. |
+| 격리와 재실행 | `bash infra/spark/verify_mvp.sh`에 기존 공식 XLSX의 절대 경로와 Chrome 주소를 전달했다. 첫 실행에서 확인된 설정별 Gold 경로와 `/sources` 배열 검증을 스크립트에 반영하고 새 격리 경로에서 끝까지 다시 검증했다. Linux ARM64 Docker 실행 중 1회 관측 메모리는 Master 254 MiB, Worker 872 MiB, Driver 133 MiB, Mock AI 35 MiB, Backend 61 MiB, Vue 22 MiB였다. 이 수치는 운영 최대 자원 기준으로 사용하지 않는다. |
+
+**장애와 복구**. Collector 실패 시 게시 0건이었다. 200ms HTTP 제한을 넘긴 테스트 응답은 두 키가 재시도 상태에 남았고 다음 소비 실행이 복구했다. Silver 게시 후 체크포인트 commit이 없던 배치에서 Driver를 재시작하자 게시 세대를 재사용하고 commit을 완료했다(13초). Mock AI 중단 시 일반 사건 조회는 200, 의미 검색은 503이었다. 대기 두 건이 재호출로 완료됐다(22초). Gold와 FAISS 부분 쓰기, 이전 산업 세대를 참조한 Serving 게시를 거절했고 각 정상 세대를 유지했다. Backend 재시작은 7초, 전체 서비스 중지 후 기동과 Silver·API 대조는 21초였다. 전체 재시작의 API 증거 JSON은 증분 직후와 바이트 단위로 같았다. 시간은 Mac 수행 단계 기준이다.
+
+증거 경로는 통합 작업 트리 `.data/mvp-e2e.QopTBe/`의 `one-lineage.log`, `two-lineage.log`, `restart-lineage.log`, `one-http.json`, `two-http.json`, `vue-generations.json`, `vue-initial.png`, `vue-incremental.png`, `backend-unavailable.png`, `restarted-detail.png`다. 표준 실행과 운영 VM에서 개발자가 수행할 명령은 배포 문서에 있다. [검증·운영 실행 가이드](../infra/README.md)
+
+| P0 | 확인된 증거와 남은 조건 |
+|---|---|
+| 01 | ARM64 로컬 Compose 서비스 6개 기동. VMware Linux AMD64의 기동·health 확인이 남아 있다. |
+| 02 | 기존 승인 정책뉴스 실수집과 Bronze 증거가 있다. 호출 20/34회, 14회 잔여이며 범위 확인 전 추가 호출이 중지되어 있다. |
+| 03 | 같은 합성 Collector의 두 파일, Silver 두 배치, 체크포인트 및 재시작 처리를 확인했다. 운영 VM에서 별도 재현한다. |
+| 04 | 합성 기준창과 공식 BOK 연결의 금액·단위·원본 셀을 확인했다. 정책뉴스의 실제 과거 기준선과 실제 산업 매핑이 남아 있다. |
+| 05 | Mock HTTP 벡터 4개와 일치하는 사건 ID를 확인했다. 이후 개발자의 A5000 CUDA 연산은 확인됐고 NABI BGE-M3 로딩·실제 임베딩·사건 분류가 남아 있다. |
+| 06 | 합성 점수 요소와 단일 출처의 `null`, 별도 두 출처 테스트의 종합 점수를 확인했다. 실제 기준선이 필요하다. |
+| 07 | 정확 검색·최신 문서 근거 3건과 인덱스 복구를 확인했다. BGE-M3 실제 질의가 필요하다. |
+| 08 | 동일 합성 Gold/FAISS·Serving·Backend 참조를 HTTP에서 대조했다. 권리를 확인한 실제 Gold 연동이 필요하다. |
+| 09 | Vue 동일 페이지 자동 갱신, 시계열, 거래·문서 근거, 합성 표지와 장애 화면을 확인했다. 실제 분석 세대 표시가 필요하다. |
+| 10 | ARM64에서 Collector·Spark·Pending·Gold·FAISS·Serving·Backend·Vue 복구를 검증했다. 실제 운영 VM 강제 재시작 후 같은 검증이 남아 있다. |
+
+정책뉴스의 `ApproveDate` 의미와 시간대, 0건과 누락의 구분, 건수 불일치, 권리 확인이 남아 있다. `insufficient_baseline`과 `blocked_source_rights`를 유지한다. 현재까지 기록된 이전 누계 약 3시간 41분에 병합·그래프·통합 검증 세션 약 50분을 더해 약 **4시간 31분**이다. 다음 작업은 로컬 브랜치 병합 검토, 승인된 운영 파일 배포와 실제 장비에서의 증거 수집이다.
+
 ## 2026-12-05 UTC · FAISS·정책뉴스 진단 병합과 사용자 Backend
 
 | 항목 | 실행 결과 |
