@@ -608,3 +608,10 @@ Git 확인은 `git switch main`, `git merge --ff-only docs/handoff-integration`,
 | 설계 | 별도 Topic 카탈로그와 문서 다중 소속, 고정 anchor 기반 ID, 증분 할당과 Batch 신규 발견, Topic 단위 `trend-v1`, 산업·검색·Serving·화면 전환을 제안했다. 기존 Event v1 및 P0 10개 기준을 보존한다. [Topic 설계](EVENT_TOPIC_DESIGN.md) · [ADR 0004](adr/0004-topic-centered-analysis.md) |
 | 검증과 다음 단계 | 기존 소스 및 계약 대조, 신규 상대 링크·앵커 15개 확인, Chrome에서 Mermaid 논리 모델 렌더링, P0 10개와 점수 가중치 유지 확인. 실제 자료 분류·운영 배포의 수용은 대기다. 이용 범위 확인, 승인된 실제 표본의 시간 순서 평가, ID·계약·기존 세대와의 병행 게시 검증 순으로 진행한다. |
 | 운영 상태 | Linux 권한 수정의 실제 AMD64 수용은 통합 릴리스 대기다. 정책뉴스 추가 호출 중단을 유지하고 권리 미확인 자료의 AI 처리는 차단한다. 데이터·체크포인트·카탈로그를 보존한다. |
+
+## 2026-12-06 UTC · Topic 기술 선정과 구현 승인 준비
+
+- `docs/topic-centered-design`의 `293cdc1`을 기준으로 Topic의 코사인 기반 Structured Streaming 증분 할당 및 기존 Event의 Complete-link 조건을 확장한 Spark Batch 발견을 채택했다. 고정세대에서 근거와 Pending을 기록하고 한 Batch 작성자가 카탈로그를 게시하는 것을 권장한다. [공식 기술 설계](TOPIC_CLUSTERING_DESIGN.md)
+- 영역별 현행 진입점·계약·검증·롤백과 구현 전 승인 항목을 작성했다. 실험 예산과 임계값은 운영 기준이 아니며, 품질 하한 및 실자료 권리·Coverage는 검증과 승인 대기다. [구현 계획](TOPIC_IMPLEMENTATION_PLAN.md) · [ADR 0004](adr/0004-topic-centered-analysis.md)
+- 상대 링크와 섹션 앵커를 대조하고 로컬 Chrome에서 Topic 논리 모델의 Mermaid 렌더링을 확인했다. `git diff --check`를 통과했다.
+- 운영 소스와 기존 P0 10개·trend-v1을 보존하고 기존 실데이터와 체크포인트를 유지한다. 정책뉴스 추가 호출과 권리 미확인 자료의 AI 처리는 중단 상태이며, 실제 AMD64 권한 수용과 운영 반영은 후속 통합 릴리스 대기다.
