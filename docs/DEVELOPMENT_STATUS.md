@@ -1,5 +1,17 @@
 # 개발 진행 장부
 
+## 2026-12-06 UTC · Frontend 로컬 병합과 산업 그래프 개선
+
+| 항목 | 실행 결과 |
+|---|---|
+| Git | `main`을 `2c6cf8f` → `92f9443`으로 fast-forward해 `bc03da2`와 `92f9443`을 반영했다. `fix/industry-graph-ux`의 기준은 `92f9443`이다. MVP 통합 검증은 같은 기준의 별도 `test/mvp-integration` 작업 트리에서 진행한다. |
+| 병합 회귀 | Python 134개(Collector·Spark·산업·사건·Gold 75, AI·FAISS·Backend 59)와 기존 Vue 3개, Postman 저장 요청 5개·assertion 5개가 통과했다. FastAPI OpenTelemetry의 기존 사용 중단 예정 경고 1건이 있었다. Linux ARM64 Docker의 기존 Serving HTTP 직접 검증과 변경 전 Chrome 42개 검사도 통과했다. |
+| 그래프 | 1·2홉 원형 배치, 공급·사용 필터, 중심 전환, 선택 및 간선 근거, 확대·이동·화면 맞춤, 전체 화면을 구현했다. 기존 Backend 계약과 Vue Flow를 재사용했다. 개별 금액과 부호, 원천 셀, 공급→사용 방향은 응답의 값을 유지했다. API 응답 한도와 화면에 표시하는 범위의 제외 개수를 따로 제공한다. |
+| 개선 검증 | `npm test` 9개, `npm run build`, Linux ARM64 Docker 빌드·실행, 같은 Backend 응답을 사용한 Chrome 54개와 희소 합성 응답 9개 검사가 통과했다. 1920×1080, 1440×1000, 1280×800, 768×900, 390×844에서 대시보드 가로 넘침이 없었다. 산업 분석도 1440×1000·390×844에서 넘침이 없었다. |
+| 디자인 및 근거 | 기존 시안의 네이비·주황색과 전체 화면 구성을 유지했다. 시안과 이전 구현의 노드 영역을 원형·방사형으로 바꾸고 대시보드는 최대 6개 직접 이웃만 표시한다. 동일 합성 사건/공식 거래 세대의 변경 전은 `.data/industry-graph-before.w5McWZ/industry-graph.png`, 변경 후는 `.data/industry-graph-gold.0X8fQ4/industry-graph.png`, 기본 1홉은 같은 폴더의 `industry-graph-1hop.png`다. 외곽·음수 거래 시나리오는 `.data/industry-graph-outer.LOsLxj/industry-graph-sparse-demo-2hop.png`에 합성으로 표시했다. |
+| P0 영향 | P0-09의 합성 그래프 가독성과 접근성을 검증했다. P0-04의 공식 거래 근거 표시를 유지한다. 실제 사건·기준선·임베딩과 운영 AMD64 검증은 별도 수용 조건으로 남아 있다. |
+
+
 ## 2026-12-05 UTC · Backend 병합과 Vue 산업 대시보드
 
 | 항목 | 실행 결과 |

@@ -29,7 +29,7 @@ const { value, error, loading, retry } = useSnapshot(async (expected, signal) =>
   const [timeline, graph] = focus ? await Promise.all([
     call('/api/v1/events/{event_id}/timeline', { ...options, eventId: focus.event_id, query: range }),
     expected.industry_generation ? optional(call('/api/v1/events/{event_id}/industries', {
-      ...options, eventId: focus.event_id, query: { node_limit: 8, edge_limit: 14, path_limit: 12 },
+      ...options, eventId: focus.event_id, query: { max_hops: 1, node_limit: 33, edge_limit: 70, path_limit: 70 },
     }), ['industry_not_ready']) : null,
   ]) : [null, null]
   return { trends: trends.data, recent: recent.data, rising: rising.data.total, industries: industries?.data.total ?? null,
