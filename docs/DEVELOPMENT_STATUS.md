@@ -563,3 +563,16 @@ Git 확인은 `git switch main`, `git merge --ff-only docs/handoff-integration`,
 | P0-10 | 격리한 합성 경로에서 장애·전체 Compose 재시작 복구를 재현했다. 실제 VM 및 A5000 운영 재시작 복구 검증 대기. |
 
 다음 개발 단계는 VMware Linux AMD64 데이터 처리 서버의 Compose 구축이다. 개발자가 사설 경로를 마련한 뒤 VM에서 GPU API에 접근할 수 있음을 확인하고, 기존 전체 서비스를 합성 데이터로 연결해 추론·Serving·웹 조회와 재시작을 비교한다. 실제 수집 데이터의 벡터화·사건 분류는 출처 이용 범위를 확인한 뒤 별도로 검증한다.
+
+## 2026-12-06 KST · 단일 VM 운영 기준과 README
+
+| 구분 | 실제 결과 |
+|---|---|
+| Git 및 범위 | 로컬 `main`을 `d547c3e`에서 승인된 `b39ede0`으로 fast-forward했다. `docs/project-readme`를 `b39ede0`에서 분기해 배포 가이드와 대표 문서를 갱신했다. |
+| 확정 VM | Windows VMware Ubuntu Server 24.04 LTS AMD64 한 대에 8 vCPU·20 GiB RAM, 동적 OS 60 GiB·데이터 150 GiB, UEFI·NVMe·Bridged/DHCP를 사용한다. VM 시간대는 `Asia/Seoul`, 데이터와 Spark의 처리 시각은 UTC다. ext4 UUID 기반 `/data` 아래 Docker, containerd 이미지 저장소가 필요한 경우의 경로, NABI 처리 데이터를 구분했다. [VM 운영 가이드](../infra/README.md#데이터-처리-vm-준비) |
+| Spark 자원 | Compose 기본 Worker 2코어·1 GiB, 앱 최대 2코어, Driver 768 MiB·Executor 512 MiB를 순차 수용 시험 기준으로 유지했다. 동시 실행은 Worker 4코어·4 GiB를 시작 후보로 두고 앱별 Executor 배정·메모리·디스크·지연을 실측한다. |
+| 배포 아카이브 | Git 전체 ID `b39ede05950b22ac7418127b4d4c474976532a81`, `.data/vm-deploy.hxq2kH/nabi-vm-b39ede05950b.tar`. SHA-256 `9f786e00f7c02b6b70d3bba1312e83830d2d47f9f71d6dfae2b1d3259c7fcda7`. `git get-tar-commit-id`, 파일 목록 195개, 제외 항목과 체크섬을 검증했다. 아카이브·체크섬·파일 목록은 로컬 산출물이다. |
+| 배포 설정 검증 | 아카이브를 별도 경로에 풀어 Compose 5개 서비스, 공유 bind, Backend의 읽기 전용 게시 디렉터리, 루프백 바인딩, Spark 자원 기본값을 검사했다. Spark·Search·Backend·Web의 `docker buildx build --check --platform linux/amd64` 4개가 경고 없이 통과했다. |
+| README 재현 | 격리 ARM64 Docker에서 Mock AI·Backend·Vue 이미지를 빌드하고 합성 Serving·FAISS를 준비했다. 동일 Origin `/healthz`, `/ready`, 사건 페이지(total 3), 의미 검색(2건), Compose 종료를 실제 확인했다. `npm --prefix web test` 9개가 통과했다. 기존 합성 전체 파이프라인·Python·Postman·Chrome 기록은 앞의 병합 검증에서 확인한다. |
+| 시각 검증 | README의 물리·논리 Mermaid 2개를 로컬 Chrome에서 Mermaid 11.12.0으로 파싱·렌더링했다. 기존 실제 DEMO DATA 화면 PNG 4장(각 1440×1000)을 브라우저로 디코딩 확인했다. [대표 화면](../README.md#화면) |
+| 미검증과 다음 작업 | 실제 VMware VM 설치·AMD64 빌드·서비스 기동·디스크 재부팅 마운트 및 A5000 사설 통신·재시작 복구는 개발자가 운영 환경에서 확인한다. A5000 실제 CUDA 합성 추론은 이미 확보한 증거를 사용한다. P0는 위 10개 항목의 상태를 유지한다. 정책뉴스는 20/34회 사용·14회 잔여, 추가 호출 중단, `blocked_source_rights`와 `insufficient_baseline` 유지다. |
