@@ -7,13 +7,41 @@ import os
 import time
 from collections.abc import Callable
 from contextlib import asynccontextmanager
+from pathlib import PurePath
+from traceback import walk_tb
 
 from ai.contract import (
     DIMENSION, MAX_BODY, ContractError, Item, Model, model_for, parse_request, utc_now, vector_norm,
 )
-from ai.model import Encode, ModelUnavailable, load_encoder
+from ai.model import Encode, EncoderInitializationError, ModelUnavailable, load_encoder
 
 LOGGER = logging.getLogger("uvicorn.error.nabi.embedding")
+
+
+def initialization_code(error: BaseException) -> str:
+    if isinstance(error, ModelUnavailable) and str(error) in {
+        "cuda_unavailable", "cuda_initialization_failed", "model_dimension_mismatch",
+    }:
+        return str(error)
+    if isinstance(error, ModuleNotFoundError):
+        return "model_dependency_missing"
+    if isinstance(error, OSError):
+        return "model_files_unavailable"
+    if type(error).__name__ == "OutOfMemoryError":
+        return "cuda_out_of_memory"
+    return "model_initialization_failed"
+
+
+def safe_traceback(error: BaseException) -> list[dict[str, object]]:
+    # Frame metadata is useful for diagnostics without reading source or rendering exception messages.
+    chain = []
+    current: BaseException | None = error
+    while current is not None and len(chain) < 4:
+        frames = [{"file": PurePath(frame.f_code.co_filename).name, "line": line, "function": frame.f_code.co_name}
+                  for frame, line in walk_tb(current.__traceback__)]
+        chain.append({"exception_type": type(current).__name__, "frames": frames[-16:]})
+        current = current.__cause__
+    return chain
 
 
 class EmbeddingService:
@@ -34,19 +62,21 @@ class EmbeddingService:
         self.startup_error = "loading"
         try:
             self.encoder = await asyncio.to_thread(self.loader, self.model)
-        except ModelUnavailable as error:
-            self.startup_error = str(error)
-        except ModuleNotFoundError:
-            self.startup_error = "model_dependency_missing"
-        except OSError:
-            self.startup_error = "model_files_unavailable"
-        except Exception as error:
-            self.startup_error = ("cuda_out_of_memory" if type(error).__name__ == "OutOfMemoryError"
-                                  else "model_initialization_failed")
-        self.log("model_ready" if self.encoder else "model_unavailable", code=self.startup_error if not self.encoder else None)
+        except Exception as failure:
+            error = failure
+            stage = "startup"
+            if isinstance(failure, EncoderInitializationError) and failure.__cause__ is not None:
+                error = failure.__cause__
+                stage = failure.stage
+            self.startup_error = initialization_code(error)
+            self.log("model_unavailable", level=logging.ERROR, code=self.startup_error, stage=stage,
+                     exception_type=type(error).__name__, traceback=safe_traceback(error))
+        else:
+            self.log("model_ready" if self.encoder else "model_unavailable",
+                     code=None if self.encoder else self.startup_error)
 
-    def log(self, event: str, **fields: object) -> None:
-        LOGGER.info(json.dumps({"event": event, "inference_mode": self.model.inference_mode, **fields}))
+    def log(self, event: str, *, level: int = logging.INFO, **fields: object) -> None:
+        LOGGER.log(level, json.dumps({"event": event, "inference_mode": self.model.inference_mode, **fields}))
 
     def authorize(self, authorization: str) -> None:
         if not authorization.isascii() or not hmac.compare_digest(authorization, f"Bearer {self.token}"):

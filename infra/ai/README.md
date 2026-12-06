@@ -36,7 +36,7 @@ Mac ARM64와 Ubuntu의 실제 CPU 아키텍처는 이미지와 wheel 선택을 �
 
 개발자가 확인한 현재 운영 호스트는 Ubuntu 24.04.5 LTS, `x86_64` / Xen, 8 vCPU, 시스템 RAM 24GB다. RTX A5000의 VRAM은 24,564 MiB이며 Driver 595.91.07, Docker 29.9.2, Compose v5.6.1, NVIDIA Container Toolkit 1.20.1을 사용한다. 초기 4 vCPU·7.7 GiB 출력은 이전 점검 기록으로 보존한다. 현재 배포 시 Docker 저장소와 모델 볼륨의 여유 공간은 `docker info --format '{{.DockerRootDir}}'`와 `df -h`로 확인한다.
 
-기존 컨테이너에서 장치 사용과 LLM 실행은 개발자가 확인했다. `nvidia-smi`의 CUDA 13.2는 Driver의 지원 범위다. 595.91.07은 CUDA 12.8 GA에 대응하는 Linux Driver 570.26보다 최신이므로 NVIDIA 하위 호환성 조건에 해당한다. NABI 전용 BGE-M3 컨테이너 빌드, `torch.version.cuda`, 실제 Tensor 연산 및 임베딩은 이 가이드로 별도 검증한다. [NVIDIA CUDA 하위 호환성](https://docs.nvidia.com/deploy/cuda-compatibility/latest/why-cuda-compatibility.html) · [CUDA 12.8 릴리스 노트](https://docs.nvidia.com/cuda/archive/12.8.0/cuda-toolkit-release-notes/index.html)
+기존 컨테이너에서 장치 사용과 LLM 실행은 개발자가 확인했다. `nvidia-smi`의 CUDA 13.2는 Driver의 지원 범위다. 595.91.07은 CUDA 12.8 GA에 대응하는 Linux Driver 570.26보다 최신이므로 NVIDIA 하위 호환성 조건에 해당한다. 개발자는 배포 커밋 `92f9443`에서 AMD64 GPU 이미지 빌드, PyTorch 2.11.0+cu128와 CUDA Runtime 12.8, A5000 인식·행렬 연산, 2.2 GB 모델 캐시와 고정 revision을 확인했다. 서비스는 모델 import에서 UID 조회 오류가 발생해 unhealthy였다. 수정 이미지의 모델 초기화와 실제 임베딩은 재배포 검증 항목이다. [NVIDIA CUDA 하위 호환성](https://docs.nvidia.com/deploy/cuda-compatibility/latest/why-cuda-compatibility.html) · [CUDA 12.8 릴리스 노트](https://docs.nvidia.com/cuda/archive/12.8.0/cuda-toolkit-release-notes/index.html)
 
 ## Ubuntu 설정 변경 절차
 
@@ -121,6 +121,42 @@ bash infra/ai/verify_gpu.sh
 ```
 
 모델 준비 명령은 별도 승인을 받아 공식 고정 revision의 Dense 파일만 볼륨에 채운다. 이미지에는 코드·라이브러리만 들어간다. 운영 서비스는 오프라인 설정에서 볼륨을 재사용한다. PyTorch에서 보는 CUDA 버전, 실제 이미지 ID와 베이스 digest, 전이 패키지 목록을 검증 기록에 남긴다.
+
+## 기존 캐시를 사용하는 UID 장애 재배포
+
+기존 이미지의 `USER 10001:10001`은 프로세스 권한을 지정했지만 passwd 항목을 만들지 않았다. Python 3.12의 `getpass.getuser()`는 로그인 이름 환경 변수가 비어 있을 경우 passwd를 조회한다. TorchInductor 기본 캐시 경로 계산에서 해당 UID 조회가 실패해 Transformers import가 중단됐다. 새 이미지에는 비특권 `nabi-ai` 계정과 그룹을 UID/GID `10001:10001`로 등록한다. `HOME=/home/nabi-ai`는 passwd의 홈과 일치한다. `XDG_CACHE_HOME`과 TorchInductor·Triton 캐시는 `/tmp/nabi-ai-cache` 아래의 쓰기 가능한 tmpfs를 사용한다. 모델은 `/models/hf`의 기존 Named Volume에서 읽는다. [Python getpass](https://docs.python.org/3.12/library/getpass.html) · [PyTorch 2.11 캐시 코드](https://github.com/pytorch/pytorch/blob/v2.11.0/torch/_inductor/runtime/cache_dir_utils.py) · [Docker 볼륨](https://docs.docker.com/engine/storage/volumes/)
+
+먼저 위의 승인된 릴리스 전송 절차에 따라 새 커밋의 파일을 기존 서버에 배치한다. 이미 운영에 사용한 환경 파일과 같은 Compose 프로젝트 이름을 선택한다. 기본 이름은 `nabi-ai`다. 이전 컨테이너의 모델 볼륨 이름을 확인하고 같은 프로젝트에서 사전 점검을 통과한 뒤 서비스만 재생성한다.
+
+```bash
+(
+  set -euo pipefail
+  export NABI_AI_ENV_FILE="$HOME/nabi-ai/ai.env"
+  export COMPOSE_PROJECT_NAME='<기존-Compose-프로젝트명>'
+  export NABI_AI_GPU_IMAGE="nabi-ai-gpu:$nabi_release"
+  nabi_compose=(docker compose --env-file "$NABI_AI_ENV_FILE" -f infra/ai/compose.yaml --profile gpu)
+
+  nabi_old_container="$("${nabi_compose[@]}" ps -a -q ai-gpu)"
+  test -n "$nabi_old_container"
+  nabi_cache_volume="$(docker inspect --format '{{range .Mounts}}{{if eq .Destination "/models"}}{{.Name}}{{end}}{{end}}' "$nabi_old_container")"
+  test -n "$nabi_cache_volume"
+  docker volume inspect --format '{{.Name}}' "$nabi_cache_volume"
+
+  "${nabi_compose[@]}" config --quiet
+  "${nabi_compose[@]}" build ai-gpu
+  bash infra/ai/verify_gpu.sh --preflight
+  "${nabi_compose[@]}" up -d --no-build --no-deps --force-recreate --wait --wait-timeout 200 ai-gpu
+
+  nabi_new_container="$("${nabi_compose[@]}" ps -q ai-gpu)"
+  test "$(docker inspect --format '{{range .Mounts}}{{if eq .Destination "/models"}}{{.Name}}{{end}}{{end}}' "$nabi_new_container")" = "$nabi_cache_volume"
+  bash infra/ai/verify_gpu.sh
+  "${nabi_compose[@]}" logs --tail 100 ai-gpu
+)
+```
+
+`--preflight`는 일회성 컨테이너의 실제 사용자로 passwd, 그룹, 임시 캐시 쓰기, AutoModel/AutoTokenizer import, CUDA 행렬 연산과 기존 모델 파일 읽기를 검사한다. 운영 컨테이너는 같은 볼륨을 오프라인으로 사용하고 로딩·워밍업 뒤에 `/ready`를 연다. 운영 재배포 절차에서 `ai.model --download`는 최초 캐시 마련이나 별도로 승인된 누락 복구에 해당한다. 이미 캐시한 모델을 이 재배포에서 그대로 사용한다.
+
+시작 실패 시 Docker 로그의 `model_unavailable` 이벤트에 `stage`, `exception_type`, `traceback`이 기록된다. 단계는 Torch/Transformers import, 장치 초기화, 토크나이저, 가중치, 워밍업을 구분한다. Traceback은 파일명·함수·줄 번호와 예외 유형만 기록하며 예외 메시지, 절대 경로, 소스 내용, 로컬 변수와 인증 토큰을 출력하지 않는다. `/ready`와 임베딩 API는 기존 오류 코드를 반환한다.
 
 ## GPU 검증과 복구
 

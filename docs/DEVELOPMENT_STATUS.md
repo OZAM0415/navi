@@ -455,3 +455,15 @@ Git 확인은 `git switch main`, `git merge --ff-only docs/handoff-integration`,
 | 재현 | 실행 명령, 데이터 범위·환경·버전, 통과·실패·skip·미실행과 실제 증거 |
 | 학습 | 데이터 흐름, 핵심 코드 원리와 대안, 예외, 직접 재현법과 한계 |
 | 후속 | 미해결 문제, P0별 상태, 다음 작업·브랜치, 필요한 승인 |
+
+
+## 2026-12-06 UTC · 실제 A5000 서비스 시작 계정 장애
+
+| 항목 | 실행 결과 |
+|---|---|
+| 실제 서버 증거 | 개발자가 `92f9443`의 Linux AMD64 GPU 이미지를 빌드했다. PyTorch 2.11.0+cu128, CUDA 12.8, A5000 인식과 CUDA 행렬 연산, 지정 revision의 BGE-M3 캐시 약 2.2 GB를 확인했다. Uvicorn은 실행했지만 Transformers import의 `getpwuid(10001)` 오류로 모델이 준비되지 않았다. |
+| 원인과 수정 | 기존 ARM64 Dev 이미지에서 같은 숫자 UID/GID와 passwd 조회 오류를 재현했다. 두 Dockerfile에 `nabi-ai` 계정/그룹을 UID/GID 10001로 등록하고 `HOME=/home/nabi-ai`와 `/tmp` 라이브러리 캐시를 지정했다. 서비스는 읽기 전용 rootfs 및 tmpfs를 사용하고 기존 모델 파일 소유권과 맞는 숫자 ID로 실행된다. |
+| 진단 | 모델 시작 실패의 단계, 예외 유형과 프레임의 파일명·함수·줄 번호를 내부 구조화 로그에 남긴다. 회귀에서 민감한 예외 메시지가 로그와 HTTP 본문에 노출되지 않고 `/health` 200, `/ready`와 임베딩의 기존 503 오류가 반환됐다. |
+| Mac 검증 | ARM64 Dev 이미지 빌드 및 `pip check`, 비특권 실제 UID/GID·`getpass`·`pwd`·FastAPI/Uvicorn import·tmpfs 쓰기, 합성 Named Volume의 10001:10001 소유 파일 재사용, 실제 Mock HTTP/Postman 4요청·4검증이 통과했다. 전체 Python 회귀 135개 통과, 기존 OpenTelemetry 사용 중단 예정 경고 1건이었다. |
+| 재배포 | `fix/ai-container-user`는 배포 기준 `92f9443`에서 별도 작업 트리로 생성했다. AMD64 Dockerfile 문법 정적 검사는 통과했다. 개발자가 수정된 GPU 이미지를 빌드하고 기존 Compose 프로젝트·Named Volume에 대해 `bash infra/ai/verify_gpu.sh --preflight`와 실제 기동 후 `bash infra/ai/verify_gpu.sh`를 수행한다. 코드·문서 변경은 로컬 병합 검토 대기다. [재배포 및 동일 볼륨 확인](../infra/ai/README.md#기존-캐시를-사용하는-uid-장애-재배포) |
+| P0-05 | 실제 CUDA 연산은 확인됐다. 수정 이미지에서 고정 revision 로딩·Ready·합성 단일/배치 추론 및 권리 확인된 실데이터 사건 분류가 수용 조건으로 남아 있다. |

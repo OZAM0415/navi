@@ -1,8 +1,11 @@
 import asyncio
+import builtins
 import json
 import math
+import sys
 import time
 from threading import Event
+from types import ModuleType
 
 import pytest
 
@@ -118,6 +121,31 @@ def test_cuda_failure_is_reported_without_cpu_fallback():
     assert service.encoder is None
 
 
+def test_model_import_failure_reports_sanitized_stage_and_traceback(monkeypatch, caplog):
+    sensitive = f"Bearer {TOKEN} private-path=/private/secret"
+    real_import = builtins.__import__
+
+    def failing_import(name, *args, **kwargs):
+        if name == "transformers":
+            raise KeyError(sensitive)
+        return real_import(name, *args, **kwargs)
+
+    monkeypatch.setitem(sys.modules, "torch", ModuleType("torch"))
+    monkeypatch.setattr(builtins, "__import__", failing_import)
+    service = EmbeddingService(model_for("cuda"), TOKEN)
+    asyncio.run(service.start())
+
+    assert service.readiness()["error_code"] == "model_initialization_failed"
+    record, = caplog.records
+    entry = json.loads(record.message)
+    assert entry["event"] == "model_unavailable"
+    assert entry["stage"] == "transformers_import"
+    assert entry["exception_type"] == "KeyError"
+    assert [frame["function"] for frame in entry["traceback"][0]["frames"]][-1] == "failing_import"
+    assert all("/" not in frame["file"] for frame in entry["traceback"][0]["frames"])
+    assert TOKEN not in record.message and "private-path" not in record.message
+
+
 def test_http_retry_and_persistent_dedup(tmp_path, monkeypatch):
     now = time.time()
     with peer(first_failure=429) as (url, calls):
@@ -214,5 +242,16 @@ def test_fastapi_routes_when_runtime_is_available():
             assert (await request(path, b"0" * (MAX_BODY + 1), headers))[0] == 413
             status, data = await request(path, payload(item()), headers)
             assert status == 200 and data["results"][0]["status"] == "embedded"
+
+            def fail_loading(_):
+                raise OSError("sensitive startup failure details")
+
+            service.loader = fail_loading
+            await service.start()
+            assert (await request("/health")) == (200, {"status": "alive"})
+            status, readiness = await request("/ready")
+            assert status == 503 and readiness["error_code"] == "model_files_unavailable"
+            assert "sensitive" not in json.dumps(readiness)
+            assert await request(path, payload(item()), headers) == (503, {"error_code": "model_files_unavailable"})
 
     asyncio.run(exercise())
