@@ -467,3 +467,14 @@ Git 확인은 `git switch main`, `git merge --ff-only docs/handoff-integration`,
 | Mac 검증 | ARM64 Dev 이미지 빌드 및 `pip check`, 비특권 실제 UID/GID·`getpass`·`pwd`·FastAPI/Uvicorn import·tmpfs 쓰기, 합성 Named Volume의 10001:10001 소유 파일 재사용, 실제 Mock HTTP/Postman 4요청·4검증이 통과했다. 전체 Python 회귀 135개 통과, 기존 OpenTelemetry 사용 중단 예정 경고 1건이었다. |
 | 재배포 | `fix/ai-container-user`는 배포 기준 `92f9443`에서 별도 작업 트리로 생성했다. AMD64 Dockerfile 문법 정적 검사는 통과했다. 개발자가 수정된 GPU 이미지를 빌드하고 기존 Compose 프로젝트·Named Volume에 대해 `bash infra/ai/verify_gpu.sh --preflight`와 실제 기동 후 `bash infra/ai/verify_gpu.sh`를 수행한다. 코드·문서 변경은 로컬 병합 검토 대기다. [재배포 및 동일 볼륨 확인](../infra/ai/README.md#기존-캐시를-사용하는-uid-장애-재배포) |
 | P0-05 | 실제 CUDA 연산은 확인됐다. 수정 이미지에서 고정 revision 로딩·Ready·합성 단일/배치 추론 및 권리 확인된 실데이터 사건 분류가 수용 조건으로 남아 있다. |
+
+## 2026-12-06 UTC · AI 컨테이너 수정 병합 및 배포 확인
+
+| 항목 | 확인 결과 |
+|---|---|
+| 로컬 병합 | 승인된 `2915944`를 `92f9443`에서 `git merge --ff-only 2915944`로 로컬 `main`에 반영했다. 산업 그래프 `fix/industry-graph-ux`는 `40d8521`, MVP `test/mvp-integration`은 `0eb55e8`에서 병합 승인 대기다. 이 검증 기록은 `docs/ai-merge-verification`에 남긴다. |
+| UID·권한·볼륨 | Dev와 GPU Dockerfile에 비특권 `nabi-ai` UID/GID `10001:10001`을 확인했다. GPU Compose의 해석 결과는 읽기 전용 루트, `/tmp` tmpfs, 기본 프로젝트 `nabi-ai`의 `nabi-ai_ai-models` → `/models`였다. ARM64에서 실제 계정 조회, tmpfs 쓰기와 동일 소유권의 합성 Named Volume 파일을 오프라인으로 다시 읽었다. 병합된 AI 회귀 25개를 재실행해 모두 통과했다. |
+| 버전·다운로드 | `92f9443`과 비교해 모델 ID BAAI/bge-m3, revision `5617a9f61b028005a4858fdac845db406aefb181`, Python 3.12.16, PyTorch 2.11.0+cu128 및 CUDA 12.8 빌드와 의존성 핀을 대조했다. GPU Compose는 `HF_HUB_OFFLINE=1`이고 로더는 `local_files_only=True`다. 기존 프로젝트의 동일 볼륨에 지정 revision의 파일이 읽히면 재배포에 모델 다운로드 단계가 필요 없다. |
+| 배포 파일 | `git archive`로 `29159443aec1cf5f76d6c1b83489cb63363202c1`의 `ai/`, `infra/ai/`, `contracts/ai/`를 아카이브했다. `.data/ai-deploy.mbWuqe/nabi-ai-29159443aec1.tar`의 내장 커밋, 추적 파일 26개와 SHA-256을 검증했다. 같은 폴더의 `FILES.txt`와 `.tar.sha256`에 목록과 검증값이 있다. 실제 아카이브가 AMD64 GPU Dockerfile의 Buildx 정적 검사에서 경고 없이 통과했다. 실제 환경 파일과 모델 가중치는 운영 서버에서 기존 파일을 사용한다. |
+| 사전 점검과 다음 단계 | `verify_gpu.sh --preflight`는 Ubuntu AMD64 호스트의 `nvidia-smi`, Docker Compose와 GPU 접근이 가능한 NVIDIA Container Toolkit, 먼저 빌드한 수정 이미지 및 기존 모델 볼륨이 필요하다. 기존 `COMPOSE_PROJECT_NAME`과 절대 경로의 `NABI_AI_ENV_FILE`을 설정하고 파일에 `NABI_AI_TOKEN`을 유지한다. 빌드와 스크립트에서 같은 `NABI_AI_GPU_IMAGE` 태그를 사용한다. 점검은 컨테이너 사용자, 라이브러리 import, CUDA 행렬 연산, 기존 스냅샷 읽기를 수행한다. [볼륨 대조 및 개발자 재배포 명령](../infra/ai/README.md#기존-캐시를-사용하는-uid-장애-재배포) |
+| P0-05 | 실제 AMD64/A5000에서 수정 이미지의 사전 점검, 고정 모델 revision 로딩, Ready 및 합성 단일·배치 추론 확인이 남아 있다. 정책뉴스 임베딩 권한은 기존 확인 대기 상태다. |
