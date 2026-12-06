@@ -1,0 +1,104 @@
+"""Hash-addressed Topic Catalog v1 and rights-aware reading."""
+
+import fcntl
+import json
+from collections.abc import Iterator
+from contextlib import contextmanager
+from dataclasses import asdict
+from datetime import UTC, datetime
+from pathlib import Path
+
+from analysis.event_catalog import atomic_json
+from analysis.events import EmbeddingSpace, digest
+from analysis.search_contract import HASH, fsync_directory
+from analysis.source_rights import RightsSnapshot
+from analysis.topic_inputs import TopicInput
+from analysis.topics import ALGORITHM, TopicPolicy, supports
+
+
+class TopicCatalog:
+    def __init__(self, root: Path, space: EmbeddingSpace, policy: TopicPolicy) -> None:
+        if space.dataset != "mock":
+            raise ValueError("The Topic catalog currently accepts only synthetic data")
+        self.space, self.policy = space, policy
+        self.root = root / "v1" / "mock" / digest([asdict(space), policy.key])
+        self.pointer = self.root / "current.json"
+
+    def path(self, generation: str) -> Path:
+        if not isinstance(generation, str) or not HASH.fullmatch(generation):
+            raise ValueError("Invalid Topic catalog generation")
+        return self.root / "generations" / f"{generation}.json"
+
+    def pointers(self) -> dict:
+        try:
+            return json.loads(self.pointer.read_bytes())
+        except FileNotFoundError:
+            return {}
+
+    def read(self, generation: str) -> dict:
+        data = json.loads(self.path(generation).read_bytes())
+        if (digest(data) != generation or data["schema_version"] != 1 or data["algorithm_version"] != ALGORITHM
+                or data["policy_key"] != self.policy.key or data["space"] != asdict(self.space)):
+            raise ValueError("Topic catalog generation is invalid")
+        return data
+
+    def visible(self, data: dict, view: TopicInput, rights: RightsSnapshot) -> bool:
+        if data["rights_generation"] != view.rights_generation or rights.generation != view.rights_generation:
+            return False
+        now = datetime.now(UTC)
+        if any(not supports(row["document"], view.documents) for row in data["members"]):
+            return False
+        for topic in data["topics"]:
+            if topic["status"] == "active" and not supports(topic["anchor"], view.documents):
+                return False
+            if topic["representative_title"] is not None:
+                ref = topic["representative"]
+                if not supports(ref, view.documents):
+                    return False
+                if rights.decide("mock", ref["source"], ref["doc_id"], ref["revision_id"], "display_evidence",
+                                 ("title",), at=now).status != "allowed":
+                    return False
+        return True
+
+    def read_current(self, view: TopicInput, rights: RightsSnapshot) -> tuple[str | None, dict | None]:
+        pointers = self.pointers()
+        for key in ("current", "previous"):
+            if key == "previous" and pointers.get("previous_safe") is not True:
+                break
+            generation = pointers.get(key)
+            if generation is None:
+                continue
+            try:
+                data = self.read(generation)
+                if self.visible(data, view, rights):
+                    return generation, data
+            except (OSError, ValueError, TypeError, KeyError):
+                continue
+        return None, None
+
+    @contextmanager
+    def batch_writer(self) -> Iterator[None]:
+        self.root.mkdir(mode=0o700, parents=True, exist_ok=True)
+        if self.root.stat().st_mode & 0o077:
+            raise PermissionError("Topic catalog directory must be private")
+        with (self.root / ".batch.lock").open("a") as owner:
+            fcntl.flock(owner.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+            yield
+
+    def publish_locked(self, data: dict, previous: str | None, previous_safe: bool) -> str:
+        """Publish under the caller's Batch lock and the authoritative input/rights locks."""
+        if self.pointers().get("current") != previous:
+            raise ValueError("Topic catalog head changed before publication")
+        envelope = {**data, "schema_version": 1, "algorithm_version": ALGORITHM,
+                    "space": asdict(self.space), "policy_version": self.policy.version,
+                    "policy_key": self.policy.key, "parent": previous}
+        generation = digest(envelope)
+        path = self.path(generation)
+        if path.exists():
+            self.read(generation)
+        else:
+            atomic_json(path, envelope)
+            fsync_directory(path.parent)
+        atomic_json(self.pointer, {"current": generation, "previous": previous, "previous_safe": previous_safe})
+        fsync_directory(self.root)
+        return generation

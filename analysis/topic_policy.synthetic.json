@@ -1,0 +1,12 @@
+{
+  "version": "topic-policy-experiment-v1",
+  "anchor_min": 0.78,
+  "centroid_min": 0.82,
+  "discovery_min": 0.84,
+  "min_independent": 3,
+  "duplicate_min": 0.88,
+  "max_memberships": 2,
+  "pending_days": 7,
+  "max_candidates": 1000,
+  "max_pair_comparisons": 499500
+}
