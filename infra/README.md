@@ -10,7 +10,7 @@ Collector는 수집별 불변 Bronze v1과 완료 기록을 게시한다. Spark 
 
 ## Mac 종단간 재현
 
-기존에 빌드한 Spark·Mock AI·Backend·Web·Search 이미지를 사용한다. 공식 산업표 XLSX는 기존 승인 표본의 절대 경로를 입력한다. 각 실행에 신규 데이터 디렉터리와 별도 Compose 프로젝트가 생성된다. 브라우저 확인을 포함하려면 기존 Chrome CDP 주소를 설정한다. `verify_mvp.sh`는 수동 검증 스크립트다. 실제 승인 API 키 대신 합성 token을 사용한다.
+호스트 계정의 `NABI_DATA_UID=$(id -u)`, `NABI_DATA_GID=$(id -g)`를 환경으로 설정해 빌드한 Spark 이미지와 기존 Mock AI·Backend·Web·Search 이미지를 사용한다. 공식 산업표 XLSX는 기존 승인 표본의 절대 경로를 입력한다. 각 실행에 신규 데이터 디렉터리와 별도 Compose 프로젝트가 생성된다. 브라우저 확인을 포함하려면 기존 Chrome CDP 주소를 설정한다. `verify_mvp.sh`는 수동 검증 스크립트다. 실제 승인 API 키 대신 합성 token을 사용한다.
 
 ```bash
 export NABI_MVP_WORKBOOK=/path/to/approved-bok-national-2020.xlsx
@@ -90,12 +90,24 @@ sudo mount /data
 findmnt --mountpoint /data -o TARGET,SOURCE,FSTYPE,OPTIONS
 df -h /data
 export NABI_VM_DISK=/data
-export NABI_VM_DATA=/data/nabi
-mountpoint -q "$NABI_VM_DISK" && sudo install -d -m 0750 -o "$(id -u)" -g "$(id -g)" \
-  "$NABI_VM_DATA"/{bronze,silver,checkpoints,embeddings,catalog,gold,industry,indexes,serving,worker,verification}
+# 실제 Collector 실행 계정을 지정한다. 현 검증 VM에서는 spark를 사용한다.
+export NABI_DATA_ACCOUNT=spark
+export NABI_DATA_UID="$(id -u "$NABI_DATA_ACCOUNT")" NABI_DATA_GID="$(id -g "$NABI_DATA_ACCOUNT")"
+# 신규 경로를 선택한다. 기존 릴리스의 데이터 디렉터리는 별도로 유지한다.
+export NABI_VM_DATA="/data/nabi-permissions-$(date -u +%Y%m%d%H%M%S)"
+(
+  set -euo pipefail
+  mountpoint -q "$NABI_VM_DISK"
+  test "$NABI_DATA_UID" -gt 0 && test "$NABI_DATA_GID" -gt 0 || exit 1
+  test ! -e "$NABI_VM_DATA" && test ! -L "$NABI_VM_DATA" || exit 1
+  sudo install -d -m 0750 -o "$NABI_DATA_UID" -g "$NABI_DATA_GID" "$NABI_VM_DATA"
+  sudo install -d -m 0700 -o "$NABI_DATA_UID" -g "$NABI_DATA_GID" \
+    "$NABI_VM_DATA"/{bronze,silver,checkpoints,embeddings,catalog,gold,industry,worker,verification}
+  sudo install -d -m 0750 -o "$NABI_DATA_UID" -g "$NABI_DATA_GID" "$NABI_VM_DATA"/{indexes,serving}
+)
 ```
 
-`/data`가 원하는 UUID의 ext4를 가리키는지 확인한다. 서비스가 다시 시작될 때도 같은 디스크가 마운트됐는지 확인한다. NABI의 파일은 `/data/nabi` 아래에 두고 Collector와 Spark가 공유한다. Spark의 내부 마운트는 `/nabi/data`다. Backend는 `serving`과 `indexes`만 읽기 전용으로 읽는다.
+`/data`가 원하는 UUID의 ext4를 가리키는지 확인한다. 서비스가 다시 시작될 때도 같은 디스크가 마운트됐는지 확인한다. NABI 데이터는 `/data` 아래의 승인된 릴리스별 경로에 두고 Collector와 Spark가 공유한다. Spark의 내부 마운트는 `/nabi/data`다. Backend는 `serving`과 `indexes`만 읽기 전용으로 읽는다.
 
 ### Docker 설치와 저장소 분리
 
@@ -150,7 +162,7 @@ Worker 광고 자원과 JVM 힙은 컨테이너 전체의 하드 한도가 아�
 Mac 로컬 Git에서 승인된 커밋을 지정하고 아카이브와 체크섬을 만든다. `tests/`는 합성 수용 검증에 필요하다. 환경 파일·토큰·VPN 개인키·가상환경·실수집 데이터·체크포인트·모델 캐시는 운영 데이터 경로에서 별도로 관리한다.
 
 ```bash
-export NABI_APPROVED_COMMIT=b39ede05950b22ac7418127b4d4c474976532a81
+: "${NABI_APPROVED_COMMIT:?개발자가 승인한 전체 커밋 ID를 설정}"
 nabi_release="$(git rev-parse --short=12 "$NABI_APPROVED_COMMIT")"
 git ls-tree -r --name-only "$NABI_APPROVED_COMMIT" -- \
   README.md collectors jobs analysis api ai infra contracts web tests docs > "nabi-vm-$nabi_release.files.txt"
@@ -159,16 +171,17 @@ git archive --format=tar --output="nabi-vm-$nabi_release.tar" "$NABI_APPROVED_CO
 shasum -a 256 "nabi-vm-$nabi_release.tar" > "nabi-vm-$nabi_release.tar.sha256"
 ```
 
-개발자가 기존 승인된 전송 경로로 아카이브·체크섬·파일 목록을 보내고 Ubuntu VM에서 체크섬을 검증한 뒤 릴리스 디렉터리에 푼다. 현재 배포 기준은 `b39ede0`이다. 아카이브는 승인 커밋 시점의 문서를 담으므로 아래 확정 VM 설정과 배포 명령은 이 가이드를 기준으로 실행한다. [배포 아카이브 검증 기록](../docs/DEVELOPMENT_STATUS.md#2026-12-06-kst--단일-vm-운영-기준과-readme)
+개발자가 기존 승인된 전송 경로로 아카이브·체크섬·파일 목록을 보낸다. Ubuntu VM에서 `nabi_release`를 인계받은 아카이브 이름의 12자리 릴리스 ID로 설정한 다음 검증한다. 릴리스별로 새 디렉터리를 사용한다.
 
 ```bash
-nabi_release=b39ede05950b
+: "${nabi_release:?전송받은 아카이브의 12자리 릴리스 ID를 설정}"
 (
   set -euo pipefail
   sha256sum -c "nabi-vm-$nabi_release.tar.sha256"
-  install -d "$HOME/nabi-data/releases/$nabi_release"
   diff -u <(LC_ALL=C sort "nabi-vm-$nabi_release.files.txt") \
     <(tar -tf "nabi-vm-$nabi_release.tar" | sed '/\/$/d' | LC_ALL=C sort)
+  install -d "$HOME/nabi-data/releases"
+  mkdir "$HOME/nabi-data/releases/$nabi_release"
   tar -xf "nabi-vm-$nabi_release.tar" -C "$HOME/nabi-data/releases/$nabi_release"
 )
 cd "$HOME/nabi-data/releases/$nabi_release"
@@ -186,11 +199,11 @@ cd "$HOME/nabi-data/releases/$nabi_release"
 
 ### 환경 파일과 기동
 
-`NABI_OPERATOR_ENV`는 개발자 계정이 관리하는 권한 `600`의 환경 파일을 가리킨다. `NABI_API_UID`·`NABI_API_GID`는 게시 결과를 읽을 비특권 사용자 기준으로 정한다. 최초 VM 검증은 VM의 루프백에서 수행한다. UI가 동일 Origin에서 Backend를 프록시한다.
+`NABI_OPERATOR_ENV`는 개발자 계정이 관리하는 권한 `600`의 환경 파일을 가리킨다. `NABI_DATA_UID`·`NABI_DATA_GID`는 호스트 Collector 계정의 숫자 ID로 설정한다. Spark Master·Worker·Driver의 빌드 계정과 실행 ID에 같은 값을 사용한다. `NABI_API_UID`·`NABI_API_GID`는 Backend의 별도 비특권 계정으로 설정한다. Compose는 읽기 전용 Serving·FAISS 마운트에 접근하도록 Backend에 `NABI_DATA_GID`를 보조 그룹으로 부여한다. 최초 VM 검증은 VM의 루프백에서 수행한다. UI가 동일 Origin에서 Backend를 프록시한다.
 
 ```bash
 install -d -m 0700 "$HOME/nabi-data"
-export NABI_OPERATOR_ENV="$HOME/nabi-data/data.env"
+export NABI_OPERATOR_ENV="$HOME/nabi-data/data-permissions.env"
 (umask 077 && touch "$NABI_OPERATOR_ENV")
 chmod 600 "$NABI_OPERATOR_ENV"
 "${EDITOR:-vi}" "$NABI_OPERATOR_ENV"
@@ -199,13 +212,18 @@ chmod 600 "$NABI_OPERATOR_ENV"
 환경 파일의 초기 값은 다음과 같다. Spark Worker는 순차 시험의 기본 2코어·1 GiB를 명시한다. UID/GID는 대상 VM의 실제 값으로 바꾼다. AI 사설 연결을 확인할 때 주소와 토큰을 파일 안에 직접 입력한다. 기존 토큰은 두 서비스를 연결할 운영 세션에서만 사용한다.
 
 ```dotenv
-NABI_SPARK_DATA_DIR=/data/nabi
+# 아래 경로는 위에서 생성한 NABI_VM_DATA의 실제 값으로 바꾼다.
+NABI_DATA_UID=<Collector의 숫자 UID>
+NABI_DATA_GID=<Collector의 숫자 GID>
+NABI_SPARK_IMAGE=nabi-spark-dev:permissions-candidate
+NABI_BACKEND_IMAGE=nabi-backend:permissions-candidate
+NABI_SPARK_DATA_DIR=/data/nabi-permissions-<검증 ID>
 NABI_SPARK_WORKER_CORES=2
 NABI_SPARK_WORKER_MEMORY=1g
-NABI_SERVING_DATA=/data/nabi/serving
-NABI_SEARCH_DATA=/data/nabi/indexes
-NABI_API_UID=1000
-NABI_API_GID=1000
+NABI_SERVING_DATA=/data/nabi-permissions-<검증 ID>/serving
+NABI_SEARCH_DATA=/data/nabi-permissions-<검증 ID>/indexes
+NABI_API_UID=<별도 Backend의 숫자 UID>
+NABI_API_GID=<별도 Backend의 숫자 GID>
 NABI_API_BIND_IP=127.0.0.1
 NABI_API_PORT=18092
 NABI_WEB_BIND_IP=127.0.0.1
@@ -216,13 +234,14 @@ NABI_AI_TOKEN=
 ```
 
 ```bash
-nabi_compose=(docker compose --env-file "$NABI_OPERATOR_ENV" -p nabi-data \
+: "${NABI_COMPOSE_PROJECT:?기존 프로젝트명 또는 격리 검증용 이름을 설정}"
+nabi_compose=(docker compose --env-file "$NABI_OPERATOR_ENV" -p "$NABI_COMPOSE_PROJECT" \
   -f infra/spark/compose.yaml -f infra/backend/compose.yaml -f infra/web/compose.yaml)
 "${nabi_compose[@]}" config --quiet
 "${nabi_compose[@]}" build spark-master backend frontend
 docker build -t nabi-search:1.14.3 infra/search
 docker image inspect --format '{{.RepoTags}} {{.Os}}/{{.Architecture}}' \
-  nabi-spark-dev:4.1.4 nabi-search:1.14.3 nabi-backend:0.1.0 nabi-web:0.1.0
+  nabi-spark-dev:permissions-candidate nabi-search:1.14.3 nabi-backend:permissions-candidate nabi-web:0.1.0
 mountpoint -q "$NABI_VM_DISK" && "${nabi_compose[@]}" up -d --no-build --wait --wait-timeout 60
 "${nabi_compose[@]}" ps
 curl -fsS http://127.0.0.1:18088/json/
@@ -235,17 +254,37 @@ curl -i http://127.0.0.1:18093/ready
 
 ### Linux 게시 파일 권한
 
-Spark와 FAISS 게시 작업이 생성하는 세대 디렉터리와 `current.json`은 작성자만 읽을 수 있는 모드로 생성될 수 있다. 네이티브 Linux에서 파일 소유자와 Backend UID가 다르면 읽기 전용 마운트가 정상이어도 조회가 실패한다. 게시 작업이 끝난 뒤 의도한 두 게시 경로에 한해서 Backend 그룹의 읽기·디렉터리 탐색 권한을 부여하고 컨테이너에서 접근을 확인한다. Backend 마운트는 읽기 전용 상태로 운영한다.
+Collector는 Spark와 같은 숫자 UID/GID로 실행한다. Spark가 `0600` Bronze를 읽고, Worker의 Executor와 Driver가 같은 Silver·체크포인트를 사용할 수 있어야 한다. Spark 이미지 빌드와 Compose를 같은 환경 파일로 실행한다. 비특권 계정이 등록됐는지 다음과 같이 확인한다.
 
 ```bash
-nabi_backend_gid="$("${nabi_compose[@]}" exec -T backend python -c 'import os; print(os.getgid())')"
-mountpoint -q "$NABI_VM_DISK" && sudo chgrp -R -- "$nabi_backend_gid" "$NABI_VM_DATA/serving" "$NABI_VM_DATA/indexes"
-mountpoint -q "$NABI_VM_DISK" && sudo chmod -R g+rX -- "$NABI_VM_DATA/serving" "$NABI_VM_DATA/indexes"
-"${nabi_compose[@]}" exec -T backend python -c 'from pathlib import Path; p=Path("/nabi/serving/current.json"); print("Serving pointer readable", bool(p.read_bytes()))'
+id "$NABI_DATA_ACCOUNT"
+"${nabi_compose[@]}" exec -T spark-driver id
+"${nabi_compose[@]}" exec -T spark-worker id
+"${nabi_compose[@]}" exec -T backend id
+```
+
+| 데이터 | 쓰기와 읽기 | 신규 경로 권한 |
+|---|---|---|
+| Bronze 및 수집 완료 기록 | 호스트 Collector가 쓰고 같은 UID의 Spark가 읽는다. | 임시 파일과 최종 JSONL `0600` |
+| Silver·체크포인트 | Spark Driver와 Executor 및 같은 UID의 운영 점검 작업 | 배치 디렉터리와 체크포인트 루트 `0700` |
+| 임베딩 상태·사건 카탈로그·Gold | Spark 작업이 공유하는 작성자 영역 | 개인 루트·staging `0700`, 상태 JSON·포인터 `0600` |
+| FAISS·Serving | 작성자는 Spark 또는 같은 UID의 FAISS CLI다. Backend는 데이터 GID로 조회한다. | 비공개 staging `0700`, 게시 디렉터리 `0750`, 공개 파일과 포인터 `0640` |
+
+FAISS·Serving은 같은 파일시스템의 비공개 staging에서 파일을 완성하고 권한을 설정한 후 디렉터리를 이름 변경한다. 정상 세대의 검증을 마친 뒤 포인터를 교체한다. Backend는 최종 두 경로를 읽기 전용으로 마운트한다. 현재 정상 세대가 있다면 다른 데이터의 경로나 포인터를 변경하기 전에 이전 컨테이너 프로젝트명, 배포 디렉터리, 이미지 ID와 포인터를 운영 기록에 보존한다.
+
+검증 데이터 경로는 새로 만든다. 유지보수 시간에 기존 Compose 프로젝트의 서비스와 이미지 구성을 활용할 수 있다. 기존 서비스와 병행을 선택하면 격리 프로젝트 이름과 별도 루프백 포트를 사용하고 `NABI_SPARK_UI_PORT`, `NABI_API_PORT`, `NABI_WEB_PORT`와 상태 확인 URL을 맞춘다. 기존 `root:root` 배치와 체크포인트는 보존한다. 이미 승인된 Bronze를 검증 경로로 가져오는 경우, Collector 계정이 읽을 수 있는 파일만 대상으로 원래 디렉터리 구조와 해시를 유지하고 새 Silver·체크포인트 쌍으로 재생한다. 기존 체크포인트를 다른 출력에 연결하면 바인딩 검증이 거절한다. 기존 임베딩·카탈로그는 운영 경로에 보존한다.
+
+FAISS·Serving을 게시한 경우 다음 읽기 검사를 실행한다. VM의 역할별 증거가 필요하면 별도 비인가 테스트 UID/GID에서 같은 게시 경로 접근 실패도 확인한다.
+
+```bash
+"${nabi_compose[@]}" exec -T backend python -c 'from pathlib import Path; print(Path("/nabi/serving/current.json").is_file(), Path("/nabi/search/current.json").is_file())'
+"${nabi_compose[@]}" exec -T backend python -c 'from pathlib import Path; import json; assert all(json.loads(Path(path).read_bytes())["current"] for path in ("/nabi/serving/current.json", "/nabi/search/current.json"))'
 curl -i http://127.0.0.1:18093/ready
 ```
 
-새 세대마다 읽기 권한과 `/ready`의 현재 세대를 함께 확인한다. 권한 재현은 합성 파일로 로컬 Linux 컨테이너에서 확인했다. 실제 VM에서는 게시 디렉터리·포인터·파일과 Backend ID의 권한을 별도로 검증한다.
+독립 권한 수용에는 새 경로의 Mock Collector 파일과 기존 Spark 이미지로 수행하는 Silver 재개까지면 충분하다. 이 단계에는 AI 요청이 없다. 검색·Serving은 운영 승인을 받은 입력과 현재 운영 A5000을 사용할 수 있을 때 같은 방식으로 확인한다. Mac Linux 검증의 별도 합성 fixture와 Mock AI는 회귀 시험용이다.
+
+롤백 시 격리 프로젝트의 잡을 끝내고 `"${nabi_compose[@]}" stop`으로 해당 프로젝트만 멈춘다. 기존 릴리스 디렉터리에서 기존 프로젝트명·환경 파일·이미지 태그로 `docker compose --env-file "$NABI_PREVIOUS_ENV" -p "$NABI_PREVIOUS_PROJECT" -f infra/spark/compose.yaml -f infra/backend/compose.yaml -f infra/web/compose.yaml up -d --no-build --wait`를 실행한다. 이 명령은 쉘에 다른 릴리스의 데이터 경로나 이미지 환경값이 들어 있지 않은 세션에서 사용한다. 기존 데이터·체크포인트·Serving/FAISS 포인터와 `/ready` 상태를 다시 대조한다.
 
 ## 수동 실행 순서와 복구
 
@@ -300,12 +339,13 @@ curl -fsS --connect-timeout 3 "http://$NABI_AI_PRIVATE_IP:18091/ready"
 
 ### 격리된 수집·Streaming·GPU 시험
 
-사전 승인된 Python 3.14.7의 Linux AMD64 절대 경로를 `NABI_COLLECTOR_PYTHON`에 지정한다. 기존 프로젝트의 uv 런타임 경로를 쓸 경우 해당 버전만 독립 경로에 설치한다. 시스템 Python 설정은 Ubuntu 초기 설치 값을 사용한다. [Collector 실행](../collectors/README.md) · [uv Python 버전 관리](https://docs.astral.sh/uv/concepts/python-versions/)
+기존 Collector 실행 환경의 Python 3.14.7 절대 경로를 `NABI_COLLECTOR_PYTHON`에 지정한다. Collector를 Spark 이미지에 설정한 UID/GID의 호스트 계정으로 실행한다. [Collector 실행](../collectors/README.md)
 
 ```bash
-"$NABI_COLLECTOR_PYTHON" --version
-"$NABI_COLLECTOR_PYTHON" -m venv "$HOME/nabi-data/collector-venv"
-nabi_collector="$HOME/nabi-data/collector-venv/bin/python"
+test "$(id -u):$(id -g)" = "$NABI_DATA_UID:$NABI_DATA_GID"
+umask 077
+nabi_collector="${NABI_COLLECTOR_PYTHON:?기존 Collector Python 경로를 설정}"
+"$nabi_collector" --version
 nabi_smoke="verification/vm-$(date -u +%Y%m%d%H%M%S)"
 mkdir -p "$NABI_VM_DATA/$nabi_smoke"
 (
@@ -334,14 +374,14 @@ nabi_spark=("${nabi_compose[@]}" exec -T spark-driver spark-submit --properties-
 find "$NABI_VM_DATA/$nabi_smoke/embeddings/v1/mock/cuda" -name '*.json' -print
 ```
 
-성공 건수와 `cuda` 상태 파일의 고정 모델 revision·1,024차원을 확인한다. 이 시험은 실제 GPU 호출을 합성 입력으로 검증한다. 전체 서비스 검증에는 사건 맥락이 포함된 기존 검증 fixture와 [합성 MVP 절차](#mac-종단간-재현)의 스테이지 순서를 사용한다. 네이티브 Linux에서는 게시 시점에 그룹 읽기 권한을 확인하고 적용한 뒤 Backend 준비 상태를 검사한다. 자동 스크립트의 Mock 모델 결과와 위 A5000 상호 연결 결과는 별도 증거로 남긴다.
+성공 건수와 `cuda` 상태 파일의 고정 모델 revision·1,024차원을 확인한다. 이 시험은 실제 GPU 호출을 합성 입력으로 검증한다. 전체 서비스 검증에는 사건 맥락이 포함된 기존 검증 fixture와 [합성 MVP 절차](#mac-종단간-재현)의 스테이지 순서를 사용한다. 네이티브 Linux에서는 게시 후 Backend 컨테이너의 읽기와 Ready 상태를 확인한다. 자동 스크립트의 Mock 모델 결과와 위 A5000 상호 연결 결과는 별도 증거로 남긴다.
 
 ### 게시·조회·복구 수용 기준
 
 승인된 입력으로 Gold 및 산업·검색 스냅샷을 생성한 뒤 FAISS와 Serving을 게시한다. `NABI_APPROVED_SEARCH_SNAPSHOT`은 `/nabi/data` 아래에서 검증된 검색 스냅샷 경로이며 `jobs.batch.build_faiss`의 컨테이너에서도 같은 마운트 경로를 사용한다. Serving 게시에는 해당 Gold·카탈로그·산업 세대의 설정별 경로를 사용한다. [Gold 게시 설정](../docs/SPARK_BATCH.md) · [산업 매핑 재현](../docs/EVENT_INDUSTRY.md) · [Serving 게시](backend/README.md)
 
 ```bash
-docker run --rm --network none \
+docker run --rm --network none --user "$NABI_DATA_UID:$NABI_DATA_GID" \
   --mount "type=bind,source=$PWD/analysis,target=/workspace/analysis,readonly" \
   --mount "type=bind,source=$PWD/ai,target=/workspace/ai,readonly" \
   --mount "type=bind,source=$PWD/jobs,target=/workspace/jobs,readonly" \
@@ -353,7 +393,7 @@ curl -i 'http://127.0.0.1:18093/api/v1/events?limit=1'
 "${nabi_compose[@]}" logs --tail=100 spark-master spark-worker spark-driver backend frontend
 ```
 
-게시 후 [읽기 권한](#linux-게시-파일-권한)을 적용하고 `/ready` 200, 웹과 API 응답의 같은 Serving 세대, 검색의 문서 ID·리비전 일치를 확인한다. 새 유입·게시 작업이 없는 검증 시점에 현재 Serving의 `active` 참조와 문서·사건 ID를 저장하고 아래와 같이 재시작한다. 동일 베이스 경로와 체크포인트로 재개해 세대·파일 수·문서·사건 ID를 대조한다. GPU 연결 실패 시 일반 사건 조회와 의미 검색의 상태를 각각 확인한다. 토큰·헤더·원문 없이 서비스별 로그와 HTTP 상태를 기록한다.
+게시 후 [읽기 권한](#linux-게시-파일-권한)을 확인하고 `/ready` 200, 웹과 API 응답의 같은 Serving 세대, 검색의 문서 ID·리비전 일치를 확인한다. 새 유입·게시 작업이 없는 검증 시점에 현재 Serving의 `active` 참조와 문서·사건 ID를 저장하고 아래와 같이 재시작한다. 동일 베이스 경로와 체크포인트로 재개해 세대·파일 수·문서·사건 ID를 대조한다. GPU 연결 실패 시 일반 사건 조회와 의미 검색의 상태를 각각 확인한다. 토큰·헤더·원문 없이 서비스별 로그와 HTTP 상태를 기록한다.
 
 ```bash
 nabi_before="$(mktemp)"

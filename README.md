@@ -90,6 +90,7 @@ npm --prefix web test
 **Spark 종단간 검증.** 승인된 2020년 전국 산업표 XLSX가 로컬에 있다면 위의 세 이미지에 Spark·FAISS 이미지를 추가하고 Streaming·Pending 소비·Batch·게시·웹 조회를 합성 입력으로 재현합니다. 스크립트가 격리 데이터 경로와 Compose 프로젝트를 생성합니다. Chrome 확인과 종료 명령은 운영 가이드의 로컬 검증 절에 있습니다. [합성 종단간 실행](infra/README.md#mac-종단간-재현) · [Spark 테스트](infra/spark/README.md) · [Vue 테스트](web/README.md)
 
 ```bash
+export NABI_DATA_UID="$(id -u)" NABI_DATA_GID="$(id -g)"
 docker compose -f infra/spark/compose.yaml build spark-master
 docker build -t nabi-search:1.14.3 infra/search
 export NABI_MVP_WORKBOOK=/path/to/approved-bok-national-2020.xlsx

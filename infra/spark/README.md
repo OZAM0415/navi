@@ -55,6 +55,8 @@ Master는 `spark://spark-master:7077`에서 Driver의 애플리케이션 제출�
 저장소 루트에서 실행한다.
 
 ```sh
+export NABI_DATA_UID="$(id -u)" NABI_DATA_GID="$(id -g)"
+mkdir -p .data/spark-standalone
 docker compose -f infra/spark/compose.yaml build spark-master
 docker compose -f infra/spark/compose.yaml config --quiet
 NABI_COLLECTOR_PYTHON=/absolute/path/to/collector/.venv/bin/python \
@@ -66,7 +68,7 @@ docker compose -f infra/spark/compose.yaml logs spark-master spark-worker
 docker compose -f infra/spark/compose.yaml stop
 ```
 
-기본 호스트 데이터 경로는 `.data/spark-standalone/`이다. `NABI_SPARK_DATA_DIR`로 별도 경로를 지정할 수 있다. Driver와 Worker는 이 경로를 같은 컨테이너 경로 `/nabi/data`에 마운트한다. 검증 스크립트는 실행별 폴더에서 아래 순서를 확인한다.
+기본 호스트 데이터 경로는 `.data/spark-standalone/`이다. `NABI_SPARK_DATA_DIR`로 별도 경로를 지정할 수 있다. Driver와 Worker는 사전에 생성한 이 경로를 같은 컨테이너 경로 `/nabi/data`에 마운트한다. Spark 이미지의 계정과 Compose 사용자는 `NABI_DATA_UID`·`NABI_DATA_GID`를 공유한다. 로컬 검증 스크립트의 쓰기 ID는 명령을 실행하는 호스트 계정이므로 같은 값으로 이미지를 빌드한다. 환경별 배포 절차는 [Linux 게시 파일 권한](../README.md#linux-게시-파일-권한)을 따른다. 검증 스크립트는 실행별 폴더에서 아래 순서를 확인한다.
 
 1. 기존 Collector로 첫 Mock Bronze v1을 게시하고, Spark Batch가 명시 스키마로 2건을 읽는지 확인한다.
 2. Structured Streaming의 AvailableNow 트리거로 첫 파일 2건을 Parquet에 쓴다. 실제 Executor에서 Python 버전과 호스트를 확인한다.

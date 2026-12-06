@@ -576,3 +576,15 @@ Git 확인은 `git switch main`, `git merge --ff-only docs/handoff-integration`,
 | README 재현 | 격리 ARM64 Docker에서 Mock AI·Backend·Vue 이미지를 빌드하고 합성 Serving·FAISS를 준비했다. 동일 Origin `/healthz`, `/ready`, 사건 페이지(total 3), 의미 검색(2건), Compose 종료를 실제 확인했다. `npm --prefix web test` 9개가 통과했다. 기존 합성 전체 파이프라인·Python·Postman·Chrome 기록은 앞의 병합 검증에서 확인한다. |
 | 시각 검증 | README의 물리·논리 Mermaid 2개를 로컬 Chrome에서 Mermaid 11.12.0으로 파싱·렌더링했다. 기존 실제 DEMO DATA 화면 PNG 4장(각 1440×1000)을 브라우저로 디코딩 확인했다. [대표 화면](../README.md#화면) |
 | 미검증과 다음 작업 | 실제 VMware VM 설치·AMD64 빌드·서비스 기동·디스크 재부팅 마운트 및 A5000 사설 통신·재시작 복구는 개발자가 운영 환경에서 확인한다. A5000 실제 CUDA 합성 추론은 이미 확보한 증거를 사용한다. P0는 위 10개 항목의 상태를 유지한다. 정책뉴스는 20/34회 사용·14회 잔여, 추가 호출 중단, `blocked_source_rights`와 `insufficient_baseline` 유지다. |
+
+## 2026-12-06 KST · Linux 게시 권한 결함
+
+| 구분 | 확인 결과 |
+|---|---|
+| Git | 동결된 `4ce684a`에서 `fix/linux-publication-permissions` 생성. `6e11600` (`fix(storage): publish with non-root writer and scoped reader permissions`)에서 코드와 검증을 반영했다. |
+| 실행 계정 | Compose Spark 3개 서비스를 이미지의 비특권 `spark` 계정으로 실행한다. `NABI_DATA_UID`·`NABI_DATA_GID`를 빌드에 전달한다. Linux에서 `11051:12051` 등록 및 Compose 실행을 확인했고, Mac 합성 통합은 호스트와 같은 `501:20`으로 실행했다. Backend는 다른 UID/GID와 데이터 GID 보조 그룹, 읽기 전용 마운트를 사용한다. |
+| 게시 권한 | Bronze 및 완료 기록 `0600`, Silver 배치·체크포인트 `0700`, Embedding·Catalog·Gold JSON/포인터 `0600`, FAISS와 Serving 포인터 `0640`을 합성 저장소에서 확인했다. FAISS·Serving 세대 `0750`, 파일 `0640`, staging `0700`을 서로 다른 Linux UID/GID로 검증했다. 작성자 게시와 승인 독자 조회는 성공했고, 독자 쓰기와 staging 접근 및 비인가 읽기는 거절됐다. |
+| 원자 게시와 복구 | `tests/verify_publication_permissions.py`의 FAISS·Serving 권한 설정 직후 실패에서 기존 포인터와 정상 조회가 유지됐다. 비특권 Spark의 `verify_mvp.sh`에서 Silver 게시 후 장애와 같은 체크포인트 재개, Gold·FAISS 복구 및 Serving 세대 보존을 재현했다. 문서 2→3건, 기존 사건 ID, 재시작 전후 Serving 세대와 Chrome 상세 차트를 확인했다. 합성 스택을 종료했다. |
+| 테스트 | Linux ARM64 Collector·Spark·사건·Gold 75개, 기존 Mac AI·FAISS·Backend 60개로 Python 회귀 135개 통과. 기존 OpenTelemetry 경고 1건, 실패·Skip 0개. Vue 9개, Linux 권한 역할 검증, Compose 설정 검증, AMD64 Spark Dockerfile 정적 검사 통과. |
+| 전환과 롤백 | [운영 가이드](../infra/README.md#linux-게시-파일-권한)의 새 경로를 사용한다. 기존 `root:root` 산출물, 실제 CUDA 결과와 체크포인트는 보존한다. 신규 경로에는 새 출력·체크포인트 쌍을 사용한다. 문제 발생 시 기존 Compose 프로젝트·릴리스·이미지와 포인터를 다시 선택한다. 실제 AMD64 운영 반영은 개발자가 승인 후 수행한다. |
+| 범위 및 P0 | 운영 AMD64의 기존 수집·Silver와 실제 A5000 추론은 개발자 보고 증거로 유지한다. 이번 권한 수정의 현장 적용, 권리 확인된 사건 분석과 운영 복구는 대기다. P0 수용 기준과 정책뉴스 호출 중단은 그대로다. Event·Topic 검토안은 별도로 제출하며 계약은 미확정이다. |
