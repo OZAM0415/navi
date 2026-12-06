@@ -599,3 +599,12 @@ Git 확인은 `git switch main`, `git merge --ff-only docs/handoff-integration`,
 | 다음 계약 | `docs/operations-transition-design`에서 권리 판정·철회, Collector 시도 기록과 Coverage, 기존 Event와 Topic 후보의 최소 연결을 제안한다. 기존 계약은 승인 검토 단계다. [권리와 Coverage](OPERATIONS_TRANSITION.md) · [Event·Topic](EVENT_TOPIC_DESIGN.md) |
 | 운영 자동화 과제 | 수집 주기, 상시 Streaming, Pending·Event·Topic 증분, 정기 Batch와 산업·FAISS·Serving 갱신을 후속 작업에 추가했다. 실행 순서·단일 작성자, 실패·재시도, 재부팅 복구, UI 정상 세대 반영, 작업 상태·마지막 성공 시각의 수용 기준을 기록했다. 실제 데이터 기능 안정화 후 구현한다. [운영 수용 기준](01_PRD.md#운영-자동화-수용-기준) |
 | 실제 출처 | 정책뉴스는 34회 중 20회 사용·14회 잔여이며 추가 호출 중단을 유지한다. 권리 미확인 데이터의 AI 처리는 계속 차단한다. |
+
+## 2026-12-06 UTC · Topic 중심 분석 방향
+
+| 구분 | 상태와 근거 |
+|---|---|
+| Git 및 승인 | `949d0f6` 기준으로 `docs/topic-centered-design`에서 개발자 지시에 따른 설계 보완. Topic 중심 목적과 Event 보조 역할을 승인받았고, 상세 계약과 기능 구현은 승인 대기다. |
+| 설계 | 별도 Topic 카탈로그와 문서 다중 소속, 고정 anchor 기반 ID, 증분 할당과 Batch 신규 발견, Topic 단위 `trend-v1`, 산업·검색·Serving·화면 전환을 제안했다. 기존 Event v1 및 P0 10개 기준을 보존한다. [Topic 설계](EVENT_TOPIC_DESIGN.md) · [ADR 0004](adr/0004-topic-centered-analysis.md) |
+| 검증과 다음 단계 | 기존 소스 및 계약 대조, 신규 상대 링크·앵커 15개 확인, Chrome에서 Mermaid 논리 모델 렌더링, P0 10개와 점수 가중치 유지 확인. 실제 자료 분류·운영 배포의 수용은 대기다. 이용 범위 확인, 승인된 실제 표본의 시간 순서 평가, ID·계약·기존 세대와의 병행 게시 검증 순으로 진행한다. |
+| 운영 상태 | Linux 권한 수정의 실제 AMD64 수용은 통합 릴리스 대기다. 정책뉴스 추가 호출 중단을 유지하고 권리 미확인 자료의 AI 처리는 차단한다. 데이터·체크포인트·카탈로그를 보존한다. |

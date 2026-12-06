@@ -66,6 +66,6 @@ Collector 환경 복구 뒤 `collectors/`에서 `.venv/bin/python -m pytest -q -
 ## 실제 운영 전환 후속 순서
 
 1. [출처 이용 권한과 실제 Coverage 계약](OPERATIONS_TRANSITION.md)을 먼저 검토한다. 승인 뒤 권리가 확인된 데이터 경로와 완료 근거를 구현한다.
-2. [Event·Topic 최소 변경안](EVENT_TOPIC_DESIGN.md)을 검토하고 기존 카탈로그와 트렌드 집계에 연결할 범위를 결정한다.
+2. [Topic 중심 설계](EVENT_TOPIC_DESIGN.md#9-단계별-구현과-승인)를 검토한다. 기존 Event 카탈로그 옆에서 Topic 증분 할당과 Batch 발견을 합성 및 승인 표본으로 검증한 뒤 Topic Gold·산업·검색·Serving을 연결한다. 기존 Event API·화면의 호환성을 확인하고 품질 승인 이후 메인 화면을 전환한다.
 3. 실제 데이터 처리 안정화 후 현행 CLI와 Compose를 기반으로 자동화를 구현한다. 작업 순서·재시도·재부팅·세대 갱신을 [운영 자동화 수용 기준](01_PRD.md#운영-자동화-수용-기준)으로 검증한다.
 4. 권한 수정과 실제 데이터 기능을 통합 릴리스로 승인받아 개발자가 AMD64 운영 VM에서 검증한다. 기존 CUDA 결과, Silver, 체크포인트와 카탈로그를 보존한다.
