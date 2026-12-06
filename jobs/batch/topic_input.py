@@ -1,0 +1,305 @@
+"""Build a committed Topic input generation from isolated synthetic Silver and embedding state."""
+
+import argparse
+import fcntl
+import json
+import math
+import os
+import shutil
+from collections.abc import Iterable
+from dataclasses import asdict
+from datetime import UTC, datetime
+from pathlib import Path
+
+from ai.contract import DIMENSION, vector_norm
+from analysis.event_catalog import atomic_json
+from analysis.events import EmbeddingSpace, canonical, digest, utc
+from analysis.search_contract import HASH, checksum, fsync_directory, private_publication_stage
+from analysis.source_rights import RightsSnapshot, RightsStore, nonempty
+
+PURPOSES = ("persist_vector", "analyze")
+DOCUMENT_FIELDS = ("doc_id", "revision_id", "source", "source_record_id", "collection_id", "bronze_sha256")
+TABLES = ("members", "vectors", "changes")
+
+
+def decisions(snapshot: RightsSnapshot, member: dict, at: datetime) -> dict | None:
+    result = {}
+    for purpose in PURPOSES:
+        decision = snapshot.decide(member["dataset"], member["source"], member["doc_id"], member["revision_id"],
+                                   purpose, ("vector",), at=at)
+        if decision.status != "allowed":
+            return None
+        result[purpose] = asdict(decision)
+    # Match the JSON form used when validating previously published rows.
+    return json.loads(canonical(result))
+
+
+def eligible_members(
+    rows: Iterable[dict], space: EmbeddingSpace, snapshot: RightsSnapshot, at: datetime,
+) -> tuple[list[dict], list[dict]]:
+    """Accept completed rows for a single, already-selected current Silver revision per document."""
+    members, vectors = {}, {}
+    for row in rows:
+        if (row.get("source") != "mock" or row.get("is_mock") is not True or row.get("status") != "embedded"
+                or any(row.get(key) != val for key, val in asdict(space).items())):
+            continue
+        if not all(nonempty(row.get(key)) for key in (*DOCUMENT_FIELDS, "observed_at", "embedding_key")):
+            continue
+        if not HASH.fullmatch(row["embedding_key"]) or not HASH.fullmatch(row["bronze_sha256"]):
+            continue
+        member = {key: row[key] for key in DOCUMENT_FIELDS}
+        member.update(dataset=space.dataset, observed_at=utc(row["observed_at"]), embedding_key=row["embedding_key"])
+        authorization = decisions(snapshot, member, at)
+        if authorization is None:
+            continue
+        vector = row.get("vector")
+        try:
+            normalized = math.isclose(vector_norm(vector), 1, abs_tol=1e-5)
+        except ValueError:
+            continue
+        if not normalized:
+            continue
+        member.update(vector_sha256=digest(vector), decisions=authorization)
+        key = (member["source"], member["doc_id"])
+        if key in members and members[key] != member:
+            raise ValueError("Conflicting embeddings for the selected current document")
+        members[key] = member
+        vectors[key] = {"embedding_key": member["embedding_key"], "vector": vector}
+    keys = sorted(members)
+    return [members[key] for key in keys], [vectors[key] for key in keys]
+
+
+def write_rows(file: Path, rows: list[dict]) -> str:
+    with file.open("xb") as stream:
+        for row in rows:
+            stream.write(canonical(row) + b"\n")
+        stream.flush()
+        os.fsync(stream.fileno())
+    file.chmod(0o600)
+    return checksum(file)
+
+
+def changes(
+    previous: list[dict], members: list[dict], snapshot: RightsSnapshot, at: datetime,
+) -> list[dict]:
+    def keyed(rows: list[dict]) -> dict:
+        return {(row["source"], row["doc_id"]): row for row in rows}
+
+    old, new = keyed(previous), keyed(members)
+    result = []
+    for source, doc_id in sorted(old.keys() | new.keys()):
+        before, after = old.get((source, doc_id)), new.get((source, doc_id))
+        if before == after:
+            continue
+        if before is None:
+            kind = "added"
+        elif after is None:
+            kind = "removed"
+        elif before["revision_id"] != after["revision_id"]:
+            kind = "revision_replaced"
+        else:
+            kind = "updated"
+        change = {"dataset": "mock", "source": source, "doc_id": doc_id, "kind": kind,
+                  "previous_revision_id": before["revision_id"] if before else None,
+                  "revision_id": after["revision_id"] if after else None}
+        if kind == "removed":
+            verdict = snapshot.decide(before["dataset"], source, doc_id, before["revision_id"],
+                                      "analyze", ("vector",), at=at)
+            change["reason"] = verdict.reason if verdict.status != "allowed" else "no_current_eligible_embedding"
+            change["decision_id"] = verdict.decision_id
+        result.append(change)
+    return result
+
+
+class TopicInputs:
+    def __init__(self, root: Path, rights: RightsStore, space: EmbeddingSpace) -> None:
+        if space.dataset != "mock" or space.dimension != DIMENSION:
+            raise ValueError("Topic inputs require the synthetic 1,024-dimensional space")
+        self.rights, self.space = rights, space
+        self.root = root / "v1" / "mock" / digest(asdict(space))
+        self.pointer = self.root / "current.json"
+
+    def _pointer(self) -> dict:
+        try:
+            return json.loads(self.pointer.read_bytes())
+        except FileNotFoundError:
+            return {}
+
+    def _read(self, generation: str) -> tuple[dict, list[dict]]:
+        if not isinstance(generation, str) or not HASH.fullmatch(generation):
+            raise ValueError("Invalid Topic input generation")
+        folder = self.root / "generations" / generation
+        manifest = json.loads((folder / "manifest.json").read_bytes())
+        if (manifest["schema_version"] != 1 or digest(manifest["identity"]) != generation
+                or manifest["generation"] != generation or manifest["identity"]["space"] != asdict(self.space)
+                or set(manifest["files"]) != set(TABLES)):
+            raise ValueError("Invalid Topic input manifest")
+        for table, expected in manifest["files"].items():
+            if checksum(folder / f"{table}.jsonl") != expected:
+                raise ValueError("Topic input checksum mismatch")
+        members = [json.loads(line) for line in (folder / "members.jsonl").read_bytes().splitlines()]
+        vectors = [json.loads(line) for line in (folder / "vectors.jsonl").read_bytes().splitlines()]
+        delta = []
+        for line in (folder / "changes.jsonl").read_bytes().splitlines():
+            change = json.loads(line)
+            if change.pop("change_id") != digest([generation, change]):
+                raise ValueError("Topic input change ID mismatch")
+            delta.append(change)
+        if (digest(members) != manifest["identity"]["members_sha256"]
+                or digest(vectors) != manifest["identity"]["vectors_sha256"]
+                or digest(delta) != manifest["identity"]["changes_sha256"]):
+            raise ValueError("Topic input rows do not match identity")
+        return manifest, members
+
+    def _check_rights(self, generation: str, members: list[dict]) -> None:
+        current = self.rights.load()
+        if generation != current.generation:
+            raise ValueError("Topic input rights generation changed")
+        now = datetime.now(UTC)
+        for row in members:
+            allowed = decisions(current, row, now)
+            if row["dataset"] != "mock" or row["source"] != "mock" or allowed is None or allowed != row["decisions"]:
+                raise ValueError("Topic input rights no longer permit publication")
+
+    def read_current(self) -> dict | None:
+        with self.rights.locked():
+            pointer = self._pointer()
+            candidates = (pointer.get("current"), pointer.get("previous") if pointer.get("previous_safe") is True else None)
+            for generation in candidates:
+                if generation is None:
+                    continue
+                try:
+                    manifest, rows = self._read(generation)
+                    self._check_rights(manifest["identity"]["rights_generation"], rows)
+                except (OSError, ValueError, TypeError, KeyError):
+                    continue
+                return manifest
+        return None
+
+    def publish(
+        self, silver_snapshot: str, silver_as_of: str, snapshot: RightsSnapshot, members: list[dict], vectors: list[dict],
+    ) -> dict:
+        if not isinstance(silver_snapshot, str) or not HASH.fullmatch(silver_snapshot):
+            raise ValueError("Expected a committed Silver snapshot")
+        if len({row["doc_id"] for row in members}) != len(members) or any(
+            row["embedding_key"] != vector["embedding_key"] or row["vector_sha256"] != digest(vector["vector"])
+            for row, vector in zip(members, vectors, strict=True)
+        ):
+            raise ValueError("Topic members and vectors do not match")
+        identity = {
+            "space": asdict(self.space), "silver_snapshot": silver_snapshot, "silver_as_of": utc(silver_as_of),
+            "rights_generation": snapshot.generation, "members_sha256": digest(members), "vectors_sha256": digest(vectors),
+        }
+        generations = self.root / "generations"
+        generations.mkdir(mode=0o700, parents=True, exist_ok=True)
+        with (self.root / ".writer.lock").open("a") as writer:
+            fcntl.flock(writer.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+            active = self._pointer().get("current")
+            # An intact head is required to compute changes. A read fallback does not change that base.
+            parent, previous_rows = self._read(active) if active is not None else (None, [])
+            if parent:
+                old_identity = parent["identity"]
+                if identity["silver_as_of"] < old_identity["silver_as_of"]:
+                    raise ValueError("Cannot replace Topic inputs with an earlier Silver cutoff")
+                if identity == {key: old_identity[key] for key in identity}:
+                    with self.rights.locked():
+                        self._check_rights(snapshot.generation, members)
+                    return parent
+
+            identity["parent"] = parent["generation"] if parent else None
+            delta = changes(previous_rows, members, snapshot, datetime.now(UTC))
+            identity["changes_sha256"] = digest(delta)
+            generation = digest(identity)
+            stage = private_publication_stage(self.root)
+            try:
+                delta = [{"change_id": digest([generation, change]), **change} for change in delta]
+                files = {name: write_rows(stage / f"{name}.jsonl", rows) for name, rows in (
+                    ("members", members), ("vectors", vectors), ("changes", delta),
+                )}
+                manifest = {"schema_version": 1, "generation": generation, "identity": identity, "files": files}
+                atomic_json(stage / "manifest.json", manifest)
+                fsync_directory(stage)
+                with self.rights.locked():
+                    self._check_rights(snapshot.generation, members)
+                    target = generations / generation
+                    if target.exists():
+                        stored, _ = self._read(generation)
+                        if stored != manifest:
+                            raise ValueError("Topic input publication does not match its generation")
+                    else:
+                        os.rename(stage, target)
+                        fsync_directory(generations)
+                    atomic_json(self.pointer, {
+                        "current": generation, "previous": identity["parent"],
+                        "previous_safe": all(change["kind"] == "added" for change in delta),
+                    })
+                    fsync_directory(self.root)
+                return manifest
+            finally:
+                if stage.exists():
+                    shutil.rmtree(stage)
+
+
+def spark_rows(spark, batches: list[Path], silver: Path, state: Path, space: EmbeddingSpace, cutoff: str, maximum: int):
+    from pyspark.sql import functions as F
+
+    from jobs.batch.search_snapshot import COMPLETED, KEYS
+    from jobs.streaming.bronze_to_silver import read_current_documents
+
+    documents = read_current_documents(spark, silver, batches=batches, observed_through=datetime.fromisoformat(cutoff))
+    documents = (documents.where("is_mock AND source = 'mock'").select(
+        *DOCUMENT_FIELDS, "is_mock", F.date_format("last_observed_at", "yyyy-MM-dd'T'HH:mm:ss.SSSSSSXXX").alias("observed_at"),
+    ))
+    paths = sorted(str(path) for path in (state / "v1" / "mock" / space.inference_mode).glob("*/*.json"))
+    if not paths:
+        return []
+    completed = spark.read.schema(COMPLETED + ", embedding_key STRING").option("mode", "FAILFAST").json(paths)
+    allowed_space = F.lit(True)
+    for field, value in asdict(space).items():
+        allowed_space &= F.col(field) == F.lit(value)
+    rows = (documents.join(completed.where(allowed_space & (F.col("status") == "embedded")), KEYS)
+            .distinct().limit(maximum + 1).collect())
+    if len(rows) > maximum:
+        raise ValueError("Topic input exceeds the verification row limit; no partial snapshot is published")
+    return [row.asDict() for row in rows]
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    for name in ("silver-root", "embedding-state", "rights", "space", "output"):
+        parser.add_argument(f"--{name}", type=Path, required=True)
+    parser.add_argument("--as-of", required=True, help="Silver cutoff with UTC offset")
+    parser.add_argument("--max-rows", type=int, default=1000)
+    args = parser.parse_args()
+    space = EmbeddingSpace(**json.loads(args.space.read_bytes()))
+    if not 1 <= args.max_rows <= 1000:
+        parser.error("Expected a verification row limit from 1 to 1000")
+    output = args.output.resolve()
+    if any(output.is_relative_to(path.resolve()) or path.resolve().is_relative_to(output)
+           for path in (args.silver_root, args.embedding_state, args.rights)):
+        parser.error("Use a separate Topic input output root")
+    rights = RightsStore(args.rights)
+    store = TopicInputs(output, rights, space)
+
+    from pyspark.sql import SparkSession
+
+    from jobs.batch.trends import select_silver
+
+    snapshot = rights.load()
+    started = datetime.now(UTC)
+    cutoff = utc(args.as_of)
+    silver = args.silver_root.resolve() / "v1" / "mock"
+    batches, reference = select_silver(silver, cutoff)
+    spark = SparkSession.builder.appName("nabi-topic-input").getOrCreate()
+    spark.conf.set("spark.sql.session.timeZone", "UTC")
+    try:
+        rows = spark_rows(spark, batches, silver, args.embedding_state, space, cutoff, args.max_rows)
+        members, vectors = eligible_members(rows, space, snapshot, started)
+        manifest = store.publish(reference, cutoff, snapshot, members, vectors)
+        print(json.dumps({"generation": manifest["generation"], "documents": len(members)}), flush=True)
+    finally:
+        spark.stop()
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,204 @@
+import json
+from datetime import UTC, datetime, timedelta
+
+import pytest
+
+from analysis.events import EmbeddingSpace, digest
+from analysis.source_rights import RightsSnapshot, RightsStore
+from jobs.batch import topic_input
+
+BEFORE = datetime(2025, 1, 1, tzinfo=UTC)
+AT = datetime(2026, 1, 1, tzinfo=UTC)
+SPACE = EmbeddingSpace("mock", "fixture", "rev-1", "title-v1", "mock", 1024)
+CUTOFF = "2026-12-01T00:00:00Z"
+
+
+def rule(policy_id="base", **fields):
+    return {
+        "policy_id": policy_id, "source": "mock", "dataset": "mock", "evidence_ref": f"fixture/{policy_id}",
+        "effective_from": BEFORE.isoformat(), "expires_at": None,
+        "permissions": {"analyze": ["vector"], "persist_vector": ["vector"], "display_evidence": None},
+        **fields,
+    }
+
+
+def policy(*rules):
+    return {"schema_version": 1, "policies": list(rules)}
+
+
+def row(doc="doc", revision="rev-1", **overrides):
+    return {
+        **vars(SPACE), "doc_id": doc, "revision_id": revision, "source": "mock", "is_mock": True, "status": "embedded",
+        "source_record_id": doc, "collection_id": "fixture", "bronze_sha256": digest("bronze"),
+        "observed_at": "2026-01-01T00:00:00Z", "embedding_key": digest([doc, revision]),
+        "vector": [1.0] + [0.0] * 1023, **overrides,
+    }
+
+
+@pytest.mark.parametrize(("rules", "purpose", "fields", "reason"), [
+    ([], "analyze", ("vector",), "purpose_unverified"),
+    ([rule(expires_at=AT.isoformat())], "analyze", ("vector",), "expired_policy"),
+    ([rule(revoked=True)], "analyze", ("vector",), "revoked"),
+    ([rule()], "analyze", ("vector", "title"), "fields_denied"),
+    ([rule()], "display_evidence", ("title",), "purpose_denied"),
+    ([rule()], "embed", ("title",), "purpose_unverified"),
+    ([rule(), rule("other")], "analyze", ("vector",), "conflicting_policy"),
+    ([rule(), rule("exception", doc_id="doc", revision_id="rev-1", revoked=True)],
+     "analyze", ("vector",), "revoked"),
+    ([rule(), rule("exception", doc_id="doc", revision_id="rev-1", expires_at=AT.isoformat())],
+     "analyze", ("vector",), "expired_policy"),
+])
+def test_blocked_policies(rules, purpose, fields, reason):
+    decision = RightsSnapshot.parse(policy(*rules)).decide("mock", "mock", "doc", "rev-1", purpose, fields, at=AT)
+    assert (decision.status != "allowed", decision.reason) == (True, reason)
+
+
+def test_independent_grants_and_revision_exception():
+    snapshot = RightsSnapshot.parse(policy(rule(), rule("old-revision", doc_id="doc", revision_id="rev-0", revoked=True)))
+    access = snapshot.decide("mock", "mock", "doc", "rev-1", "analyze", ("vector",), at=AT)
+    assert access.status == "allowed"
+    assert access.policy_ids == ("base",)
+    assert access.evidence_refs == ("fixture/base",)
+    assert snapshot.decide("mock", "mock", "doc", "rev-1", "display_evidence", ("title",), at=AT).status == "denied"
+
+
+@pytest.fixture
+def input_store(tmp_path):
+    rights = RightsStore(tmp_path / "rights.json")
+    rights.replace(policy(rule()))
+    return TopicInputsFixture(topic_input.TopicInputs(tmp_path / "outputs", rights, SPACE))
+
+
+class TopicInputsFixture:
+    def __init__(self, store):
+        self.store = store
+
+    def publish(self, marker, *rows):
+        access = self.store.rights.load()
+        members, vectors = topic_input.eligible_members(rows, SPACE, access, AT)
+        return self.store.publish(digest(marker), CUTOFF, access, members, vectors)
+
+    def rows(self, manifest, kind):
+        file = self.store.root / "generations" / manifest["generation"] / f"{kind}.jsonl"
+        return [json.loads(line) for line in file.read_bytes().splitlines()]
+
+
+def test_replay_revision_and_revocation(input_store):
+    first = input_store.publish("silver-1", row())
+    assert first == input_store.publish("silver-1", row())
+    second = input_store.publish("silver-2", row(revision="rev-2"))
+    assert second == input_store.publish("silver-2", row(revision="rev-2"))
+    assert [(r["kind"], r["previous_revision_id"], r["revision_id"])
+            for r in input_store.rows(second, "changes")] == [("revision_replaced", "rev-1", "rev-2")]
+    input_store.store.rights.replace(policy(rule(revoked=True)))
+    assert input_store.store.read_current() is None
+    third = input_store.publish("silver-2", row(revision="rev-2"))
+    assert third == input_store.publish("silver-2", row(revision="rev-2"))
+    assert [(r["kind"], r["reason"]) for r in input_store.rows(third, "changes")] == [("removed", "revoked")]
+    assert not input_store.rows(third, "vectors")
+    assert input_store.store.read_current() == third
+
+
+def test_reuses_only_valid_matching_vectors(input_store):
+    previous = row("old", model_revision="other")
+    other_mode = row("fixture-space", inference_mode="fixture")
+    invalid = row("invalid", vector=[float("nan")] * 1024)
+    blocked = row("blocked", revision="rev-2")
+    input_store.store.rights.replace(policy(rule(), rule("blocked-revision", doc_id="blocked", revision_id="rev-2",
+                                                        revoked=True)))
+    valid = row("valid")
+    result = input_store.publish("silver", previous, other_mode, invalid, blocked, valid)
+    assert [m["doc_id"] for m in input_store.rows(result, "members")] == ["valid"]
+    assert [m["vector"] for m in input_store.rows(result, "vectors")] == [valid["vector"]]
+
+
+def test_interrupted_stage_preserves_prior_generation(input_store, monkeypatch):
+    first = input_store.publish("silver-1", row())
+    actual = topic_input.write_rows
+
+    def interrupted(file, rows):
+        result = actual(file, rows)
+        if file.name == "vectors.jsonl":
+            raise OSError("injected staging failure")
+        return result
+
+    with monkeypatch.context() as fault:
+        fault.setattr(topic_input, "write_rows", interrupted)
+        with pytest.raises(OSError, match="injected"):
+            input_store.publish("silver-2", row(revision="rev-2"))
+    assert input_store.store.read_current() == first
+    second = input_store.publish("silver-2", row(revision="rev-2"))
+    assert len(input_store.rows(second, "changes")) == 1
+
+
+def test_rights_change_during_stage_preserves_pointer_but_blocks_read(input_store, monkeypatch):
+    first = input_store.publish("silver-1", row())
+    actual = topic_input.write_rows
+
+    def changed(file, rows):
+        checksum = actual(file, rows)
+        if file.name == "changes.jsonl":
+            input_store.store.rights.replace(policy(rule(revoked=True)))
+        return checksum
+
+    with monkeypatch.context() as fault:
+        fault.setattr(topic_input, "write_rows", changed)
+        with pytest.raises(ValueError, match="rights generation changed"):
+            input_store.publish("silver-2", row(revision="rev-2"))
+    assert json.loads(input_store.store.pointer.read_bytes())["current"] == first["generation"]
+    assert input_store.store.read_current() is None
+
+
+def test_fallback_revalidates_previous_rights(input_store):
+    first = input_store.publish("silver-1", row())
+    second = input_store.publish("silver-2", row(), row("new"))
+    path = input_store.store.root / "generations" / second["generation"] / "vectors.jsonl"
+    path.write_text("broken")
+    assert input_store.store.read_current() == first
+    input_store.store.rights.replace(policy(rule(revoked=True)))
+    assert input_store.store.read_current() is None
+
+
+def test_fallback_cannot_resurrect_previous_revision(input_store):
+    input_store.publish("silver-1", row())
+    second = input_store.publish("silver-2", row(revision="rev-2"))
+    (input_store.store.root / "generations" / second["generation"] / "vectors.jsonl").write_text("broken")
+    assert input_store.store.read_current() is None
+
+
+def test_expiration_blocks_existing_generation_without_policy_file_change(input_store, monkeypatch):
+    class Clock(datetime):
+        instant = AT
+
+        @classmethod
+        def now(cls, tz=None):
+            return cls.instant.astimezone(tz)
+
+    monkeypatch.setattr(topic_input, "datetime", Clock)
+    rights = input_store.store.rights
+    issued = rights.replace(policy(rule(expires_at=(AT + timedelta(hours=1)).isoformat())))
+    first = input_store.publish("silver-1", row())
+    assert input_store.store.read_current() == first
+    Clock.instant += timedelta(hours=1)
+    assert rights.load().generation == issued.generation
+    assert input_store.store.read_current() is None
+
+
+def test_retry_after_completed_files_but_before_pointer_update(input_store, monkeypatch):
+    first = input_store.publish("silver-1", row())
+    writer = topic_input.atomic_json
+
+    def fail_pointer(path, data):
+        if path == input_store.store.pointer:
+            raise OSError("injected pointer failure")
+        writer(path, data)
+
+    with monkeypatch.context() as fault:
+        fault.setattr(topic_input, "atomic_json", fail_pointer)
+        with pytest.raises(OSError, match="pointer failure"):
+            input_store.publish("silver-2", row(revision="rev-2"))
+    assert input_store.store.read_current() == first
+    complete = {path.name for path in (input_store.store.root / "generations").iterdir()}
+    next_generation = input_store.publish("silver-2", row(revision="rev-2"))
+    assert complete == {first["generation"], next_generation["generation"]}
+    assert [change["kind"] for change in input_store.rows(next_generation, "changes")] == ["revision_replaced"]
