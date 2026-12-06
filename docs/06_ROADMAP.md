@@ -1,6 +1,6 @@
 # 30시간 MVP, 검증 및 학습 계획
 
-[10개 P0 수용 기준](01_PRD.md#d30-필수-완료-기준-p0)은 모두 적용한다. 아래 일정은 통합 승인 후 실출처 권한, 실제 과거 표본, 공식 산업표, VM 및 A5000 접근을 확보할 수 있다는 전제의 1인 작업 예산이다. 실제 작업 시간과 외부 접근 대기 시간을 구분해 기록한다.
+[10개 P0 수용 기준](01_PRD.md#d30-필수-완료-기준-p0)은 모두 적용한다. 아래 일정은 초기 Event MVP의 1인 작업 예산이다. 현재 Topic 구현 순서는 [실제 운영 전환 후속 순서](#실제-운영-전환-후속-순서)를 따른다. 실제 작업 시간과 외부 접근 대기 시간을 구분해 기록한다.
 
 | 누적 시간 | 작업과 의존성 | 수용 증거 |
 |---|---|---|
@@ -65,7 +65,7 @@ Collector 환경 복구 뒤 `collectors/`에서 `.venv/bin/python -m pytest -q -
 
 ## 실제 운영 전환 후속 순서
 
-1. [출처 이용 권한과 실제 Coverage 계약](OPERATIONS_TRANSITION.md)을 먼저 검토한다. 승인 뒤 권리가 확인된 데이터 경로와 완료 근거를 구현한다.
-2. [Topic 중심 설계](EVENT_TOPIC_DESIGN.md#7-단계별-구현과-승인)를 검토한다. 기존 Event 카탈로그 옆에서 Topic 증분 할당과 Batch 발견을 합성 및 승인 표본으로 검증한 뒤 Topic Gold·산업·검색·Serving을 연결한다. 기존 Event API·화면의 호환성을 확인하고 품질 승인 이후 메인 화면을 전환한다. [기술 선정](TOPIC_CLUSTERING_DESIGN.md) · [영역별 구현 및 롤백](TOPIC_IMPLEMENTATION_PLAN.md)
+1. [출처 권리, 수집 Coverage와 Topic 입력 v1](RIGHTS_INPUT_V1.md)을 합성 입력으로 구현하고 검증한다. 실제 출처 범위와 운영 반영은 별도로 승인한다.
+2. [Topic 중심 설계](EVENT_TOPIC_DESIGN.md#7-단계별-구현과-승인)에 따라 고정 세대 코사인 할당과 Batch Complete-link 신규 발견을 기존 Event 카탈로그 옆에서 검증한다. 기존 Event API·화면과 병행하고, Topic Gold·산업·검색·Serving 연결과 품질 승인 후 메인 화면을 전환한다. [기술 선정](TOPIC_CLUSTERING_DESIGN.md) · [영역별 구현 및 롤백](TOPIC_IMPLEMENTATION_PLAN.md)
 3. 실제 데이터 처리 안정화 후 현행 CLI와 Compose를 기반으로 자동화를 구현한다. 작업 순서·재시도·재부팅·세대 갱신을 [운영 자동화 수용 기준](01_PRD.md#운영-자동화-수용-기준)으로 검증한다.
 4. 권한 수정과 실제 데이터 기능을 통합 릴리스로 승인받아 개발자가 AMD64 운영 VM에서 검증한다. 기존 CUDA 결과, Silver, 체크포인트와 카탈로그를 보존한다.

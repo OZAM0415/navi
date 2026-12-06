@@ -13,7 +13,7 @@
 
 - **독립 Topic 카탈로그를 추가한다.** Silver 문서·리비전에 별도 멤버십을 붙이고, 기존 Event 카탈로그와 Topic–Event 관계를 조인한다. 기존 사건 링크와 계약을 보존하며 Topic을 별도로 검증·롤백할 수 있다.
 - 기존 Event 레코드를 Topic까지 포함하도록 확장하면 초기 파일 수는 적지만 장소·주체, ID, 문서 소속 수, Gold 시간창과 기존 조회 계약이 함께 바뀐다. 상위 `Issue` 모델은 두 유형의 실측 공통 요구가 확인된 뒤 결정을 검토한다.
-- Structured Streaming에서 코사인·Anchor/Centroid를 이용해 증분 배정하고, Spark Batch에서는 기존 Event의 Complete-link 조건을 확장해 미분류 문서의 신규 Topic을 발견한다. Streaming은 고정된 세대의 할당 근거를 남기고 Batch가 카탈로그의 단일 작성자를 맡는 방식을 권장한다. Spark, BGE-M3/A5000, 출처 권리·Coverage, 한국은행 산업연관표, FAISS와 원자적 Serving 게시를 재사용한다. `trend-v1`의 가중치와 결측 규칙을 보존한다.
+- Structured Streaming에서 코사인·Anchor/Centroid를 이용해 증분 배정하고, Spark Batch에서는 기존 Event의 Complete-link 조건을 확장해 미분류 문서의 신규 Topic을 발견한다. Streaming은 고정 세대의 할당 근거를 남기고 Batch만 카탈로그를 게시한다. 새 Topic은 조건을 충족하면 자동 생성하고, 이미 게시된 Topic의 병합·분리는 운영자가 승인한다. Spark, BGE-M3/A5000, 출처 권리·Coverage, 한국은행 산업연관표, FAISS와 원자적 Serving 게시를 재사용한다. `trend-v1`의 가중치와 결측 규칙을 보존한다.
 
 ## 적용과 수용
 

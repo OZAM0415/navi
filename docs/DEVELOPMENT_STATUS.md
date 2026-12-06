@@ -615,3 +615,14 @@ Git 확인은 `git switch main`, `git merge --ff-only docs/handoff-integration`,
 - 영역별 현행 진입점·계약·검증·롤백과 구현 전 승인 항목을 작성했다. 실험 예산과 임계값은 운영 기준이 아니며, 품질 하한 및 실자료 권리·Coverage는 검증과 승인 대기다. [구현 계획](TOPIC_IMPLEMENTATION_PLAN.md) · [ADR 0004](adr/0004-topic-centered-analysis.md)
 - 상대 링크와 섹션 앵커를 대조하고 로컬 Chrome에서 Topic 논리 모델의 Mermaid 렌더링을 확인했다. `git diff --check`를 통과했다.
 - 운영 소스와 기존 P0 10개·trend-v1을 보존하고 기존 실데이터와 체크포인트를 유지한다. 정책뉴스 추가 호출과 권리 미확인 자료의 AI 처리는 중단 상태이며, 실제 AMD64 권한 수용과 운영 반영은 후속 통합 릴리스 대기다.
+
+## 2026-12-06 UTC · Topic 1단계 권리·Coverage·입력 계약
+
+| 구분 | 결과 |
+|---|---|
+| Git | 승인된 `e840fa9`를 `f341ddb`에서 로컬 `main`에 fast-forward했다. 같은 커밋에서 `feat/rights-input-contract`를 분기했다. 기능 브랜치 병합은 별도 승인 대기다. |
+| 계약과 구현 | [권리·Coverage·Topic 입력 v1](RIGHTS_INPUT_V1.md)에 계약·명령을 기록했다. 출처 정책·리비전별 예외와 용도·필드별 판정, 수집 ID와 별도 시도의 응답·완료, 확인된 창의 실제 0과 미관측, 기존 완료 벡터의 Spark 입력 세대를 구현했다. 실행 중 권리 변경·만료를 게시와 읽기에 반영한다. |
+| 회귀 | macOS ARM64 기존 Python 3.12.16·Spark/PySpark 4.1.4·Java 17에서 Collector 36개와 Spark/사건/Gold/산업 및 신규 계약 67개, 기존 독립 환경에서 AI 25개와 FAISS/Backend 35개로 고유 테스트 163개가 통과했다. Spark UDF 타입 추론과 FastAPI OpenTelemetry 사용 중단 예정 경고가 있었다. Linux ARM64 기존 이미지에서 작성자·승인 독자·비인가 사용자 및 게시 직전 장애 복구를 통과했다. |
+| 실제 재현 | 합성 Bronze 게시 뒤 수집 완료 기록 복구, Coverage CLI 동일 결과와 과거 수집 시각 오인 차단, Spark Topic 입력의 최신 리비전 선택·철회·이전 세대 재검증을 확인했다. 검증 전후 Silver·체크포인트·완료 임베딩 바이트가 일치했다. 기존 Silver 재시작에서 배치 2개·문서 4개·리비전 5개를 확인했다. Gold는 동일 세대 재사용과 부분 쓰기 복구, 점수 54.283756을 확인했다. Pending은 루프백 Mock 배치 1회로 5건을 처리하고 재실행에서 모두 재사용했다. |
+| P0와 운영 | 기존 P0 10개를 유지한다. 운영 AMD64 권한 수용, 실제 Topic 품질, A5000과 운영 서버의 통합 검증은 후속 단계다. 정책뉴스는 20/34회 사용·14회 잔여 및 추가 호출 중단 상태다. 기존 `blocked_source_rights`와 `insufficient_baseline`을 유지한다. |
+| 다음 작업 | 승인된 합성 입력 세대를 소비하는 Topic 증분 할당 및 신규 발견, 별도 카탈로그·다대다 소속 계약을 구현한다. 처리 세대의 철회·리비전 변경, 할당 재실행과 안정적 Topic ID를 검증한다. 실자료 활성화와 운영 임계값은 별도 승인한다. |
