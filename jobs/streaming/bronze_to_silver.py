@@ -153,12 +153,13 @@ class SilverWriter:
             return
 
         staging = self.target / ".staging"
-        staging.mkdir(parents=True, exist_ok=True)
+        staging.mkdir(mode=0o700, parents=True, exist_ok=True)
         stage = Path(tempfile.mkdtemp(prefix=f"{batch_id:020d}-", dir=staging))
         binding_file = self.target / "_stream.json"
         if not binding_file.exists():
             temporary_binding = stage / "_stream.json"
             temporary_binding.write_text(json.dumps(self.binding(), sort_keys=True), encoding="utf-8")
+            temporary_binding.chmod(0o600)
             os.rename(temporary_binding, binding_file)
 
         processed_at = datetime.now(UTC)
@@ -229,8 +230,9 @@ def main() -> None:
     if not source.is_dir():
         parser.error("Expected an existing Bronze root")
 
-    (target / "batches").mkdir(parents=True, exist_ok=True)
-    checkpoint.mkdir(parents=True, exist_ok=True)
+    target.mkdir(mode=0o700, parents=True, exist_ok=True)
+    (target / "batches").mkdir(mode=0o700, exist_ok=True)
+    checkpoint.mkdir(mode=0o700, parents=True, exist_ok=True)
     with (target / ".writer.lock").open("a") as output_lock, (checkpoint / ".writer.lock").open("a") as checkpoint_lock:
         fcntl.flock(output_lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
         fcntl.flock(checkpoint_lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)

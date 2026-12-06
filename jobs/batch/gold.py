@@ -42,8 +42,9 @@ def read_current(root: Path, *, tables: tuple[str, ...] = TABLES) -> dict | None
 
 def publish(root: Path, identity: dict, write: Callable[[Path, str], None], *, tables: tuple[str, ...] = TABLES) -> dict:
     generation = digest(identity)
+    root.mkdir(mode=0o700, parents=True, exist_ok=True)
     generations = root / "generations"
-    generations.mkdir(parents=True, exist_ok=True)
+    generations.mkdir(mode=0o700, exist_ok=True)
     with (root / ".writer.lock").open("a") as owner:
         fcntl.flock(owner.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
         current = read_current(root, tables=tables)
@@ -53,7 +54,7 @@ def publish(root: Path, identity: dict, write: Callable[[Path, str], None], *, t
             manifest = read_generation(root, generation, tables=tables)
         else:
             pending = root / ".staging"
-            pending.mkdir(exist_ok=True)
+            pending.mkdir(mode=0o700, exist_ok=True)
             stage = Path(tempfile.mkdtemp(prefix=f"{generation[:12]}-", dir=pending))
             write(stage, generation)
             if any(not (stage / name / "_SUCCESS").is_file() for name in tables):

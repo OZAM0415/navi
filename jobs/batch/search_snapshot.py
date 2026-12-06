@@ -72,7 +72,7 @@ def main() -> None:
     catalog = CatalogStore(args.catalog_root, space, Policy(**json.loads(args.event_policy.read_bytes())))
     catalog.read_generation(refs.catalog_generation)
     state = args.embedding_state / "v1" / space.dataset / space.inference_mode
-    output.mkdir(parents=True)
+    output.mkdir(mode=0o700, parents=True)
     spark = SparkSession.builder.appName("nabi-search-snapshot").getOrCreate()
     spark.conf.set("spark.sql.session.timeZone", "UTC")
     try:

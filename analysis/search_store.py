@@ -5,7 +5,6 @@ import hashlib
 import json
 import os
 import re
-import tempfile
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -15,7 +14,10 @@ import faiss
 from ai.contract import DIMENSION
 from analysis.event_catalog import atomic_json
 from analysis.events import EmbeddingSpace, canonical, digest
-from analysis.search_contract import References, checksum, fsync_directory
+from analysis.search_contract import (
+    READER_FILE_MODE, References, allow_generation_reads, checksum, fsync_directory,
+    private_publication_stage, reader_directory,
+)
 from analysis.vector_search import KINDS, Evidence, ExactIndex
 
 PUBLICATION = re.compile(r"([0-9a-f]{64})-[a-z0-9_]{8}")
@@ -122,11 +124,9 @@ def load_current(root: Path, *, references: References, space: EmbeddingSpace) -
 def publish(root: Path, space: EmbeddingSpace, references: References, documents: ExactIndex, events: ExactIndex) -> dict:
     if space.dimension != DIMENSION:
         raise ValueError("Invalid index dimension")
-    root.mkdir(parents=True, exist_ok=True)
+    reader_directory(root)
     publications = root / "publications"
-    publications.mkdir(exist_ok=True)
-    if publications.is_symlink():
-        raise ValueError("Use a trusted local publication directory")
+    reader_directory(publications)
     tables = dict(zip(KINDS, (documents, events), strict=True))
     identity = {"schema_version": 1, "space": asdict(space), "references": asdict(references),
                 "dtype": "float32", "index_type": "IndexFlatIP", "id_mapping": "dense-fanout-jsonl-v1",
@@ -142,22 +142,23 @@ def publish(root: Path, space: EmbeddingSpace, references: References, documents
                 continue
             if existing.generation == generation:
                 if index:
-                    atomic_json(root / "current.json", {"current": name, "previous": previous})
+                    atomic_json(root / "current.json", {"current": name, "previous": previous}, mode=READER_FILE_MODE)
                     fsync_directory(root)
                 return {"generation": generation, "reused": True}
             if previous is None:
                 previous = name
-        stage = Path(tempfile.mkdtemp(prefix=".staging-", dir=root))
+        stage = private_publication_stage(root)
         files = {}
         for kind, table in tables.items():
             files.update(write_table(stage, kind, table))
         atomic_json(stage / "manifest.json", {"generation": generation, "identity": identity, "files": files,
                                                "created_at": datetime.now(UTC).isoformat()})
+        allow_generation_reads(stage, (*files, "manifest.json"))
         fsync_directory(stage)
         name = f"{generation}-{stage.name[-8:]}"
         os.rename(stage, publications / name)
         fsync_directory(publications)
         read_publication(root, name)
-        atomic_json(root / "current.json", {"current": name, "previous": previous})
+        atomic_json(root / "current.json", {"current": name, "previous": previous}, mode=READER_FILE_MODE)
         fsync_directory(root)
         return {"generation": generation, "reused": False}

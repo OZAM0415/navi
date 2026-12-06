@@ -16,13 +16,16 @@ from analysis.events import (
 GENERATION_ID = re.compile(r"[a-f0-9]{64}")
 
 
-def atomic_json(path: Path, value: object) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.NamedTemporaryFile(dir=path.parent, prefix=".tmp-", delete=False) as file:
-        file.write(canonical(value) + b"\n")
-        file.flush()
-        os.fsync(file.fileno())
-    os.replace(file.name, path)
+def atomic_json(path: Path, value: object, *, mode: int = 0o600) -> None:
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=path.parent, prefix=".tmp-") as directory:
+        staged = Path(directory) / path.name
+        with staged.open("xb") as file:
+            file.write(canonical(value) + b"\n")
+            file.flush()
+            os.fchmod(file.fileno(), mode)
+            os.fsync(file.fileno())
+        os.replace(staged, path)
 
 
 def document_from_json(data: dict) -> Document:
@@ -58,7 +61,7 @@ class CatalogStore:
     def __init__(self, root: Path, space: EmbeddingSpace, policy: Policy) -> None:
         self.space, self.policy = space, policy
         self.root = root / "v1" / digest({"space": asdict(space), "policy": asdict(policy), "algorithm": ALGORITHM})
-        self.root.mkdir(parents=True, exist_ok=True)
+        self.root.mkdir(mode=0o700, parents=True, exist_ok=True)
 
     def read(self) -> tuple[str | None, Catalog]:
         pointer = self.root / "current.json"

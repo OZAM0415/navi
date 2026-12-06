@@ -161,10 +161,10 @@ def test_previous_generation_retained_on_refresh_and_restart(tmp_path, failure, 
         if failure == "truncated":
             write_json = serving.atomic_json
 
-            def corrupt_before_pointer(path, data):
+            def corrupt_before_pointer(path, data, **options):
                 if path.name == "current.json":
                     (path.parent / "generations" / data["current"] / "events.jsonl").write_text("")
-                write_json(path, data)
+                write_json(path, data, **options)
 
             monkeypatch.setattr(serving, "atomic_json", corrupt_before_pointer)
         stage(tmp_path, 2, bad_ref=failure == "generation", index_blocked=failure == "blocked")

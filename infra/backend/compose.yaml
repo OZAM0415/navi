@@ -2,12 +2,13 @@ name: nabi-backend
 
 services:
   backend:
-    image: nabi-backend:0.1.0
+    image: ${NABI_BACKEND_IMAGE:-nabi-backend:0.1.0}
     build:
       context: ../..
       dockerfile: infra/backend/Dockerfile
     init: true
     user: "${NABI_API_UID:-1000}:${NABI_API_GID:-1000}"
+    group_add: ["${NABI_DATA_GID:-10001}"]
     read_only: true
     cap_drop: [ALL]
     security_opt: [no-new-privileges:true]

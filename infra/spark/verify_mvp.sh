@@ -9,6 +9,7 @@ export NABI_SPARK_DATA_DIR="$NABI_MVP_DIR"
 export NABI_SERVING_DATA="$NABI_MVP_DIR/serving"
 export NABI_SEARCH_DATA="$NABI_MVP_DIR/index"
 export NABI_API_UID="$(id -u)" NABI_API_GID="$(id -g)"
+export NABI_DATA_UID="$NABI_API_UID" NABI_DATA_GID="$NABI_API_GID"
 export NABI_SPARK_UI_PORT="${NABI_MVP_SPARK_PORT:-18288}"
 export NABI_API_PORT="${NABI_MVP_API_PORT:-18292}" NABI_WEB_PORT="${NABI_MVP_WEB_PORT:-18293}"
 export NABI_API_BIND_IP=127.0.0.1 NABI_WEB_BIND_IP=127.0.0.1
@@ -60,7 +61,7 @@ serving() {
         --industry-root "$(partition industry)" --search-root "$remote/index" --output "$remote/serving"
 }
 search_container() {
-    docker run --rm --network none \
+    docker run --rm --network none --user "$NABI_DATA_UID:$NABI_DATA_GID" \
         --mount "type=bind,source=$PWD/analysis,target=/workspace/analysis,readonly" \
         --mount "type=bind,source=$PWD/ai,target=/workspace/ai,readonly" \
         --mount "type=bind,source=$PWD/jobs,target=/workspace/jobs,readonly" \

@@ -24,7 +24,7 @@ class Completion:
 
 @contextmanager
 def _publish_text(staging: Path, destination: Path) -> Iterator[TextIO]:
-    staging.mkdir(parents=True, exist_ok=True)
+    staging.mkdir(mode=0o700, parents=True, exist_ok=True)
     destination.parent.mkdir(parents=True, exist_ok=True)
     if os.path.lexists(destination):
         raise FileExistsError("the destination already exists")
@@ -60,7 +60,7 @@ class CollectionStorage:
 
     @contextmanager
     def lock_source(self) -> Iterator[None]:
-        self.state_dir.mkdir(parents=True, exist_ok=True)
+        self.state_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
         # Keep the lock file in place so concurrent processes always lock the same inode.
         with (self.state_dir / ".lock").open("a", encoding="utf-8") as lock:
             fcntl.flock(lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)

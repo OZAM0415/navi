@@ -130,7 +130,7 @@ class PendingConsumer:
 
     def write(self, item: Item, attempt: int, result: dict) -> None:
         path = self.path(item)
-        path.parent.mkdir(parents=True, exist_ok=True)
+        path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         record = {
             **self.model.identity(), **item.link(), "dataset": "mock", "inference_mode": self.model.inference_mode,
             "dimension": DIMENSION, "attempt": attempt, "updated_at": utc_now(), **result,
@@ -164,7 +164,7 @@ class PendingConsumer:
             counts[outcome["status"]] += 1
 
     def run(self, items: Iterable[Item]) -> dict:
-        self.root.mkdir(parents=True, exist_ok=True)
+        self.root.mkdir(mode=0o700, parents=True, exist_ok=True)
         counts: Counter = Counter()
         batch: dict[str, tuple[Item, int]] = {}
         with (self.root / ".writer.lock").open("a") as lock:
