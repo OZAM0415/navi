@@ -4,7 +4,7 @@
 
 불나방은 문서에서 사회적 이슈와 산업 동향을 발견하고, 관심의 변화와 관련 산업의 공급·사용 관계를 탐색하는 다단계 분석 프로젝트입니다. 현재 제공 화면은 Event MVP를 사용합니다. 별도 Topic 분석은 소속 문서, 트렌드, 산업 매핑까지 합성 데이터로 검증합니다.
 
-산업 이슈는 출처마다 다른 말로 보도됩니다. 불나방은 제목의 의미와 관측 시각·장소·주체의 근거를 함께 살펴 관련 문서를 사건으로 묶습니다. 산업 동향을 조사할 때는 대시보드에서 사건을 찾고, 상세 화면에서 관심 변화와 근거 문서를 확인한 다음, 산업 그래프에서 거래 경로를 따라갈 수 있습니다.
+기존 Event MVP는 제목의 의미와 관측 시각·장소·주체의 근거를 함께 살펴 관련 문서를 사건으로 묶습니다. 산업 동향을 조사할 때는 대시보드에서 사건을 찾고, 상세 화면에서 관심 변화와 근거 문서를 확인한 다음, 산업 그래프에서 거래 경로를 따라갈 수 있습니다.
 
 [주요 기능](#주요-기능) · [화면](#화면) · [시작하기](#시작하기) · [아키텍처](#아키텍처) · [기술 스택](#기술-스택) · [데이터와 분석](#데이터와-분석) · [검증](#검증) · [문서](#문서)
 
@@ -143,56 +143,113 @@ flowchart LR
 
 ```mermaid
 flowchart TD
-    Sources["외부 데이터 출처"] --> Collector --> Bronze["Bronze · 원천 관측과 계보"]
+    Sources["수집 출처 또는 합성 입력"] --> Collector["Collector"]
+    Collector --> Bronze["Bronze JSONL · 원천과 계보"]
+    Collector --> Runs["수집 실행·완료 기록"]
     Bronze --> Stream["Spark Structured Streaming"]
-    Stream --> Silver["Silver · 문서 ID, 리비전, 중복 제거"]
-    Stream --> PendingAI["임베딩 대기"] --> Embed["권리 확인 · BGE-M3 / 합성 Mock"]
-    Silver --> Input["Topic Input · 권리와 최신 리비전"]
-    Embed --> Input
-    Input --> Assign["Anchor + Centroid + Cosine 할당"]
-    Catalog["Topic Catalog"] --> Assign
-    Assign --> Existing["기존 Topic 소속"]
-    Assign --> Pending["미할당 Pending"]
-    Pending --> Discovery["Complete-link 신규 Topic 발견"]
-    Existing --> Publish["Batch 카탈로그 게시"]
-    Discovery --> Publish --> Catalog
-    Catalog --> Gold["Topic Gold · Spark Batch와 trend-v1"]
+    Stream --> Silver["Silver Parquet · 문서 ID와 리비전"]
+    Stream --> PendingAI["임베딩 대기"]
+    PendingAI --> AI["BGE-M3 추론 · 합성 검증은 Mock 또는 Fixture"]
+    Rights["Rights v1"] --> AI
+    AI --> Vectors["완료 임베딩"]
+
+    subgraph Topic["Topic 분석 · 합성 검증"]
+        Input["Topic Input · 적격 최신 리비전"]
+        Assign["Anchor + Centroid 코사인 할당"]
+        Catalog["Topic Catalog 고정 세대"]
+        Pending["미할당 Pending"]
+        Discovery["Complete-link 신규 Topic 발견"]
+        Publish["Batch 카탈로그 게시"]
+        Gold["G01 Topic Gold · Spark Batch + trend-v1"]
+        Match["I01 의미 매핑 · Centroid 후보와 문서 근거"]
+        Graph["I01 공식 거래 그래프 · 1~2홉"]
+        IndustryGold["Topic Industry Gold"]
+        Input --> Assign
+        Catalog --> Assign
+        Assign -->|기존 소속| Publish
+        Assign -->|미할당| Pending
+        Pending --> Discovery --> Publish
+        Publish -->|다음 Catalog 세대| Catalog
+        Catalog --> Gold
+        Input --> Gold
+        Gold -->|고정 상위 세대| Match
+        Catalog --> Match
+        Input --> Match
+        Match -->|매핑 상품 코드| Graph
+        Match --> IndustryGold
+        Graph --> IndustryGold
+    end
+
+    Silver --> Input
+    Rights --> Input
+    Vectors --> Input
     Silver --> Gold
-    Gold --> I01["산업 후보 + 근거 문서 확인"]
-    Catalog --> I01
-    BOK["한국은행 공식 산업연관표"] --> I01
-    I01 --> IndustryGold["Topic Industry Gold · 공식 1~2홉"]
-    Gold -.-> F01["F01 Topic FAISS · 예정"]
+    Runs -->|수집·처리 Coverage| Gold
+    Silver -->|고정 문서 리비전| Match
+    Profiles["동일 임베딩 공간의 산업 프로파일"] --> Match
+    BOK["한국은행 2020년 공식 거래표"] --> Graph
+
+    subgraph Next["Topic 제공 · 후속 개발"]
+        F01["F01 Topic FAISS"]
+        S01["S01 Topic Serving"]
+        A01["A01 Topic API"]
+        A02["A02 Vue Topic 전환"]
+        F01 -.-> S01 -.-> A01 -.-> A02
+    end
+
+    Gold -.-> F01
     Catalog -.-> F01
     Input -.-> F01
-    IndustryGold -.-> S01["S01 Topic Serving · 예정"]
+    IndustryGold -.-> S01
     Gold -.-> S01
-    F01 -.-> S01
-    S01 -.-> A01["Topic API · Vue 전환 예정"]
-    Embed --> Event["기존 Event 탐지·카탈로그"]
-    Silver --> EventGold["Event 추세·산업 Gold"]
-    Event --> EventGold
-    EventGold --> EventServing["Event Serving"]
-    EventGold --> EventSearch["Event FAISS IndexFlatIP"]
-    EventSearch --> EventServing
-    EventServing --> API["FastAPI · Vue Event MVP"]
+
+    subgraph Existing["기존 Event MVP"]
+        Event["Event 탐지·카탈로그"]
+        EventGold["Event 트렌드 Gold"]
+        EventIndustry["Event 산업 Gold"]
+        Snapshot["Event·문서 검색 스냅샷"]
+        Index["FAISS IndexFlatIP"]
+        Serving["Event Serving"]
+        API["FastAPI · Vue Event 화면"]
+        Event --> EventGold
+        EventGold --> EventIndustry
+        Event --> EventIndustry
+        Event --> Snapshot
+        EventGold --> Snapshot --> Index
+        EventGold --> Serving
+        EventIndustry --> Serving
+        Index --> Serving
+        Serving --> API
+    end
+
+    Vectors --> Event
+    Silver --> EventGold
+    Silver --> Snapshot
+    Vectors --> Snapshot
+    BOK --> EventIndustry
+    EventProfiles["기존 Event 산업 프로파일"] --> EventIndustry
 ```
 
-Complete-link는 기존 Topic에 충분히 관련되지 않아 Pending에 남은 문서의 신규 주제를 발견합니다. 기존 소속과 새 후보는 Batch에서 함께 카탈로그로 게시합니다. 산업 분석과 후속 Topic 의미 검색은 같은 Catalog·Gold 세대를 참조하는 별도 파생 경로입니다. 기존 Event API·화면·검색은 현재 제공용으로 유지합니다.
+Complete-link는 미할당 Pending을 대상으로 신규 Topic을 찾습니다. 기존 소속과 새 Topic은 Batch에서 합류해 다음 Catalog 세대를 형성합니다. I01 산업 분석과 예정된 F01 의미 검색은 고정 Topic Catalog·G01을 참조하는 별도 파생 경로입니다. 그림의 점선은 후속 개발 경로입니다.
 
-| 기술·알고리즘 | 해결하는 문제 |
-|---|---|
-| BGE-M3 | 한국어를 포함한 제목을 같은 의미 벡터 공간에 표현합니다. 합성 검증은 Mock 및 Fixture 벡터를 사용합니다. |
-| Cosine Similarity | 단위 벡터의 내적으로 의미 방향의 근접도를 계산합니다. |
-| Anchor | Topic의 의미 기준점을 고정해 증분 할당의 변화 폭을 줄입니다. |
-| Centroid | 적격 소속 문서 벡터의 평균 방향을 대표합니다. |
-| Complete-link | Pending 문서에서 새 Topic 후보를 구성하며 군집을 잇는 약한 단일 연결의 영향을 줄입니다. |
-| Spark와 trend-v1 | Spark가 분산 정제·조인·시간창 집계를 실행합니다. trend-v1은 언급량과 변화, 다양성, 지속성, 최근성을 계산합니다. |
-| Centroid와 개별 문서 근거 | Topic의 산업 후보를 좁히고 각 후보의 적격 리비전에서 의미 관련성을 확인합니다. |
-| 방향·가중 그래프와 1~2홉 | 공식 표의 공급→사용 간선을 따라 직접·간접 거래 경로와 원천 셀을 찾습니다. |
-| FAISS IndexFlatIP | 정규화된 벡터의 내적으로 정확 의미 검색을 수행합니다. |
+| 단계·알고리즘 | 입력 → 출력 | 역할과 선택 이유 |
+|---|---|---|
+| Collector · Bronze | 출처 레코드 → 수집 ID와 계보를 담은 Bronze JSONL 및 실행 기록 | 수집 사실을 남겨 Spark 정제와 이후 재처리에서 같은 원천을 추적합니다. |
+| Spark Structured Streaming · Silver | Bronze와 체크포인트 → 정제된 문서·리비전, 계보, 임베딩 대기 | 파일 증분 처리와 재시작을 지원합니다. 출처·문서 키로 재수집과 내용 변경을 구분합니다. |
+| BGE-M3 · Topic Input | 권리를 확인한 제목 → 1,024차원 단위 벡터 → 적격 최신 문서·리비전과 벡터의 고정 세대 | 기존 다국어 모델 공간을 일관되게 사용합니다. 합성 Topic 검증은 동일 공간의 Mock 또는 Fixture 벡터를 사용합니다. |
+| Anchor · Centroid · 코사인 유사도 | 문서 벡터와 고정 Catalog의 Anchor·Centroid → 하나 이상의 적격 Topic 소속 또는 Pending | 기준 문서와 소속 전체의 평균 방향을 함께 비교해 새 문서의 의미를 확인합니다. 두 기준을 모두 적용합니다. |
+| Complete-link | Pending의 적격 벡터와 근거 → 신규 Topic 후보와 Batch Catalog 게시 | 후보 그룹의 모든 구성원과 응집 조건을 확인해 약한 연결 하나로 그룹이 커지는 현상을 줄입니다. |
+| Spark Batch · trend-v1 | 고정 Silver·Topic Input·Catalog, 수집·처리 Coverage와 당시 권리 → Topic Gold 7개 테이블 | Spark는 조인과 시간창 집계를 실행합니다. 기존 Event 점수와 구성 요소를 공유해 Topic의 언급량과 변화를 비교합니다. |
+| Centroid 후보 · 문서 근거 | 정확한 G01 세대, 고정 Catalog 전체 소속, 동일 공간의 산업 프로파일과 적격 최신 리비전 → 산업별 관련성 순위와 근거 문서 최대 1건 | Centroid로 후보를 줄인 뒤 문서로 근거를 확인합니다. 후보 점수와 문서 점수는 각각 저장합니다. |
+| 방향·가중 그래프 · 1~2홉 | 확인된 매핑 상품과 한국은행 전국 2020년 생산자가격 33×33 중간거래 행렬 → 공급→사용 노드·간선·경로 | 검증된 탐색을 재사용하며 백만원 단위 거래액의 부호와 원본 셀을 보존합니다. 의미 매핑에서 선택한 상품을 기준으로 거래 경로를 찾습니다. |
+| FAISS IndexFlatIP | 기존 Event·문서의 적격 정규화 벡터와 ID 매핑, 질의 벡터 → 상위 K 내적 점수와 근거 | 단위 벡터의 내적이 코사인과 같아 정확 검색의 기준으로 사용합니다. Topic 인덱스와의 연결은 F01에 해당합니다. |
+| Serving · FastAPI · Vue | 일치하는 분석·인덱스 세대 → Serving 스냅샷 → API 응답과 화면 | 조회는 검증된 세대를 사용합니다. 현재 제공 범위는 Event MVP입니다. |
 
-Topic Catalog와 Gold, Topic Industry Gold는 합성 파이프라인에서 검증합니다. 산업 관계는 실제 2020년 공식 거래표를 사용하며, 실제 Topic의 산업 매핑 품질과 운영 검증은 남아 있습니다. 의미 유사도, 트렌드 점수, 공식 거래액은 각자의 근거를 표시합니다. [Topic 탐지](docs/TOPIC_DETECTION.md) · [Topic Gold](docs/TOPIC_GOLD.md) · [Topic 산업 매핑과 실측](docs/TOPIC_INDUSTRY.md) · [상세 시스템 설계](docs/02_ARCHITECTURE.md)
+**구현과 검증 범위.** Topic Input·Catalog, G01 Topic Gold, I01 Topic Industry Gold까지 합성 종단간 검증을 완료했습니다. I01은 실측 한국은행 거래표와 합성 Topic·산업 프로파일을 사용합니다. Topic 검색(F01), Serving(S01), API(A01), Vue 전환(A02)은 후속 개발입니다. 실제 Topic 매핑 품질과 AMD64 운영 수용은 별도입니다.
+
+**세대 의존성.** I01은 Catalog·Topic Input·Silver 스냅샷·Coverage·권리가 고정된 G01과 버전·해시가 일치하는 산업 입력을 사용합니다. PIT 재현과 나중에 확보한 입력을 쓰는 Backfill은 게시 경로가 분리되며, 조회 시 현재 권리를 확인합니다.
+
+**해석과 한계.** I01 점수는 Catalog의 전체 적격 소속을 설명합니다. 개별 G01 시간창은 별도의 집계 범위입니다. Centroid는 복합 주제의 소수 산업 신호를 약하게 만들 수 있습니다. 공식 거래액은 2020년의 관측 구조를 기록하며, 의미 유사도와 트렌드 점수는 독립 지표입니다. [Topic 알고리즘 설계](docs/TOPIC_CLUSTERING_DESIGN.md) · [Topic 탐지와 합성 실험](docs/TOPIC_DETECTION.md#합성-성능) · [G01 집계·세대 재현](docs/TOPIC_GOLD.md) · [I01 계약](contracts/industry/topic_mapping_v1.md) · [I01 실측](docs/TOPIC_INDUSTRY.md#확인한-합성-결과) · [그래프 출력 규모 실험](benchmarks/topic_industry.py) · [시스템 설계](docs/02_ARCHITECTURE.md)
 
 ## 기술 스택
 
@@ -259,7 +316,8 @@ benchmarks/   FAISS 등 재현용 성능 측정
 
 | 검증 | 재현 환경 및 결과 |
 |---|---|
-| 회귀·브라우저 | Python **135개**, Vue **9개**, Postman **5개**, Chrome **63개** 검사 통과. |
+| I01 전체 회귀 | Python **224개**, Vue **9개** 통과. Mac ARM64에서 Collector·Spark 164개, AI 25개, FAISS 17개, Backend 18개를 확인했습니다. [I01 개발 장부](docs/DEVELOPMENT_STATUS.md#i01c--topic-산업-세대-게시-복구-및-검증) |
+| 기존 Event MVP HTTP·브라우저 | 이전 검증에서 Postman **5개**, Chrome **63개** 검사 통과. |
 | 합성 종단간 | 새 문서와 리비전이 들어올 때 문서 수, 계보, 사건 ID를 비교합니다. 같은 입력의 반복 게시와 서비스 재시작에서 Serving 세대 재사용을 확인하는 시나리오가 포함됩니다. |
 | A5000 실제 CUDA 추론 | RTX A5000, 실제 BGE-M3 CUDA 모델, 합성 입력, 루프백 요청으로 배치를 **3회** 측정했습니다. **85.05 documents/s**, 요청 지연 중앙값 **16.99 ms**, VRAM **1,375 / 24,564 MiB**입니다. |
 | FAISS 정확 검색 | Mac ARM64, 1스레드, 합성 10만 벡터(1,024차원 `float32`), Top-10, 40질의에서 p50 **5.397 ms**, p95 **6.410 ms**. |

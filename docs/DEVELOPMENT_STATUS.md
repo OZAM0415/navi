@@ -693,3 +693,10 @@ Git 확인은 `git switch main`, `git merge --ff-only docs/handoff-integration`,
 | 한계·P0 | 기존 P0-01~10을 유지한다. P0-04의 공식 표와 공급→사용 증거는 회귀 통과했다. 적격 실제 산업 설명·Topic 매핑 품질·실제 기준선·AMD64 운영 검증, 큰 그래프 제공 범위는 남아 있다. 현재 정책뉴스 호출 중단과 권리·기준선 상태는 유지한다. 다음 F01 Topic FAISS 및 S01 Serving은 별도 승인 뒤 정합한 G01/I01 참조를 사용한다. |
 
 [CLI·합성 재현과 실측](TOPIC_INDUSTRY.md) · [출력 규모 실험](../benchmarks/topic_industry.py)
+
+## I01 통합 전 README 및 세대 조회 검토
+
+- `feat/topic-industry-mapping`의 구현 기준은 `aaa5e50`이고 통합 기준은 `c064a69`다. README에 입출력·선정 이유, 산업 의미 매핑과 공식 거래 그래프의 별도 단계, 세대 참조, F01/S01/A01/A02 및 최신 회귀 기록을 반영했다.
+- 기존 Mac ARM64 환경에서 Collector·Spark 164개, AI 25개, FAISS 17개, Backend 18개, Vue 9개를 재실행해 모두 통과했다. 기존 PySpark·OpenTelemetry 경고는 각 1건이었다. Mermaid 11.12.0과 로컬 Chrome으로 두 그림을 파싱·SVG 렌더링했고 README 상대 링크·앵커 57개를 확인했다.
+- I01-D04 통합 검토에서 두 뒤이은 G01 게시 후 첫 I01 보관 세대의 Manifest와 파일이 유효해도 정확한 G01을 지정한 조회가 후보를 찾지 못했다. 같은 분석 프로필의 조회는 최신·이전 포인터만 검사한다. 또 최신 산업 입력 캡처가 손상되면 적격 이전 캡처를 제공할 수 있는 경우에도 일반 조회가 후보 검사 전에 종료된다.
+- README 보완 문서 커밋을 남기고 I01 게시·조회 수정과 회귀 승인까지 main 통합을 보류한다. 기존 Event·G01 운영 코드와 계약 및 P0 상태를 유지한다.
