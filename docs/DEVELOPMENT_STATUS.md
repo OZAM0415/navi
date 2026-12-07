@@ -671,3 +671,10 @@ Git 확인은 `git switch main`, `git merge --ff-only docs/handoff-integration`,
 - 브랜치 `feat/topic-industry-mapping`, 기준 `c064a69`. 승인 I01-D01~D04를 [ADR 0006](adr/0006-topic-industry-mapping.md) 및 [계약](../contracts/industry/topic_mapping_v1.md)에 반영했다.
 - `tests/fixtures/topic_industry/`의 각도·경로를 수기로 대조했다. JSON 파싱과 `git diff --check`를 수행했다. Spark 매핑 검증은 I01b에서 수행한다.
 - 커밋 `docs(industry): specify topic mapping contract and fixtures`. 기존 P0 상태를 유지한다.
+
+## I01b · Topic 산업 후보와 근거 그래프
+
+- 브랜치 `feat/topic-industry-mapping`, 기준 I01a `b96a98b`. Catalog Centroid 코사인 후보를 Driver에서 계산하고, Spark의 리비전 조인·내적·Window 순위로 산업별 근거를 고른다. 공식 `path_rows()`로 노드·간선·경로를 생성한다.
+- Mac ARM64 기존 Python 3.12.16·Java 17·Spark 4.1.4에서 `pytest -q -rs -p no:cacheprovider tests/test_topic_industry.py tests/test_topic_industry_spark.py tests/test_industry.py tests/test_event_industry.py tests/test_topic_gold_publication.py --tb=short` 40개 통과(12.29초). 샌드박스 내 Py4J bind가 실패해 승인된 루프백 실행으로 재검증했다.
+- 직교 산업의 동일 지지량에서 Centroid 점수 두 개가 각각 0.707106781187이며 합성 기준 0.8에서 탈락한다. 출처와 정확한 리비전을 검증하고, 다중 Topic 근거와 같은 Topic의 공유 거래 셀을 구분했다. Event·G01 코드는 변경하지 않았다.
+- 커밋 `feat(industry): map topics with revision-pinned evidence`. I01c에서 고정 상위 세대와 권리, 게시·복구 및 종단간을 검증한다. 기존 P0 상태를 유지한다.
