@@ -644,3 +644,10 @@ Git 확인은 `git switch main`, `git merge --ff-only docs/handoff-integration`,
 - [Topic Gold v1](../contracts/gold/topic_trends_v1.md), 결정 원장, A–D 합성 fixture를 작성했다. 다중 소속의 단순 합 4, 합집합 3, 적격 4, 미할당 1과 별개 기관 분모를 수기로 대조한다.
 - 검증 명령은 `python3 -B -m json.tool tests/fixtures/topic_gold/overlap.json`과 `git diff --check`다. G01b의 Spark 검증과 G01c 게시 검증은 다음 커밋에서 기록한다. 기존 P0 상태를 유지한다.
 - 커밋 `docs(gold): specify topic gold contract and fixtures`. 다음 작업은 동일 브랜치의 DataFrame 집계와 Event 동등성이다.
+
+## G01b · Topic Spark 집계와 점수
+
+- 브랜치 `feat/topic-gold`, 기준 G01a `f992d6c`. `jobs/batch/topic_trends.py`에서 적격 분모를 브리지 이전에 계산한다. 단일 문서의 다중 소속과 미확인 기관을 각각 보존한다. `scoring.py`의 파티션 키만 일반화했다.
+- Mac ARM64 Python 3.12·Java 17·PySpark 4.1.4에서 `pytest -q -rs -p no:cacheprovider tests/test_topic_gold_batch.py tests/test_gold_batch.py --tb=short` 7개 통과(18.36초). 로컬 Py4J 소켓 제한을 확인하고 승인된 실행에서 재현했다. 신규 시험은 구현 전 모듈 부재를 확인했다.
+- A–D로 Topic 2·2, 합집합 3, 전체 4, 미할당 1을 실측했다. 기관 식별 완전 variant에서 T1 참여율 0.5, T2 1.0, T2의 p2 보도 비율 0.5를 확인했다. 미확인 기관이나 처리 대기에서는 해당 평가값을 보류한다.
+- 커밋 `feat(gold): aggregate topic trends from pinned documents`. 다음 G01c에서 고정 입력과 파일 게시를 연결한다. 기존 P0 그대로 유지한다.
