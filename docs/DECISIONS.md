@@ -38,3 +38,7 @@
 | D32 | 기존 프로젝트 통합 | 전수 조사→차이 비교→유지/개선/신규/제거 분류→계획→승인→개발 |
 
 ADR 신규 기록 예시: `docs/adr/0001-<slug>.md`: 상태/날짜, 관련 D ID, 문제, 대안, 선택, 근거, 영향, 검증, 승인. 기존 ADR과 번호 충돌 시 조정한다.
+
+## Topic Gold 세부 결정
+
+개발자가 승인한 G01-D01~D06은 [ADR 0005](adr/0005-topic-gold.md)와 [Topic Gold v1 계약](../contracts/gold/topic_trends_v1.md)에 기록한다.

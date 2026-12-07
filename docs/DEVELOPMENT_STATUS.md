@@ -637,3 +637,10 @@ Git 확인은 `git switch main`, `git merge --ff-only docs/handoff-integration`,
 | 복구 | Spark의 배치 0 증거 게시 직후 장애를 주입했다. 같은 체크포인트에서 배치 0을 재사용하고 새 배치 1을 처리했다. Batch 포인터 직전 중단, 동시 작성 차단, 게시 도중 권리 변경, 철회된 Anchor 교체, 여러 소속에서 기여 제거, 재실행과 재기동 후 ID 보존을 검증했다. |
 | Standalone과 성능 | 기존 로컬 Docker Linux ARM64 Master·Worker에서 Micro-batch 0·1과 Topic 1개의 문서 3→4를 확인했다. 두 번째 Batch는 Streaming 증거를 재검증해 반영했다. 별도 Mac Driver 계산에서 후보 30·120·240의 비교는 435·7,140·28,680회였다. 측정 시간과 RSS는 [성능 기록](TOPIC_DETECTION.md#합성-성능)에 있다. |
 | P0와 다음 작업 | P0 10개, 정책뉴스 추가 호출 중단과 `blocked_source_rights`·`insufficient_baseline`을 유지한다. 신규 브랜치 통합, Topic Gold·산업·검색의 계약 및 실제 권리·운영 임계값·배포는 별도 승인 단계다. |
+
+## G01a · Topic Gold 계약과 합성 수용
+
+- 브랜치 `feat/topic-gold`, 기준 `2901b86`. 승인된 G01-D01~D06은 [ADR 0005](adr/0005-topic-gold.md)에 기록했다.
+- [Topic Gold v1](../contracts/gold/topic_trends_v1.md), 결정 원장, A–D 합성 fixture를 작성했다. 다중 소속의 단순 합 4, 합집합 3, 적격 4, 미할당 1과 별개 기관 분모를 수기로 대조한다.
+- 검증 명령은 `python3 -B -m json.tool tests/fixtures/topic_gold/overlap.json`과 `git diff --check`다. G01b의 Spark 검증과 G01c 게시 검증은 다음 커밋에서 기록한다. 기존 P0 상태를 유지한다.
+- 커밋 `docs(gold): specify topic gold contract and fixtures`. 다음 작업은 동일 브랜치의 DataFrame 집계와 Event 동등성이다.
