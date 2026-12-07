@@ -42,3 +42,7 @@ ADR 신규 기록 예시: `docs/adr/0001-<slug>.md`: 상태/날짜, 관련 D ID,
 ## Topic Gold 세부 결정
 
 개발자가 승인한 G01-D01~D06은 [ADR 0005](adr/0005-topic-gold.md)와 [Topic Gold v1 계약](../contracts/gold/topic_trends_v1.md)에 기록한다.
+
+## Topic 산업 매핑 세부 결정
+
+개발자가 승인한 I01-D01~D04는 [ADR 0006](adr/0006-topic-industry-mapping.md)과 [Topic 산업 매핑 v1](../contracts/industry/topic_mapping_v1.md)에 기록한다.

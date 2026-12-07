@@ -665,3 +665,9 @@ Git 확인은 `git switch main`, `git merge --ff-only docs/handoff-integration`,
 | 규모 비교 | Mac 단일 실행 `python -B -m benchmarks.topic_gold 4 1200`에서 집계 3.816/1.894초, bridge 행 4/1,000, 고유 소속 3/800, 미할당 1/400. 1,200건의 Topic별 600/400, 기관별 분모 300/900이다. 첫 실행 준비 비용과 집계 전용 시험이 포함돼 처리량 개선이나 운영 상한의 근거로 쓰지 않는다. |
 | 시행착오 | 첫 Mac 통합에서 Python URI의 `%3D`와 Spark의 `=` 차이로 원천-계보 조인이 끊겨 complete 수집이 pending으로 남았다. 경로를 정규화하고 행 SHA-256 대조를 유지해 6=5+1을 검증했다. 구 Spark 이미지의 passwd에 `spark` 계정이 없어 기존 권한 검증 이미지로 교체했다. Standalone Python UDF가 worker에서 `analysis`를 가져오지 못하던 문제는 기존 권리 계산으로 만든 출처 기본값·리비전 예외를 Spark 조인으로 전달해 해결했다. 코드 검토 후 다른 수집 범위 유입, 다른 창의 미시각 문서가 전체 Coverage에 미치는 영향, 시각 권한 없는 Catalog 기여의 철회, 응답 해시가 비어 있는 완료 시도 충돌을 보완했다. |
 | 남은 범위 | 기존 P0-01~10 판정을 유지한다. 실제 권리·실제 기준선·AMD64 통합과 상시 스트림 중 동시 승격은 별도 수용이다. Publisher 별칭·교차 출처 기사 동일성, 원천 최신 리비전 판정, 증거가 없는 과거 PIT는 G01 한계다. 후속 I01/F01은 Gold manifest의 고정 Catalog/Input/Silver/권리 참조를 이용한다. S01에서 제공 캐시와 권리 검증을 연결한다. 로컬 main 통합은 별도 승인이다. |
+
+## I01a · Topic 산업 계약과 합성 Fixture
+
+- 브랜치 `feat/topic-industry-mapping`, 기준 `c064a69`. 승인 I01-D01~D04를 [ADR 0006](adr/0006-topic-industry-mapping.md) 및 [계약](../contracts/industry/topic_mapping_v1.md)에 반영했다.
+- `tests/fixtures/topic_industry/`의 각도·경로를 수기로 대조했다. JSON 파싱과 `git diff --check`를 수행했다. Spark 매핑 검증은 I01b에서 수행한다.
+- 커밋 `docs(industry): specify topic mapping contract and fixtures`. 기존 P0 상태를 유지한다.
