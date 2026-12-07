@@ -26,7 +26,7 @@ from jobs.batch.topic_input import TopicInputs, eligible_members, spark_rows
 from jobs.batch.trends import select_silver
 
 
-def run_scenario(root: Path, *, explain: bool = False):
+def run_scenario(root: Path, *, explain: bool = False, verify_downstream=None):
     root.mkdir(mode=0o700, parents=True, exist_ok=True)
     epoch = datetime.now(UTC).replace(minute=0, second=0, microsecond=0)
     start = epoch - timedelta(hours=1)
@@ -147,7 +147,15 @@ def run_scenario(root: Path, *, explain: bool = False):
         assert backfilled["generation"] != result["generation"]
         assert (directory / "current.json").read_bytes() == active_pointer
         proof["backfill"] = backfilled["generation"]
+        on_revoked = None
+        if verify_downstream is not None:
+            on_revoked = verify_downstream(
+                spark, inputs, gold, (result["generation"], snapshot, identity),
+                (backfilled["generation"], backfill, generation_identity(backfill, "backfill", False)),
+            )
         store.replace({"schema_version": 1, "policies": [{**rule, "revoked": True}]})
+        if on_revoked is not None:
+            on_revoked()
         assert publication.read_current(directory, lambda item: current_rights(inputs, item)) is None
         proof["revoked_read_blocked"] = True
         print(json.dumps(proof, sort_keys=True), flush=True)

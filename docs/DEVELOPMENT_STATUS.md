@@ -678,3 +678,18 @@ Git 확인은 `git switch main`, `git merge --ff-only docs/handoff-integration`,
 - Mac ARM64 기존 Python 3.12.16·Java 17·Spark 4.1.4에서 `pytest -q -rs -p no:cacheprovider tests/test_topic_industry.py tests/test_topic_industry_spark.py tests/test_industry.py tests/test_event_industry.py tests/test_topic_gold_publication.py --tb=short` 40개 통과(12.29초). 샌드박스 내 Py4J bind가 실패해 승인된 루프백 실행으로 재검증했다.
 - 직교 산업의 동일 지지량에서 Centroid 점수 두 개가 각각 0.707106781187이며 합성 기준 0.8에서 탈락한다. 출처와 정확한 리비전을 검증하고, 다중 Topic 근거와 같은 Topic의 공유 거래 셀을 구분했다. Event·G01 코드는 변경하지 않았다.
 - 커밋 `feat(industry): map topics with revision-pinned evidence`. I01c에서 고정 상위 세대와 권리, 게시·복구 및 종단간을 검증한다. 기존 P0 상태를 유지한다.
+
+## I01c · Topic 산업 세대 게시, 복구 및 검증
+
+| 항목 | 결과 |
+|---|---|
+| 기준과 승인 | 브랜치 `feat/topic-industry-mapping`, 최초 기준 `c064a69`, I01a `b96a98b`, I01b `368d906`. [ADR 0006](adr/0006-topic-industry-mapping.md)과 [계약](../contracts/industry/topic_mapping_v1.md)에 I01-D01~D04를 반영했다. 커밋 `feat(industry): publish verified topic industry generations`. |
+| 구현 | `topic_industry_gold.py`의 `capture_assets`, `guard_generation`, `run`, `read_current`가 산업 입력, 고정 G01, 현재 권리, PIT/Backfill을 연결한다. `topic_industry_publication.py`가 여섯 Parquet, 파일·Manifest 체크섬, 단일 작성자, 원자적 포인터와 이전 적격 세대를 검증한다. README에 다단계 분석과 현재 Event 제공 경계를 반영했다. |
+| 회귀 | Mac ARM64 Python 3.12.16·JDK 17·Spark 4.1.4에서 `pytest -q -rs -p no:cacheprovider --tb=short collectors/tests tests` 164개(기준 대비 25개 증가), 독립 AI 25·FAISS 17·Backend 18, Node Vue 9개 통과. 실패·skip·deselected 0개. 기존 PySpark UDF 추론과 OpenTelemetry 사용 중단 예정 경고 각 1건. |
+| 동등성 | 기준과 후보의 고정 Event 산업 세대 `bf1f8c51…`, 4개 테이블 스키마·ID·논리 행(2/3,932/1,024/33)과 고정 G01 세대 `2c9711c6…`, 7개 테이블 스키마·논리 행 전체를 대조했다. 동일 점수·상태·부호·셀을 확인했다. |
+| 종단간 | Mac과 Linux ARM64 Standalone에서 `python -B -m tests.topic_industry_scenario <새 경로> <승인 BOK XLSX> --explain` 통과. 실제 BOK와 합성 Topic·프로파일로 `A`, `C01`에 매핑했다. 같은 입력 재사용, 사후 캡처 PIT 거절, 별도 Backfill, 활성 G01 변경과 근거로 선택되지 않은 기여 문서 철회를 검증했다. Linux 기존 Event `bash infra/spark/verify_mvp.sh` 통과. 문서 2→3과 같은 Event ID, Silver·AI·Backend·전체 재시작 복구를 확인했다. 브라우저 CDP는 실행하지 않았다. |
+| 실측 | Linux ARM64 첫 I01 게시 4.778초, 8개 Parquet 333,396바이트, 산출물 검증 0.023086초, 포인터 커밋 0.007939초. 노드 33, 경로 3,932, 간선 참조 7,735→고유 간선 1,024. 전체 G01→I01 Spark 앱 성공 태스크 1,259개, shuffle read/write 1,552,808/1,549,164B, spill 0B, 최대 태스크 실행 메모리 16,845,760B. I01 단독 Shuffle과 JVM RSS는 미계측이다. 1·2홉 및 1·10·100 Topic의 출력 비교는 [재현과 측정](TOPIC_INDUSTRY.md)에 기록했다. |
+| 시행착오 | 동일 G01에서 I01 두 캡처의 승인 시각이 달라도 G01 시각만 비교하던 초안은 후속 게시를 건너뛰어 fallback 후보를 남기지 못했다. 동일 상위·다른 가용성 증거 Fixture의 실패를 재현하고 마지막 정렬 키에 산업 증거 시각을 추가했다. Manifest 메타데이터 독립 변경에 대한 체크섬을 추가했다. Docker 주소 풀 소진은 Standalone의 단일 검증망과 Event 테스트의 별도 서브넷으로 해결했다. Event의 첫 고정 포트 충돌은 사용 가능한 루프백 포트로 재실행했다. |
+| 한계·P0 | 기존 P0-01~10을 유지한다. P0-04의 공식 표와 공급→사용 증거는 회귀 통과했다. 적격 실제 산업 설명·Topic 매핑 품질·실제 기준선·AMD64 운영 검증, 큰 그래프 제공 범위는 남아 있다. 현재 정책뉴스 호출 중단과 권리·기준선 상태는 유지한다. 다음 F01 Topic FAISS 및 S01 Serving은 별도 승인 뒤 정합한 G01/I01 참조를 사용한다. |
+
+[CLI·합성 재현과 실측](TOPIC_INDUSTRY.md) · [출력 규모 실험](../benchmarks/topic_industry.py)

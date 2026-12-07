@@ -2,7 +2,7 @@
 
 **Industry Intelligence Platform**
 
-불나방은 산업 동향을 사건 단위로 살펴보는 분석 플랫폼입니다. 새롭게 주목받는 사건을 찾고, 관심이 얼마나 이어지는지 확인하고, 관련 산업이 어떤 공급·사용 관계로 연결돼 있는지 탐색할 수 있습니다.
+불나방은 문서에서 사회적 이슈와 산업 동향을 발견하고, 관심의 변화와 관련 산업의 공급·사용 관계를 탐색하는 다단계 분석 프로젝트입니다. 현재 제공 화면은 Event MVP를 사용합니다. 별도 Topic 분석은 소속 문서, 트렌드, 산업 매핑까지 합성 데이터로 검증합니다.
 
 산업 이슈는 출처마다 다른 말로 보도됩니다. 불나방은 제목의 의미와 관측 시각·장소·주체의 근거를 함께 살펴 관련 문서를 사건으로 묶습니다. 산업 동향을 조사할 때는 대시보드에서 사건을 찾고, 상세 화면에서 관심 변화와 근거 문서를 확인한 다음, 산업 그래프에서 거래 경로를 따라갈 수 있습니다.
 
@@ -139,38 +139,60 @@ flowchart LR
 
 운영 배치는 데이터 처리 VM 한 대와 전용 GPU 서버로 구성됩니다. VM의 Compose 서비스와 수동 CLI는 같은 영속 디스크를 사용합니다. 추론 요청은 사설망을 통해 A5000 서버로 전달하는 구성입니다. [VM 운영 가이드](infra/README.md) · [AI 배포 가이드](infra/ai/README.md)
 
-### 논리 데이터 흐름 (Logical Data Architecture)
+### 다단계 분석 파이프라인
 
 ```mermaid
 flowchart TD
-    Sources["외부 데이터 출처"] --> Collector["Collector"] --> Bronze["Bronze v1 JSONL"]
+    Sources["외부 데이터 출처"] --> Collector --> Bronze["Bronze · 원천 관측과 계보"]
     Bronze --> Stream["Spark Structured Streaming"]
-    Stream --> Silver["Silver Parquet · 계보 · 격리"]
-    Stream --> Pending["Embedding Pending"] --> Consumer["권리 확인 · Pending 소비"]
-    Consumer <-.->|배치 추론 HTTP| AI["BGE-M3 AI Inference"]
-    Consumer --> Embeddings["완료 임베딩"]
-    Embeddings --> Assign["증분 사건 할당"] --> Inbox["사건 관측 Inbox"]
-    Catalog["사건 카탈로그 세대"] --> Assign
-    Inbox --> Discover["Batch 사건 발견 · 중심 벡터 갱신"] --> Catalog
-    Silver --> Batch["Spark Batch 관측 시계열 · 트렌드"]
-    Catalog --> Batch --> Gold["트렌드 Gold Parquet"]
-    BOK["한국은행 산업연관표"] --> Industry["산업 매핑 · 거래 관계 탐색"]
-    Gold --> Industry --> IndustryGold["산업 Gold Parquet"]
-    Catalog --> Industry
-    Embeddings --> Snapshot["검색용 스냅샷"]
-    Silver --> Snapshot
-    Gold --> Snapshot
-    Catalog --> Snapshot --> Index["FAISS · ID 매핑"]
-    Gold --> Serving["Serving JSON 세대"]
-    IndustryGold --> Serving
-    Silver --> Serving
-    Index --> Serving
-    Serving --> API["FastAPI"] --> UI["Vue"]
-    Index --> API
-    API <-.->|질의 임베딩 HTTP| AI
+    Stream --> Silver["Silver · 문서 ID, 리비전, 중복 제거"]
+    Stream --> PendingAI["임베딩 대기"] --> Embed["권리 확인 · BGE-M3 / 합성 Mock"]
+    Silver --> Input["Topic Input · 권리와 최신 리비전"]
+    Embed --> Input
+    Input --> Assign["Anchor + Centroid + Cosine 할당"]
+    Catalog["Topic Catalog"] --> Assign
+    Assign --> Existing["기존 Topic 소속"]
+    Assign --> Pending["미할당 Pending"]
+    Pending --> Discovery["Complete-link 신규 Topic 발견"]
+    Existing --> Publish["Batch 카탈로그 게시"]
+    Discovery --> Publish --> Catalog
+    Catalog --> Gold["Topic Gold · Spark Batch와 trend-v1"]
+    Silver --> Gold
+    Gold --> I01["산업 후보 + 근거 문서 확인"]
+    Catalog --> I01
+    BOK["한국은행 공식 산업연관표"] --> I01
+    I01 --> IndustryGold["Topic Industry Gold · 공식 1~2홉"]
+    Gold -.-> F01["F01 Topic FAISS · 예정"]
+    Catalog -.-> F01
+    Input -.-> F01
+    IndustryGold -.-> S01["S01 Topic Serving · 예정"]
+    Gold -.-> S01
+    F01 -.-> S01
+    S01 -.-> A01["Topic API · Vue 전환 예정"]
+    Embed --> Event["기존 Event 탐지·카탈로그"]
+    Silver --> EventGold["Event 추세·산업 Gold"]
+    Event --> EventGold
+    EventGold --> EventServing["Event Serving"]
+    EventGold --> EventSearch["Event FAISS IndexFlatIP"]
+    EventSearch --> EventServing
+    EventServing --> API["FastAPI · Vue Event MVP"]
 ```
 
-실선은 데이터 입력·게시 또는 조회 방향, 점선은 AI 요청과 응답입니다. Streaming은 새 문서를 정제하고 사건 할당에 필요한 관측을 쌓습니다. Batch는 관측을 모아 신규 사건을 발견하고 일관된 데이터 세대를 기준으로 카탈로그와 집계를 게시합니다. 따라서 조회 API는 이미 준비된 스냅샷에서 결과를 보여줄 수 있습니다. [상세 시스템 설계](docs/02_ARCHITECTURE.md) · [Batch 재현](docs/SPARK_BATCH.md)
+Complete-link는 기존 Topic에 충분히 관련되지 않아 Pending에 남은 문서의 신규 주제를 발견합니다. 기존 소속과 새 후보는 Batch에서 함께 카탈로그로 게시합니다. 산업 분석과 후속 Topic 의미 검색은 같은 Catalog·Gold 세대를 참조하는 별도 파생 경로입니다. 기존 Event API·화면·검색은 현재 제공용으로 유지합니다.
+
+| 기술·알고리즘 | 해결하는 문제 |
+|---|---|
+| BGE-M3 | 한국어를 포함한 제목을 같은 의미 벡터 공간에 표현합니다. 합성 검증은 Mock 및 Fixture 벡터를 사용합니다. |
+| Cosine Similarity | 단위 벡터의 내적으로 의미 방향의 근접도를 계산합니다. |
+| Anchor | Topic의 의미 기준점을 고정해 증분 할당의 변화 폭을 줄입니다. |
+| Centroid | 적격 소속 문서 벡터의 평균 방향을 대표합니다. |
+| Complete-link | Pending 문서에서 새 Topic 후보를 구성하며 군집을 잇는 약한 단일 연결의 영향을 줄입니다. |
+| Spark와 trend-v1 | Spark가 분산 정제·조인·시간창 집계를 실행합니다. trend-v1은 언급량과 변화, 다양성, 지속성, 최근성을 계산합니다. |
+| Centroid와 개별 문서 근거 | Topic의 산업 후보를 좁히고 각 후보의 적격 리비전에서 의미 관련성을 확인합니다. |
+| 방향·가중 그래프와 1~2홉 | 공식 표의 공급→사용 간선을 따라 직접·간접 거래 경로와 원천 셀을 찾습니다. |
+| FAISS IndexFlatIP | 정규화된 벡터의 내적으로 정확 의미 검색을 수행합니다. |
+
+Topic Catalog와 Gold, Topic Industry Gold는 합성 파이프라인에서 검증합니다. 산업 관계는 실제 2020년 공식 거래표를 사용하며, 실제 Topic의 산업 매핑 품질과 운영 검증은 남아 있습니다. 의미 유사도, 트렌드 점수, 공식 거래액은 각자의 근거를 표시합니다. [Topic 탐지](docs/TOPIC_DETECTION.md) · [Topic Gold](docs/TOPIC_GOLD.md) · [Topic 산업 매핑과 실측](docs/TOPIC_INDUSTRY.md) · [상세 시스템 설계](docs/02_ARCHITECTURE.md)
 
 ## 기술 스택
 

@@ -31,7 +31,7 @@ G01의 모든 Topic에 상태를 1행 기록한다. 매핑은 소속의 정확�
 
 ## 게시, 시점과 복구
 
-Manifest는 G01 세대 및 입력 캡처 해시, Catalog·Input·Silver·Coverage·Rights·공간·정책, 산업 프로파일의 버전·설명 출처·해시, BOK의 원본 해시·연도·분류·가격·단위·시트, 알고리즘·설정, 모드와 UTC 시각을 고정한다. 설정과 입력의 canonical JSON SHA-256이 세대 ID다. 파일 목록과 SHA-256, 테이블별 스키마·행 수를 보존한다.
+Manifest는 G01 세대 및 입력 캡처 해시, Catalog·Input·Silver·Coverage·Rights·공간·정책, 산업 프로파일의 버전·설명 출처·해시, BOK의 원본 해시·연도·분류·가격·단위·시트, 알고리즘·설정, 모드와 UTC 시각을 고정한다. 설정과 입력의 canonical JSON SHA-256이 세대 ID다. 파일 목록과 SHA-256, 테이블별 스키마·행 수와 이 메타데이터의 해시를 보존한다.
 
 산업 입력 캡처는 실행기가 현재 확인한 산업표·프로파일·설정 해시와 UTC 가용 시각을 불변 파일로 기록한다. PIT는 이 증거가 고정 G01 `input_as_of`까지 존재하고 동일 바이트가 확인된 경우에만 가능하다. 사후 캡처는 Backfill에 사용할 수 있다. BOK 기준연도는 가용 시각이 아니다. `active`, `pit`, `backfill`은 별도 포인터다.
 
