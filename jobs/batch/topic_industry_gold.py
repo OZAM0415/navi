@@ -88,8 +88,10 @@ def capture_assets(root: Path, assets: Assets, space: EmbeddingSpace) -> Path:
 
 
 def read_asset_capture(path: Path, assets: Assets, space: EmbeddingSpace) -> dict:
+    if path.is_symlink() or not path.is_file():
+        raise ValueError("Expected a local industry input capture")
     record = json_file(path)
-    if (path.is_symlink() or path.name != f"{digest(record)}.json" or record["schema_version"] != 1
+    if (path.name != f"{digest(record)}.json" or record["schema_version"] != 1
             or record["space"] != asdict(space) or record["industry_inputs"] != assets.reference()
             or instant(record["available_at"]) > datetime.now(UTC)):
         raise ValueError("Industry input capture, profile or configuration checksum mismatch")
@@ -111,6 +113,15 @@ def read_parent(directory: Path, generation: str, mode: str, active: bool) -> di
     return parent
 
 
+def industry_scope(parent: dict, industry_inputs: dict, active: bool) -> dict:
+    return {
+        "namespace": "active" if active else parent["analysis_mode"],
+        "topic_gold_settings_id": parent["settings_id"],
+        "embedding_space": parent["input_capture"]["embedding_space"],
+        "industry_inputs": industry_inputs,
+    }
+
+
 def generation_identity_for(
     parent: dict, parent_generation: str, capture: dict, active: bool,
 ) -> dict:
@@ -118,16 +129,16 @@ def generation_identity_for(
     input_capture = parent["input_capture"]
     return {
         "contract_version": 1, "dataset": "mock", "analysis_scope": "catalog_membership",
-        "namespace": "active" if active else parent["analysis_mode"],
+        **industry_scope(parent, capture["industry_inputs"], active),
         "analysis_mode": parent["analysis_mode"], "analysis_as_of": parent["analysis_as_of"],
         "input_as_of": parent["input_as_of"], "topic_gold_generation": parent_generation,
-        "topic_gold_settings_id": parent["settings_id"], "topic_gold_capture_sha256": parent["input_capture_sha256"],
+        "topic_gold_capture_sha256": parent["input_capture_sha256"],
         "topic_catalog_generation": input_capture["topic_catalog_generation"],
         "topic_input_generation": input_capture["topic_input_generation"],
         "silver_snapshot": input_capture["silver_snapshot"], "coverage_snapshot": input_capture["coverage_snapshot"],
-        "rights_generation": input_capture["rights_generation"], "embedding_space": input_capture["embedding_space"],
+        "rights_generation": input_capture["rights_generation"],
         "topic_policy_key": input_capture["topic_policy_key"], "industry_capture_sha256": digest(capture),
-        "industry_available_at": capture["available_at"], "industry_inputs": capture["industry_inputs"],
+        "industry_available_at": capture["available_at"],
     }
 
 
@@ -305,18 +316,45 @@ def run(
             frame.unpersist()
 
 
+def read_result(
+    inputs: Inputs, assets: Assets, capture_root: Path, parent_dir: Path, parent_generation: str, root: Path,
+    *, mode: str, active: bool = False, industry_generation: str | None = None, exact_capture: Path | None = None,
+) -> dict | None:
+    parent = read_parent(parent_dir, parent_generation, mode, active)
+    pinned_inputs(inputs, parent["input_capture"])
+    profile = output_profile(root, industry_scope(parent, assets.reference(), active))
+    if capture_root.is_symlink() or any(path.is_symlink() for path in (profile, *profile.parents[:3])):
+        raise ValueError("Expected local Topic industry profile and capture directories")
+
+    def guard(item):
+        return guard_generation(inputs, parent_dir, parent, item, parent_generation=parent_generation,
+                                active=active, assets=assets, capture_root=capture_root)
+
+    if exact_capture is not None:
+        if exact_capture.parent.resolve() != capture_root.resolve():
+            raise ValueError("Exact industry capture must belong to the requested capture directory")
+        try:
+            capture = read_asset_capture(exact_capture, assets, inputs.source.space)
+            expected = digest(generation_identity_for(parent, parent_generation, capture, active))
+        except publication.READ_INVALID:
+            return None
+        if industry_generation is not None and industry_generation != expected:
+            return None
+        industry_generation = expected
+    if industry_generation is not None:
+        return publication.read_exact(profile, industry_generation, guard)
+    if active:
+        return publication.read_current(profile, guard)
+    return publication.read_archived(profile, parent_generation, guard)
+
+
 def read_current(
     inputs: Inputs, assets: Assets, capture_path: Path, parent_dir: Path, parent_generation: str,
     root: Path, *, mode: str, active: bool = False,
 ) -> dict | None:
-    parent = read_parent(parent_dir, parent_generation, mode, active)
-    capture = read_asset_capture(capture_path, assets, inputs.source.space)
-    identity = generation_identity_for(parent, parent_generation, capture, active)
-    pinned_inputs(inputs, parent["input_capture"])
-    return publication.read_current(output_profile(root, identity), lambda item: guard_generation(
-        inputs, parent_dir, parent, item, parent_generation=parent_generation, active=active,
-        assets=assets, capture_root=capture_path.parent,
-    ))
+    """Read the eligible result in scope using the supplied capture directory."""
+    return read_result(inputs, assets, capture_path.parent, parent_dir, parent_generation, root,
+                       mode=mode, active=active)
 
 
 def main() -> None:
@@ -329,14 +367,20 @@ def main() -> None:
         if name == "capture":
             command.add_argument("--capture-root", required=True, type=Path)
             continue
-        for option in ("silver-root", "collection-root", "input-root", "catalog", "rights", "policy", "capture",
+        for option in ("silver-root", "collection-root", "input-root", "catalog", "rights", "policy",
                        "topic-gold-profile", "output-root"):
             command.add_argument(f"--{option}", required=True, type=Path)
         command.add_argument("--topic-gold-generation", required=True)
         command.add_argument("--mode", choices=("pit", "backfill"), default="pit")
         command.add_argument("--active", action="store_true")
         if name == "run":
+            command.add_argument("--capture", required=True, type=Path)
             command.add_argument("--explain", action="store_true")
+        else:
+            scope = command.add_mutually_exclusive_group(required=True)
+            scope.add_argument("--capture", type=Path, help="Read exactly the generation derived from this capture")
+            scope.add_argument("--capture-root", type=Path, help="Validate each eligible candidate's own capture")
+            command.add_argument("--industry-generation", help="Read exactly this Topic industry generation")
     args = parser.parse_args()
     space = load_space(args.space)
     assets = load_assets(args.workbook, args.profiles, args.settings, space)
@@ -349,17 +393,32 @@ def main() -> None:
     inputs = Inputs(args.silver_root.resolve() / "v1" / "mock", args.collection_root.resolve(),
                     TopicInputs(args.input_root, RightsStore(args.rights), space),
                     TopicCatalog(args.catalog, space, load_policy(args.policy)))
-    require_separate(args.output_root, inputs.silver, inputs.collections, inputs.source.root, inputs.catalog.root,
-                     args.rights, args.capture, args.topic_gold_profile, args.workbook, args.profiles)
-    positional = (inputs, assets, args.capture, args.topic_gold_profile.resolve(), args.topic_gold_generation, args.output_root)
+    capture_path = args.capture if args.capture is not None else args.capture_root
+    try:
+        require_separate(args.output_root, inputs.silver, inputs.collections, inputs.source.root, inputs.catalog.root,
+                         args.rights, capture_path, args.topic_gold_profile, args.workbook, args.profiles)
+        parent_dir = args.topic_gold_profile.resolve()
+    except (*publication.INVALID, RuntimeError) as error:
+        if args.command != "read":
+            raise
+        parser.exit(1, json.dumps({"status": "invalid_read_scope", "detail": str(error)}) + "\n")
     flags = {"mode": args.mode, "active": args.active}
     if args.command == "read":
-        result = read_current(*positional, **flags)
+        capture_root = args.capture_root if args.capture_root is not None else args.capture.parent
+        try:
+            result = read_result(
+                inputs, assets, capture_root, parent_dir, args.topic_gold_generation, args.output_root,
+                exact_capture=args.capture, industry_generation=args.industry_generation, **flags,
+            )
+        except publication.READ_INVALID as error:
+            parser.exit(1, json.dumps({"status": "invalid_read_scope", "detail": str(error)}) + "\n")
         if result is None:
-            parser.exit(1, "No currently eligible Topic industry generation for the requested Topic Gold\n")
+            parser.exit(1, json.dumps({"status": "unavailable", "topic_gold_generation": args.topic_gold_generation,
+                                       "industry_generation": args.industry_generation}) + "\n")
         print(json.dumps(result, sort_keys=True))
         return
 
+    positional = (inputs, assets, args.capture, parent_dir, args.topic_gold_generation, args.output_root)
     spark = SparkSession.builder.appName("nabi-topic-industry-gold").getOrCreate()
     started = time.monotonic()
     try:

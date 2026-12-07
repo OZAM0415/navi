@@ -700,3 +700,12 @@ Git 확인은 `git switch main`, `git merge --ff-only docs/handoff-integration`,
 - 기존 Mac ARM64 환경에서 Collector·Spark 164개, AI 25개, FAISS 17개, Backend 18개, Vue 9개를 재실행해 모두 통과했다. 기존 PySpark·OpenTelemetry 경고는 각 1건이었다. Mermaid 11.12.0과 로컬 Chrome으로 두 그림을 파싱·SVG 렌더링했고 README 상대 링크·앵커 57개를 확인했다.
 - I01-D04 통합 검토에서 두 뒤이은 G01 게시 후 첫 I01 보관 세대의 Manifest와 파일이 유효해도 정확한 G01을 지정한 조회가 후보를 찾지 못했다. 같은 분석 프로필의 조회는 최신·이전 포인터만 검사한다. 또 최신 산업 입력 캡처가 손상되면 적격 이전 캡처를 제공할 수 있는 경우에도 일반 조회가 후보 검사 전에 종료된다.
 - README 보완 문서 커밋을 남기고 I01 게시·조회 수정과 회귀 승인까지 main 통합을 보류한다. 기존 Event·G01 운영 코드와 계약 및 P0 상태를 유지한다.
+
+## I01-D04 보관 세대 조회 및 캡처 복구
+
+- `feat/topic-industry-mapping` 기준 `02944a6`, 로컬 통합 기준 `c064a69`. 승인된 두 조회 결함을 수정했다. 기존 Event 산업·G01 운영 코드, 산업 세대 디렉터리 및 Manifest 형식, Generation ID의 계산과 P0 수용 기준은 그대로다.
+- 최초 I01 조회는 `topic_industry_gold.read_current()`에서 지정 캡처를 먼저 파싱하고, `topic_industry_publication.read_current()`의 현재·이전 포인터만 검사했다. 세 번째 Backfill을 게시한 뒤 첫 G01 결과가 유효하게 보관되어도 해당 포인터에서 제외되면 조회가 `None`이었다. 최신 캡처를 깨뜨리면 후보 검증 전 `JSONDecodeError`로 종료했다. 두 회귀 테스트를 기준 코드에서 먼저 실행해 2개 실패를 확인했다.
+- 포인터 슬롯을 늘리는 방법은 조회 깊이만 바꾸고, 별도 세대 인덱스는 추가 동기화와 복구를 요구한다. `read_result()`는 검증된 G01·산업 입력에서 프로필을 정한다. `read_exact()`는 한 불변 세대를 직접 검사하고, `read_archived()`는 동일 G01의 Manifest를 정렬한 뒤 적격 후보의 파일·캡처·현재 권리를 검사한다. 활성 선택은 포인터를 계속 사용한다. 보관 조회는 포인터를 변경하지 않는다.
+- 독립 검토에서 중첩 JSON의 파서 한도 초과가 후보 격리를 우회하는 경우를 재현했다. 기존 조회 범위의 JSON 오류 분류에 `RecursionError`를 추가했다. CLI의 정확 캡처 경로가 순환 링크이면 `invalid_read_scope`를 반환한다. 성공 상태에는 반환한 세대 ID와 fallback 여부가 포함되며, 정확 조회에서 부적격한 세대는 대체 없이 `unavailable`이다.
+- Mac ARM64 기존 툴체인에서 조회·게시 집중 21개, 전체 Collector·Spark 180개(신규 16개), AI 25개, FAISS 17개, Backend 18개, Vue 9개 통과. `python -B -m tests.topic_industry_scenario <새 경로> <승인 BOK XLSX>`에서 고정 합성 G01→I01을 다시 실행해 세 번째 게시 뒤 첫 Backfill 정확 조회와 최신 활성 캡처 손상 시 이전 선택을 확인했다. 기존 PySpark·OpenTelemetry 경고는 각 1건이다.
+- 보관 조회는 해당 프로필의 Manifest를 탐색한다. 세대가 많아질 때의 조회 시간은 별도 계측 대상이다. 실제 매핑 품질과 AMD64 수용은 후속 검증이다. [조회 계약과 CLI](TOPIC_INDUSTRY.md#정확-조회와-fallback)

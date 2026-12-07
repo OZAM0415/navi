@@ -316,7 +316,7 @@ benchmarks/   FAISS 등 재현용 성능 측정
 
 | 검증 | 재현 환경 및 결과 |
 |---|---|
-| I01 전체 회귀 | Python **224개**, Vue **9개** 통과. Mac ARM64에서 Collector·Spark 164개, AI 25개, FAISS 17개, Backend 18개를 확인했습니다. [I01 개발 장부](docs/DEVELOPMENT_STATUS.md#i01c--topic-산업-세대-게시-복구-및-검증) |
+| I01 전체 회귀 | Python **240개**, Vue **9개** 통과. Mac ARM64에서 Collector·Spark 180개, AI 25개, FAISS 17개, Backend 18개를 확인했습니다. [I01 조회·복구 검증](docs/DEVELOPMENT_STATUS.md#i01-d04-보관-세대-조회-및-캡처-복구) |
 | 기존 Event MVP HTTP·브라우저 | 이전 검증에서 Postman **5개**, Chrome **63개** 검사 통과. |
 | 합성 종단간 | 새 문서와 리비전이 들어올 때 문서 수, 계보, 사건 ID를 비교합니다. 같은 입력의 반복 게시와 서비스 재시작에서 Serving 세대 재사용을 확인하는 시나리오가 포함됩니다. |
 | A5000 실제 CUDA 추론 | RTX A5000, 실제 BGE-M3 CUDA 모델, 합성 입력, 루프백 요청으로 배치를 **3회** 측정했습니다. **85.05 documents/s**, 요청 지연 중앙값 **16.99 ms**, VRAM **1,375 / 24,564 MiB**입니다. |

@@ -26,9 +26,20 @@ Standalone은 기존 Linux ARM64 Spark 이미지로 Master·Worker·Driver를 �
 
 - 세 명령 모두 `--workbook`, `--profiles`, `--settings`, `--space`를 받는다. 설정 JSON의 합성 예는 `{"candidate_min_score":0.8,"evidence_min_score":0.79,"max_candidates":3,"max_hops":2}`다. 프로파일 JSON은 Event 프로파일 스키마에 `profile_version`과 `generation_method: synthetic_fixture`를 추가한다.
 - `capture --capture-root <private-root>`는 확인 당시 가용 시각과 해시를 자체 파일명 해시로 고정한다. 현재 PIT를 진행하려면 이 캡처를 **G01 입력 캡처 전에** 확보한다. 이후 만든 캡처와 이전 G01의 조합은 Backfill G01을 참조할 수 있다.
-- `run`과 `read`는 `--capture <hash.json>`, `--topic-gold-profile <G01-root>/v1/mock/<namespace>/<settings-id>`, `--topic-gold-generation <hash>`, `--output-root` 및 G01과 같은 `--silver-root`, `--collection-root`, `--input-root`, `--catalog`, `--rights`, `--policy`를 받는다. 활성 결과는 `--mode pit --active`, 보관한 PIT 결과는 `--mode pit`, 재계산은 `--mode backfill`이다. `run --explain`은 근거 순위와 경로 조인의 계획을 출력한다.
+- `run`과 `read`는 `--topic-gold-profile <G01-root>/v1/mock/<namespace>/<settings-id>`, `--topic-gold-generation <hash>`, `--output-root` 및 G01과 같은 `--silver-root`, `--collection-root`, `--input-root`, `--catalog`, `--rights`, `--policy`를 받는다. 활성 결과는 `--mode pit --active`, 보관한 PIT 결과는 `--mode pit`, 재계산은 `--mode backfill`이다. `run`에는 `--capture <hash.json>`을 지정한다. `run --explain`은 근거 순위와 경로 조인의 계획을 출력한다.
 
-같은 G01·프로파일·설정의 유효 캡처를 여러 번 게시하면 산업 입력 가용 시각을 마지막 순서 키로 사용한다. 이전 후보가 호환되는 정확한 G01과 현재 권리를 충족해야 fallback으로 읽힌다. 동일 ID의 손상 세대는 현장에서 덮어쓰지 않는다. 실제 포인터, Manifest와 이용 조건을 확인하고 같은 G01의 다른 검증된 세대 또는 별도의 적격 재생성 경로를 사용한다.
+### 정확 조회와 fallback
+
+| 읽기 옵션 | 선택 범위 |
+|---|---|
+| `read --capture <hash.json>` | 고정 G01과 캡처에서 결정한 정확한 I01 세대를 읽는다. 캡처나 산출물이 부적격이면 다른 세대를 반환하지 않는다. |
+| `read --capture-root <private-root> --industry-generation <hash>` | 지정한 불변 세대 하나를 직접 확인한다. `--capture`와 ID를 함께 지정한 경우 둘 다 일치해야 한다. |
+| `read --capture-root <private-root> --mode pit --active` | 요청한 활성 G01을 기준으로 I01 현재 포인터, 이후 이전 포인터를 검사한다. 후보마다 자신의 캡처를 직접 검증한다. |
+| `read --capture-root <private-root> --mode pit` 또는 `--mode backfill` | 요청한 G01·프로필·모드에서 유효한 보관 Manifest를 찾아 새 항목부터 검사한다. 포인터에서 제외된 과거 세대도 조회할 수 있다. |
+
+후보는 G01의 `analysis_as_of`, `input_as_of`, 산업 입력의 가용 시각을 정규화한 UTC 순으로 비교한다. 보관 선택에서 완전한 동률은 세대 ID로 결정한다. 해당 범위의 Manifest만 순위에 포함하고 산출물 체크섬, 자체 캡처, 정확한 상위 참조와 현재 권리를 검사한다. 파일 손상이나 JSON 파싱 실패는 해당 후보만 제외한다. 성공 JSON에는 `generation`, `selection`, `fallback`, `previous`, `manifest`를 포함한다. `previous`는 활성 포인터의 이전 슬롯을 뜻하고, 보관 모드의 `fallback`은 순위를 확인할 수 있는 선행 후보가 거절됐음을 뜻한다. 적격 결과가 없으면 `unavailable`, 요청 범위 검증에 실패하면 `invalid_read_scope`를 반환하고 종료한다.
+
+보관 조회는 새 포인터를 쓰지 않는다. 동일 입력을 다시 실행하면 기존 유효 세대를 재사용한다. 동일 ID의 손상 세대는 현장에서 덮어쓰지 않는다. 보관 탐색은 해당 프로필의 Manifest를 읽는 로컬 탐색이며, 전체 파일 무결성 계산은 실제 후보에만 적용한다.
 
 ## 확인한 합성 결과
 
