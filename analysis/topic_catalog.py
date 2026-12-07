@@ -46,7 +46,7 @@ class TopicCatalog:
         if data["rights_generation"] != view.rights_generation or rights.generation != view.rights_generation:
             return False
         now = datetime.now(UTC)
-        if any(not supports(row["document"], view.documents) for row in data["members"]):
+        if any(not supports(row["document"], view.documents) for row in (*data["members"], *data["pending"])):
             return False
         for topic in data["topics"]:
             if topic["status"] == "active" and not supports(topic["anchor"], view.documents):
