@@ -1,6 +1,6 @@
 # NABI Topic 클러스터링 기술 설계
 
-기준 커밋 `293cdc1`. Topic은 대한민국 및 국내 산업에 관련된 사회적 이슈와 산업 동향의 분석 단위다. 개발자는 기존 벡터와 파이프라인을 재사용하는 알고리즘 방향을 승인했다. 이 문서의 초기 실험값과 계약·전환 상세는 구현 승인 전 검토 대상으로 둔다. [제품 범위·전환](EVENT_TOPIC_DESIGN.md) · [영역별 구현 계획](TOPIC_IMPLEMENTATION_PLAN.md) · [권리·Coverage](OPERATIONS_TRANSITION.md)
+설계 기준 커밋은 `293cdc1`이다. Topic은 대한민국 및 국내 산업에 관련된 사회적 이슈와 산업 동향의 분석 단위다. 증분 할당과 신규 발견을 합성 경로에서 구현했다. 운영 임계값과 실자료 전환은 적격 자료 검증과 승인 대상이다. [현재 구현과 검증](TOPIC_DETECTION.md) · [제품 범위·전환](EVENT_TOPIC_DESIGN.md) · [영역별 구현 계획](TOPIC_IMPLEMENTATION_PLAN.md) · [권리·Coverage](OPERATIONS_TRANSITION.md)
 
 ## 기술 선정과 기존 코드의 경계
 

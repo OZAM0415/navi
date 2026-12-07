@@ -626,3 +626,14 @@ Git 확인은 `git switch main`, `git merge --ff-only docs/handoff-integration`,
 | 실제 재현 | 합성 Bronze 게시 뒤 수집 완료 기록 복구, Coverage CLI 동일 결과와 과거 수집 시각 오인 차단, Spark Topic 입력의 최신 리비전 선택·철회·이전 세대 재검증을 확인했다. 검증 전후 Silver·체크포인트·완료 임베딩 바이트가 일치했다. 기존 Silver 재시작에서 배치 2개·문서 4개·리비전 5개를 확인했다. Gold는 동일 세대 재사용과 부분 쓰기 복구, 점수 54.283756을 확인했다. Pending은 루프백 Mock 배치 1회로 5건을 처리하고 재실행에서 모두 재사용했다. |
 | P0와 운영 | 기존 P0 10개를 유지한다. 운영 AMD64 권한 수용, 실제 Topic 품질, A5000과 운영 서버의 통합 검증은 후속 단계다. 정책뉴스는 20/34회 사용·14회 잔여 및 추가 호출 중단 상태다. 기존 `blocked_source_rights`와 `insufficient_baseline`을 유지한다. |
 | 다음 작업 | 승인된 합성 입력 세대를 소비하는 Topic 증분 할당 및 신규 발견, 별도 카탈로그·다대다 소속 계약을 구현한다. 처리 세대의 철회·리비전 변경, 할당 재실행과 안정적 Topic ID를 검증한다. 실자료 활성화와 운영 임계값은 별도 승인한다. |
+
+## 2026-12-07 KST · Topic 카탈로그 및 핵심 탐지
+
+| 구분 | 결과 |
+|---|---|
+| Git | 승인된 1단계 `fdcbd1d`를 `e840fa9`에서 로컬 `main`에 fast-forward했다. 그 커밋에서 `feat/topic-detection`을 분기했다. 2단계 계약과 증분 할당은 `1a48731`에 있으며 3단계 Batch와 검증 문서는 별도 커밋으로 관리한다. |
+| 설계와 구현 | 합성 전용 Topic Input에서 권리와 리비전을 확인하고 실제 Structured Streaming이 고정 세대의 할당 근거를 기록한다. Batch는 현행 Anchor를 재검증하고 Complete-link 및 독립 근거 수로 신규 승격한다. 기존 Event에서는 모든 쌍이 호환되는 첫 그룹을 찾는 부분을 공유한다. Event의 장소·주체 정책과 ID를 보존한다. [계약](../contracts/topics/catalog_v1.md) · [구현과 재현](TOPIC_DETECTION.md) |
+| 테스트 | 기존 163개와 새 24개를 합쳐 고유 Python 테스트 187개가 통과했다. Collector 36, Spark·분석 91, AI 25, 검색·Backend 35다. 기존 Spark UDF 타입 추론 및 OpenTelemetry 경고가 있었다. Linux ARM64 기존 게시 파일의 역할별 권한 검증을 통과했다. |
+| 복구 | Spark의 배치 0 증거 게시 직후 장애를 주입했다. 같은 체크포인트에서 배치 0을 재사용하고 새 배치 1을 처리했다. Batch 포인터 직전 중단, 동시 작성 차단, 게시 도중 권리 변경, 철회된 Anchor 교체, 여러 소속에서 기여 제거, 재실행과 재기동 후 ID 보존을 검증했다. |
+| Standalone과 성능 | 기존 로컬 Docker Linux ARM64 Master·Worker에서 Micro-batch 0·1과 Topic 1개의 문서 3→4를 확인했다. 두 번째 Batch는 Streaming 증거를 재검증해 반영했다. 별도 Mac Driver 계산에서 후보 30·120·240의 비교는 435·7,140·28,680회였다. 측정 시간과 RSS는 [성능 기록](TOPIC_DETECTION.md#합성-성능)에 있다. |
+| P0와 다음 작업 | P0 10개, 정책뉴스 추가 호출 중단과 `blocked_source_rights`·`insufficient_baseline`을 유지한다. 신규 브랜치 통합, Topic Gold·산업·검색의 계약 및 실제 권리·운영 임계값·배포는 별도 승인 단계다. |
