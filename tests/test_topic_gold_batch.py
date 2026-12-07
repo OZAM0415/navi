@@ -92,3 +92,36 @@ def test_rejects_membership_to_wrong_revision(spark):
     docs, topics, members, *rest = example(spark)
     with pytest.raises(ValueError, match="membership"):
         build_topic_gold(docs, topics, members.withColumn("revision_id", F.lit("r0")), *rest)
+
+
+def test_undated_quality_count_does_not_invalidate_an_unrelated_empty_window(spark):
+    from pyspark.sql import functions as F
+
+    from jobs.batch.topic_trends import build_topic_gold
+
+    docs, topics, members, coverage, settings, cutoff, scopes, publishers = example(spark)
+    docs = docs.withColumn("published_at", F.when(F.col("doc_id") != "D", F.col("published_at")))
+    docs = docs.withColumn("published_at", F.when(F.col("doc_id") != "C", F.col("published_at")))
+    coverage = coverage.withColumn("coverage_status", F.when(F.col("source") == "mock-b", "source_empty")
+                                   .otherwise(F.col("coverage_status")))
+    result = build_topic_gold(docs, topics, members, coverage, settings, cutoff, scopes, publishers)
+    other = result["corpus_window_sources"].where("source = 'mock-b'").first()
+    assert other.undated_eligible_documents == 2 and other.source_eligible_documents == 0
+
+
+def test_verified_publisher_id_across_sources_keeps_both_document_keys(spark):
+    from pyspark.sql import functions as F
+
+    from jobs.batch.topic_trends import build_topic_gold
+
+    docs, topics, members, coverage, settings, cutoff, scopes, _ = example(spark)
+    docs = docs.withColumn("publisher_id", F.when(F.col("doc_id") == "D", "p2").otherwise("p1"))
+    tables = build_topic_gold(docs, topics, members, coverage, settings, cutoff, scopes,
+                              {"p1": ("mock-a", "mock-b"), "p2": ("mock-b",)})
+    topic = tables["topic_windows"].where("topic_id = 'T2'").first()
+    assert topic.document_count == 2 and topic.verified_publisher_count == 1
+    assert topic.publisher_participation_rate == 0.5
+    publisher = tables["topic_window_publishers"].where(
+        (F.col("topic_window_id") == topic.topic_window_id) & (F.col("publisher_id") == "p1")).first()
+    assert publisher.publisher_document_count == 2
+    assert publisher.publisher_relative_rate == pytest.approx(2 / 3)

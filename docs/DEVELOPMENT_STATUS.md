@@ -651,3 +651,17 @@ Git 확인은 `git switch main`, `git merge --ff-only docs/handoff-integration`,
 - Mac ARM64 Python 3.12·Java 17·PySpark 4.1.4에서 `pytest -q -rs -p no:cacheprovider tests/test_topic_gold_batch.py tests/test_gold_batch.py --tb=short` 7개 통과(18.36초). 로컬 Py4J 소켓 제한을 확인하고 승인된 실행에서 재현했다. 신규 시험은 구현 전 모듈 부재를 확인했다.
 - A–D로 Topic 2·2, 합집합 3, 전체 4, 미할당 1을 실측했다. 기관 식별 완전 variant에서 T1 참여율 0.5, T2 1.0, T2의 p2 보도 비율 0.5를 확인했다. 미확인 기관이나 처리 대기에서는 해당 평가값을 보류한다.
 - 커밋 `feat(gold): aggregate topic trends from pinned documents`. 다음 G01c에서 고정 입력과 파일 게시를 연결한다. 기존 P0 그대로 유지한다.
+
+## G01c · Topic Gold 입력 고정, 게시 및 운영 검증 경계
+
+| 구분 | 결과 |
+|---|---|
+| 기준과 범위 | `feat/topic-gold`, 최초 기준 `2901b86`, G01a `f992d6c`, G01b `57ac5c1`. 승인 G01-D01~D06을 [ADR 0005](adr/0005-topic-gold.md)에 적용했다. 커밋 `feat(gold): publish verified topic gold generations`. |
+| 변경과 재현 | `topic_gold_inputs.py`는 실제 확인 시각, 확정 배치·정책·수집 범위를 고정한다. `topic_gold.py`에서 Publisher·Coverage와 일치하는 Spark 입력을 투영하고, `topic_gold_publication.py`가 7개 Parquet·manifest·짧은 현재 권리 및 포인터 승격을 관리한다. 단위·Spark 검증, 시나리오와 벤치마크 파일은 [재현 명령](TOPIC_GOLD.md)에 연결했다. |
+| 기준선과 회귀 | 기존 Mac ARM64 Python 3.12.16·Java 17·Spark 4.1.4. `pytest -q -rs -p no:cacheprovider --tb=short collectors/tests tests` 139개(신규 12 포함), AI 25개, FAISS·Backend 35개, `npm --prefix web test` 9개 모두 통과했다. 실패·skip·deselected 0개다. 기존 PySpark UDF 타입 추론과 OpenTelemetry 경고 각 1개다. 동일 확정 입력의 기준/후보 Event Gold ID `0edad495…`, 3개 테이블 스키마와 논리 행 1/2/4를 대조했다. |
+| 종단간 검증 | Mac과 Linux ARM64 Spark Standalone에서 `tests/topic_gold_scenario.py` 통과. 스코프 원천 6줄=계보 5+격리 1, 전체 Topic Input 5건 중 다른 스코프 한 건을 분리하고 적격 4·소속 3·미할당 1을 확인했다. 동일 세대 재사용, 늦은 입력의 PIT 거절, Backfill 별도 게시와 활성 포인터 보존, 철회 후 읽기 차단을 확인했다. 단일 mock에서 실제 발행 기관 메타데이터를 생산하지 않아 기관별 양적 검증은 복수 출처 DataFrame fixture로 실시했다. |
+| 기존 Event 종단간 | 기존 이미지와 승인된 로컬 BOK XLSX로 `bash infra/spark/verify_mvp.sh` 통과. Collector→Silver→Mock AI→Event→Gold·산업·FAISS→FastAPI·Vue 프록시 HTTP, 증분 문서 2→3 및 동일 Event ID, 부분 쓰기·AI·Backend·전체 재시작 복구를 확인했다. 브라우저 CDP 시험은 이번 실행에서 제외했다. |
+| Standalone 실측 | 최종 활성 합성 세대 `f9b1c73c…`. 입력 검증·계획 5.6897초, topic_windows 쓰기·검사 2.483초, 최초 Gold·동일 세대 재실행·읽기 대조 11.378초. 출력 11개 Parquet 47,363B, 산출물 해시·동기화 0.024266초, 권리 잠금·포인터 커밋 0.006573초. 최종 Spark 애플리케이션의 593 성공 태스크 합계 shuffle read/write 54,804/53,026B, spill 0B, 최대 태스크 실행 메모리 13,110,224B. Executor 한 곳에서 기록된 최대 JVM heap 148,112,592B는 전체 RSS나 Driver 메모리가 아니다. 실행계획에서 SortMergeJoin, BroadcastHashJoin, Exchange, Window를 확인했다. 로그는 이 worktree의 Git 제외 `.data/spark-g01.0CTVDo/`에 보존했다. |
+| 규모 비교 | Mac 단일 실행 `python -B -m benchmarks.topic_gold 4 1200`에서 집계 3.816/1.894초, bridge 행 4/1,000, 고유 소속 3/800, 미할당 1/400. 1,200건의 Topic별 600/400, 기관별 분모 300/900이다. 첫 실행 준비 비용과 집계 전용 시험이 포함돼 처리량 개선이나 운영 상한의 근거로 쓰지 않는다. |
+| 시행착오 | 첫 Mac 통합에서 Python URI의 `%3D`와 Spark의 `=` 차이로 원천-계보 조인이 끊겨 complete 수집이 pending으로 남았다. 경로를 정규화하고 행 SHA-256 대조를 유지해 6=5+1을 검증했다. 구 Spark 이미지의 passwd에 `spark` 계정이 없어 기존 권한 검증 이미지로 교체했다. Standalone Python UDF가 worker에서 `analysis`를 가져오지 못하던 문제는 기존 권리 계산으로 만든 출처 기본값·리비전 예외를 Spark 조인으로 전달해 해결했다. 코드 검토 후 다른 수집 범위 유입, 다른 창의 미시각 문서가 전체 Coverage에 미치는 영향, 시각 권한 없는 Catalog 기여의 철회, 응답 해시가 비어 있는 완료 시도 충돌을 보완했다. |
+| 남은 범위 | 기존 P0-01~10 판정을 유지한다. 실제 권리·실제 기준선·AMD64 통합과 상시 스트림 중 동시 승격은 별도 수용이다. Publisher 별칭·교차 출처 기사 동일성, 원천 최신 리비전 판정, 증거가 없는 과거 PIT는 G01 한계다. 후속 I01/F01은 Gold manifest의 고정 Catalog/Input/Silver/권리 참조를 이용한다. S01에서 제공 캐시와 권리 검증을 연결한다. 로컬 main 통합은 별도 승인이다. |

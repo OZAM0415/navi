@@ -61,8 +61,7 @@ def source_windows(
             .fillna({"eligible": 0, "assigned": 0, "undated_eligible_documents": 0,
                      "coverage_status": "unknown", "processing_status": "unknown"})
             .withColumn("source_covered", F.col("coverage_status").isin(*COMPLETE_STATES)
-                        & (F.col("processing_status") == "complete")
-                        & (F.col("undated_eligible_documents") == 0))
+                        & (F.col("processing_status") == "complete"))
             .select(*SOURCE_KEY, "collection_scope", "coverage_status", "coverage_generation",
                     "collection_observed_count", "collected_rows", "silver_rows", "quarantined_rows",
                     "rights_excluded_documents", "embedding_pending_documents", "undated_eligible_documents",
@@ -98,6 +97,7 @@ def publisher_windows(calendar: DataFrame, scope: DataFrame, dated: DataFrame, s
 def build_topic_gold(
     documents: DataFrame, topics: DataFrame, membership: DataFrame, coverage: DataFrame,
     settings: Settings, cutoff: int, scopes: dict[str, str], publishers: dict[str, tuple[str, ...]],
+    *, cache=lambda frame: frame,
 ) -> dict[str, DataFrame]:
     """Use one current row per document. Only the Topic bridge may multiply rows."""
     spark = documents.sparkSession
@@ -123,13 +123,13 @@ def build_topic_gold(
         window_epoch(basis, seconds).alias("window_epoch"),
     )
     assigned = membership.select(*REVISION_KEY).distinct().withColumn("assigned", F.lit(True))
-    dated = (selected.where((F.col("window_epoch") >= floor) & (F.col("window_epoch") < cutoff))
+    dated = cache(selected.where((F.col("window_epoch") >= floor) & (F.col("window_epoch") < cutoff))
              .join(assigned, REVISION_KEY, "left").fillna({"assigned": False}))
-    mentions = dated.join(membership, REVISION_KEY)
+    mentions = cache(dated.join(membership, REVISION_KEY))
     undated = selected.where("mention_epoch IS NULL").groupBy("source").agg(
         F.count("*").alias("undated_eligible_documents"))
-    source = source_windows(calendar, sources, document_counts(dated, SOURCE_KEY), undated, coverage)
-    publisher = publisher_windows(calendar, scope, dated, source)
+    source = cache(source_windows(calendar, sources, document_counts(dated, SOURCE_KEY), undated, coverage))
+    publisher = cache(publisher_windows(calendar, scope, dated, source))
 
     corpus = (source.groupBy("window_epoch").agg(
         F.sum("source_observed_eligible_documents").alias("observed_eligible_documents"),
@@ -178,8 +178,10 @@ def build_topic_gold(
         F.min("window_epoch").alias("first_dated_window"))
     undated_topic = selected.where("mention_epoch IS NULL").join(membership, REVISION_KEY).groupBy("topic_id").agg(
         F.count("*").alias("undated_eligible_document_count"))
-    summary = (topics.join(membership.groupBy("topic_id").count().withColumnRenamed("count", "catalog_document_count"),
-                           "topic_id", "left").join(first, "topic_id", "left").join(undated_topic, "topic_id", "left")
+    if "catalog_document_count" not in topics.columns:
+        topics = topics.join(membership.groupBy("topic_id").count().withColumnRenamed("count", "catalog_document_count"),
+                             "topic_id", "left")
+    summary = (topics.join(first, "topic_id", "left").join(undated_topic, "topic_id", "left")
                .fillna({"catalog_document_count": 0, "undated_eligible_document_count": 0})
                .withColumn("first_dated_window", F.timestamp_seconds("first_dated_window")))
     scored = score_windows(topic_windows.join(first, "topic_id", "left"), settings, entity_key="topic_id")
