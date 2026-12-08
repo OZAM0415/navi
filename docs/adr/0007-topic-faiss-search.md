@@ -1,6 +1,6 @@
 # ADR 0007 · Topic의 독립적인 정확 벡터 검색
 
-상태는 채택이다. 개발자가 F01-D01~D04를 승인했다. 관련 결정은 D02, D06, D13, D16, D18 및 [ADR 0004](0004-topic-centered-analysis.md)다.
+상태는 채택이다. 2026-12-08 개발자의 F01 구현 승인에서 F01-D01~D04를 확정했다. 관련 결정은 D02, D06, D13, D16, D18 및 [ADR 0004](0004-topic-centered-analysis.md)다.
 
 - **F01-D01** — G01이 고정한 활성 Catalog Centroid 인덱스와 전체 Topic Input의 적격 최신 리비전 인덱스를 분리한다. 다대다 연결은 Bridge로 표현한다. Catalog의 배정·군집화와 기존 Event 검색을 유지한다.
 - **F01-D02** — 두 시점의 검색 용도 권리와 모든 Centroid 기여 리비전을 확인한다. 검색 불가 기여자가 있는 Centroid를 새로 계산하면 Catalog와 순위의 의미가 달라지므로 해당 Topic을 제외한다. 캐시도 현재 권리를 확인한다.
