@@ -166,6 +166,84 @@ def test_fallback_cannot_resurrect_previous_revision(input_store):
     assert input_store.store.read_current() is None
 
 
+@pytest.mark.parametrize("add_only", [True, False], ids=["safe-previous", "replaced-revision"])
+def test_topic_input_manifest_files_must_be_a_checksum_map(input_store, add_only):
+    first = input_store.publish("silver-1", row())
+    rows = [row(), row("new")] if add_only else [row(revision="rev-2")]
+    second = input_store.publish("silver-2", *rows)
+    store = input_store.store
+    generation = second["generation"]
+    manifest_path = store.root / "generations" / generation / "manifest.json"
+    pointer = store.pointer.read_bytes()
+    assert store._read(generation) == (second, input_store.rows(second, "members"))
+    assert store.read_current() == second
+
+    manifest_path.write_text(json.dumps({**second, "files": list(second["files"])}))
+
+    with pytest.raises(ValueError, match="Invalid Topic input manifest"):
+        store._read(generation)
+    assert store.read_current() == (first if add_only else None)
+    assert store.pointer.read_bytes() == pointer
+
+
+@pytest.mark.parametrize("invalid", [
+    {"schema_version": True}, {"schema_version": 1.0}, {"schema_version": "1"},
+    {"identity": []}, {"files": {"members": 1, "vectors": "z" * 64, "changes": None}},
+    {"files": {"members": "z" * 64, "vectors": "a" * 64, "changes": "a" * 64}},
+    {"files": {"members": "a" * 64, "vectors": "a" * 64}},
+], ids=["bool-version", "float-version", "string-version", "array-identity", "non-string-checksum",
+        "nonhex-checksum", "missing-table"])
+def test_topic_input_manifest_rejects_invalid_field_values(input_store, invalid):
+    manifest = input_store.publish("silver", row())
+    generation = manifest["generation"]
+    store = input_store.store
+    path = store.root / "generations" / generation / "manifest.json"
+    path.write_text(json.dumps({**manifest, **invalid}))
+    with pytest.raises(ValueError, match="Invalid Topic input manifest"):
+        store._read(generation)
+
+
+@pytest.mark.parametrize("invalid", ["[]", "null", "{}"])
+def test_topic_input_manifest_requires_an_object_with_required_fields(input_store, invalid):
+    manifest = input_store.publish("silver", row())
+    generation = manifest["generation"]
+    store = input_store.store
+    path = store.root / "generations" / generation / "manifest.json"
+    path.write_text(invalid)
+    with pytest.raises(ValueError, match="Invalid Topic input manifest"):
+        store._read(generation)
+
+
+@pytest.mark.parametrize("field", ["schema_version", "members"])
+def test_topic_input_manifest_rejects_duplicate_keys(input_store, field):
+    manifest = input_store.publish("silver", row())
+    generation = manifest["generation"]
+    store = input_store.store
+    path = store.root / "generations" / generation / "manifest.json"
+    key = f'"{field}":'
+    path.write_text(json.dumps(manifest).replace(key, f"{key} null, {key}", 1))
+    with pytest.raises(ValueError, match="Invalid Topic input manifest"):
+        store._read(generation)
+
+
+@pytest.mark.parametrize("invalid", [
+    {"space": []}, {"space": {**vars(SPACE), "dimension": 1024.0}},
+    {"silver_snapshot": "z" * 64}, {"silver_as_of": []}, {"silver_as_of": "2026-12-01"},
+    {"rights_generation": 7}, {"parent": []}, {"members_sha256": None},
+], ids=["array-space", "float-dimension", "nonhex-silver", "array-cutoff", "naive-cutoff", "int-rights",
+        "array-parent", "null-row-hash"])
+def test_topic_input_manifest_rejects_invalid_identity_even_with_matching_generation(input_store, invalid):
+    manifest = input_store.publish("silver")
+    generations = input_store.store.root / "generations"
+    identity = {**manifest["identity"], **invalid}
+    generation = digest(identity)
+    folder = generations / generation
+    (generations / manifest["generation"]).rename(folder)
+    (folder / "manifest.json").write_text(json.dumps({**manifest, "generation": generation, "identity": identity}))
+    with pytest.raises(ValueError, match="Invalid Topic input manifest"):
+        input_store.store._read(generation)
+
+
 def test_expiration_blocks_existing_generation_without_policy_file_change(input_store, monkeypatch):
     class Clock(datetime):
         instant = AT

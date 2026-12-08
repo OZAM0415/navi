@@ -754,3 +754,18 @@ PYTHONPATH="$PWD:$nabi_runtime/spark-dev/.venv/lib/python3.12/site-packages" "$n
 PYTHONPATH="$PWD:$nabi_runtime/spark-dev/.venv/lib/python3.12/site-packages" "$nabi_runtime/ai-dev/.venv/bin/python" -B -m pytest -q -p no:cacheprovider ai/tests
 npm --prefix web test
 ```
+
+## S01 · Topic Input Manifest 자료형 검증
+
+- `feat/topic-serving`의 리뷰 후보 `296b62a`에서 Topic Input 리더에만 수정했다. JSON의 `files` 배열이 테이블 이름의 집합 비교를 통과한 뒤 `.items()`에서 `AttributeError`를 일으켰다. 중복 키, Manifest 필수 필드, 실제 정수 버전과 차원, 임베딩 공간, 파일 체크섬 및 참조를 JSONL 읽기 전에 검사한다. Silver cutoff 문자열은 UTC 오프셋이 있는 시각으로 해석 가능한지 확인한다. 잘못된 Manifest는 `ValueError`로 전달한다. 기존 작성기, 포인터, 세대 및 행 해시 계산은 그대로 적용한다. [Topic Input 읽기](../jobs/batch/topic_input.py#L125)
+- 기존 합성 작성기로 만든 임시 게시물에서 신규 22건을 실행했다. 수정 전에는 18건 실패와 4건 통과였고, 배열 사례 두 건은 `AttributeError`로 실패했다. 수정 후 22건 모두 통과했다. 추가만 있었을 때 적격 이전 세대를 선택하고, 최신 리비전을 교체했을 때는 이전 세대를 제공하지 않는다. 두 경우 모두 포인터 바이트의 일치를 확인했다. [Manifest 회귀](../tests/test_rights_input.py#L170)
+- Mac ARM64 기존 환경에서 Collector·Spark·S01 248개, FAISS 54개, Backend HTTP 18개, AI 25개로 Python 총 345개가 통과했다. Vue 9개와 집중 회귀 80개도 통과했다. 최종 실행의 실패와 skip은 0건이다. PySpark UDF와 OpenTelemetry의 기존 경고는 각 1건이다. 루프백이 필요한 합성 테스트는 권한을 허용한 로컬 실행에서 확인했다. 기존 Mac 합성 게시물의 Active·PIT·Backfill을 읽기 전용으로 다시 열어 같은 세대의 코어·산업·검색 결과를 확인했다.
+- 로컬 커밋 범위는 Manifest 리더, 관련 테스트와 이 절이다. 커밋 메시지는 `fix(input): validate topic input manifest structure`다. 이 변경 단위의 나머지 네 가지 수용 결함, P0 판정 및 `main` 병합 보류 상태는 앞 절에 기록했다. Linux ARM64 패키지 계층 재사용은 기존 검증 기록이다. 완전 무캐시 이미지 빌드와 Mermaid 렌더링은 미검증이다.
+
+집중 재현은 `feat/topic-serving` 작업 트리에서 실행한다. 전체 회귀는 위 S01 환경과 명령을 사용하고 Collector·Spark에는 현재 작업 트리의 `collectors`를 `PYTHONPATH`에 추가한다.
+
+```bash
+nabi_runtime=/absolute/path/to/navi/.data
+"$nabi_runtime/spark-dev/.venv/bin/python" -B -m pytest -q -p no:cacheprovider \
+  tests/test_rights_input.py tests/test_topic_search_pointers.py tests/test_topic_serving_read.py tests/test_topic_serving_store.py
+```

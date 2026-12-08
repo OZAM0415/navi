@@ -15,7 +15,7 @@ from ai.contract import DIMENSION, vector_norm
 from analysis.event_catalog import atomic_json
 from analysis.events import EmbeddingSpace, canonical, digest, utc
 from analysis.search_contract import HASH, checksum, fsync_directory, private_publication_stage, read_topic_pointer
-from analysis.source_rights import RightsSnapshot, RightsStore, nonempty
+from analysis.source_rights import RightsSnapshot, RightsStore, nonempty, unique_fields
 
 PURPOSES = ("persist_vector", "analyze")
 DOCUMENT_FIELDS = ("doc_id", "revision_id", "source", "source_record_id", "collection_id", "bronze_sha256")
@@ -126,12 +126,39 @@ class TopicInputs:
         if not isinstance(generation, str) or not HASH.fullmatch(generation):
             raise ValueError("Invalid Topic input generation")
         folder = self.root / "generations" / generation
-        manifest = json.loads((folder / "manifest.json").read_bytes())
-        if (manifest["schema_version"] != 1 or digest(manifest["identity"]) != generation
-                or manifest["generation"] != generation or manifest["identity"]["space"] != asdict(self.space)
-                or set(manifest["files"]) != set(TABLES)):
+        try:
+            manifest = json.loads((folder / "manifest.json").read_bytes(), object_pairs_hook=unique_fields)
+        except (ValueError, RecursionError) as error:
+            raise ValueError("Invalid Topic input manifest JSON") from error
+        if (not isinstance(manifest, dict) or type(manifest.get("schema_version")) is not int
+                or manifest["schema_version"] != 1 or manifest.get("generation") != generation):
             raise ValueError("Invalid Topic input manifest")
-        for table, expected in manifest["files"].items():
+
+        files = manifest.get("files")
+        if (not isinstance(files, dict) or files.keys() != set(TABLES)
+                or not all(isinstance(value, str) and HASH.fullmatch(value) for value in files.values())):
+            raise ValueError("Invalid Topic input manifest file checksums")
+
+        identity = manifest.get("identity")
+        hash_fields = ("silver_snapshot", "rights_generation", "members_sha256", "vectors_sha256", "changes_sha256")
+        if not isinstance(identity, dict) or not {*hash_fields, "space", "silver_as_of", "parent"} <= identity.keys():
+            raise ValueError("Invalid Topic input manifest identity fields")
+        space, parent, cutoff = identity["space"], identity["parent"], identity["silver_as_of"]
+        references = [identity[field] for field in hash_fields]
+        if parent is not None:
+            references.append(parent)
+        if (not isinstance(space, dict) or type(space.get("dimension")) is not int or space != asdict(self.space)
+                or not isinstance(cutoff, str)
+                or not all(isinstance(value, str) and HASH.fullmatch(value) for value in references)):
+            raise ValueError("Invalid Topic input manifest identity")
+        try:
+            utc(cutoff)
+        except (ValueError, OverflowError) as error:
+            raise ValueError("Invalid Topic input manifest Silver cutoff") from error
+        if digest(identity) != generation:
+            raise ValueError("Invalid Topic input manifest identity digest")
+
+        for table, expected in files.items():
             if checksum(folder / f"{table}.jsonl") != expected:
                 raise ValueError("Topic input checksum mismatch")
         members = [json.loads(line) for line in (folder / "members.jsonl").read_bytes().splitlines()]
@@ -142,9 +169,8 @@ class TopicInputs:
             if change.pop("change_id") != digest([generation, change]):
                 raise ValueError("Topic input change ID mismatch")
             delta.append(change)
-        if (digest(members) != manifest["identity"]["members_sha256"]
-                or digest(vectors) != manifest["identity"]["vectors_sha256"]
-                or digest(delta) != manifest["identity"]["changes_sha256"]):
+        if (digest(members) != identity["members_sha256"] or digest(vectors) != identity["vectors_sha256"]
+                or digest(delta) != identity["changes_sha256"]):
             raise ValueError("Topic input rows do not match identity")
         return manifest, members
 
