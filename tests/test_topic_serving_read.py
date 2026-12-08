@@ -11,12 +11,12 @@ def test_same_parent_fallback_and_exact_archive_are_independent(tmp_path):
     repo = TopicServingRepository(tmp_path, FixtureAuthority(tmp_path, identity()))
     head = (tmp_path / "current.json").read_bytes()
 
-    assert repo.open_exact(first["generation"]).overview()["topics"][0]["topic_id"] == "first"
+    assert repo.open_exact(first["generation"], publication=first["publication"]).overview()["topics"][0]["topic_id"] == "first"
     assert repo.open_archive("a" * 64).generation == third["generation"]
     assert (tmp_path / "current.json").read_bytes() == head
 
-    (tmp_path / "generations" / third["generation"] / "manifest.json").write_text("[]")
-    assert repo.open_exact(third["generation"]) is None
+    (tmp_path / "publications" / third["publication"] / "manifest.json").write_text("[]")
+    assert repo.open_exact(third["generation"], publication=third["publication"]) is None
     assert repo.open_active() is None
     prior = repo.open_active(allow_fallback=True)
     assert prior.generation == second["generation"] and prior.fallback
@@ -60,7 +60,7 @@ def test_untrusted_pointer_cannot_select_even_valid_fallback(tmp_path):
     for bad in ('[]', 'null', '{"current":null,"current":0}'):
         path.write_text(bad)
         assert repo.open_active(allow_fallback=True) is None
-        assert repo.open_exact(first["generation"]).generation == first["generation"]
+        assert repo.open_exact(first["generation"], publication=first["publication"]).generation == first["generation"]
 
 
 def test_latest_corruption_does_not_revive_an_older_parent(tmp_path):
@@ -69,12 +69,12 @@ def test_latest_corruption_does_not_revive_an_older_parent(tmp_path):
 
     old = put(tmp_path)
     new = put(tmp_path, "new", parent="b")
-    root = tmp_path / "generations" / new["generation"]
+    root = tmp_path / "publications" / new["publication"]
     (root / "manifest.json").write_text("null")
     authority = FixtureAuthority(tmp_path, identity("b"))
     repo = TopicServingRepository(tmp_path, authority)
     assert repo.open_active(allow_fallback=True) is None
-    assert repo.open_exact(old["generation"]).generation == old["generation"]
+    assert repo.open_exact(old["generation"], publication=old["publication"]).generation == old["generation"]
 
 
 def test_simultaneous_first_read_reuses_one_parsed_table(tmp_path, monkeypatch):

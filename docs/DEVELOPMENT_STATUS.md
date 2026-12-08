@@ -800,3 +800,11 @@ nabi_runtime=/absolute/path/to/navi/.data
 - Mac ARM64 전체 회귀는 Collector·Spark·S01 265개, Backend와 분석·FAISS 78개, AI 25개로 Python 368개가 통과했다. Vue 9개도 통과했다. 최종 실패와 skip은 0건이다. 기존 PySpark UDF 및 OpenTelemetry 경고는 각 1건이다. FAISS·NumPy가 없는 기존 Spark 환경에서도 S01 게시 모듈을 불러올 수 있었다.
 - 소형 합성 Fixture를 새 프로세스 7쌍으로 교대 측정했다. 첫 FAISS 적재·증거 검증 중앙값 21.219→22.040 ms, 캐시 적중 내부 검색 p50/p95 17.920/18.478→18.147/18.640 ms, 프로세스 최대 RSS 중앙값 53.469→54.594 MiB였다. 범위와 포함 비용을 실행 문서에 기록했다. [성능 실측](TOPIC_SERVING.md#f01-물리-벡터-검증)
 - Spark 게시기는 기존 환경에서 논리 모집단과 연결을 검증한다. 실제 FAISS 좌표 검증은 기존 Backend에서 검색을 제공하기 전에 수행하며 Spark 런타임과 F01의 논리·물리 세대, 증거 형식을 보존한다. 커밋 메시지는 `fix(serving): validate physical FAISS vector consistency`다. 손상된 선택 파일의 재게시 복구, `main` 병합 보류 및 기존 P0 판정은 계속 적용된다.
+
+## S01 · 불변 물리 게시물 복구
+
+- 기준 `8176366`, 작업 브랜치 `feat/topic-serving`. 2026-12-09 승인에 따라 기존 논리 `generation`을 보존하고 v2 물리 `publication`을 분리했다. Reader는 기존 Manifest와 포인터를 지원한다. 정확 조회와 진행 중인 요청은 물리 사본을 바꾸지 않는다. 기존 상위 참조, F01 물리 벡터 검증, 단일 작성자 잠금 순서, 확정 지점의 권리 검사와 선택 기능의 부분 제공을 유지한다. [ADR 0009](adr/0009-serving-physical-publications.md) · [저장 계약](../contracts/serving/topic_v1.md#물리-게시물-및-포인터-v2)
+- 기준판은 같은 논리 ID의 손상된 I01 파일에서 `ValueError`를 반환해 새 사본을 만들지 못했다. 수정판의 Mac 실제 Spark 투영은 Active·PIT·Backfill 모두 같은 논리 ID와 다른 물리 ID로 복구했고 재실행에서 이를 재사용했다. 기존 v1 정확 조회와 요청 고정 뷰는 원래 사본의 산업 `corrupt`를 유지했다. 새 요청의 산업과 기존 F01 검색 결과를 확인했다. 세대 공개 또는 포인터 교체 직전 권리 실패, 이전 포인터 보존과 설치만 끝난 사본의 재사용을 합성 회귀로 확인했다. [복구 회귀](../tests/test_topic_serving_recovery.py)
+- Mac ARM64 집중 회귀 133개에 신규 복구 8개가 포함된다. 전체 Python은 Collector·Spark·S01 273개, Backend·분석·FAISS 78개, AI 25개로 합계 376개가 통과했다. Vue 9개도 통과했다. 실패와 skip은 0건이고 기존 PySpark UDF 및 OpenTelemetry 경고 각 1건이 있었다. 기존 Mac 합성 Fixture의 v1 읽기 전용 검증도 통과했다.
+- Mac 합성 JSONL 재생 측정의 모드별 p50은 정상 재사용 76.056–76.712 ms, 손상 사본 확인 0.744–0.796 ms, 복구본 생성·1차 검증 51.398–52.299 ms, 최종 게시 11.934–12.064 ms, 첫 산업 조회 28.441–29.195 ms였다. 기존 재게시 거부 기록은 복구 완료 비용과 구분한다. [단계별 실측과 재현](TOPIC_SERVING.md#손상된-선택-파일의-물리-게시물-복구)
+- 로컬 커밋 메시지는 `fix(serving): separate logical generations and physical publications`다. v2 프로필은 Reader부터 전환한다. v2 운영 검증, 장기 사본 보존·용량 실측 및 A01은 후속이다. `main` 병합 보류와 기존 P0 판정을 유지한다.

@@ -66,6 +66,7 @@ def repository(tmp_path, monkeypatch):
 
     def search(view, space, target, vector, k, *, sources=None, topic_id=None):
         return {"status": "ready", "target": target, "serving_generation": view.generation,
+                "serving_publication": view.publication,
                 "matches": [{"rank": 1, "score": 0.75, "key": ("mock", "mock", "doc"),
                              "reference": deepcopy(documents[0])}]}
 
@@ -185,12 +186,13 @@ def test_final_response_blocks_every_part_on_common_failure(repository, changed)
         parts["industry"] = view.read_part("topic_industry_evidence")
         repository.authority.common_available = True
 
-    assert view.finalize_response(parts) == {"status": "unavailable", "serving_generation": view.generation}
+    assert view.finalize_response(parts) == {"status": "unavailable", "serving_generation": view.generation,
+                                              "serving_publication": view.publication}
 
 
 def test_final_response_requires_same_view_and_keeps_same_parent_pin(repository):
     view = repository.open_active()
-    separately_opened = repository.open_exact(view.generation)
+    separately_opened = repository.open_exact(view.generation, publication=view.publication)
     with pytest.raises(ValueError, match="same Topic Serving view"):
         view.finalize_response({"wrong-view": separately_opened.overview_part()})
 

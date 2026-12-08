@@ -51,7 +51,9 @@ def verify(root, *, run_faults=True):
         view = repository.open_active() if row["active"] else repository.open_archive(row["generation"])
         selection_ms = (perf_counter() - start) * 1000
         assert view is not None and view.generation == expected["generation"]
-        assert repository.open_exact(view.generation).generation == view.generation
+        assert view.publication == expected.get("publication")
+        exact = repository.open_exact(view.generation, publication=view.publication)
+        assert exact is not None and (exact.generation, exact.publication) == (view.generation, view.publication)
         start = perf_counter()
         overview = view.overview()
         first_overview_ms = (perf_counter() - start) * 1000

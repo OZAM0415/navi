@@ -124,3 +124,29 @@ Mac ARM64, macOS 15.3.1, Python 3.12.16, FAISS 1.14.3 및 NumPy 2.5.2에서 같�
 | 프로세스 최대 RSS MiB | 53.469 [51.531–54.313] | 54.594 [53.313–56.250] |
 
 첫 적재는 `Authority.search()`의 파일·증거 확인과 `LoadedGeneration.indexes()`의 FAISS 적재를 포함한다. 수정판에는 물리 좌표 검증도 포함된다. 최대 RSS는 개별 인덱스의 메모리가 아닌 전체 프로세스 측정값이다. 범위가 겹치는 소형 Fixture 결과이며 큰 인덱스의 적재 비용과 동시 처리 성능은 미측정이다. Active·PIT·Backfill 모두 문서·Topic 검색과 출처·Topic 필터의 전체 응답 해시가 기준과 같았다.
+
+## 손상된 선택 파일의 물리 게시물 복구
+
+S01 v2 Writer는 새 사본을 `publications/`에 만들고, 검증된 논리·물리 참조를 v2 `current.json`에 확정한다. 동일 논리 세대의 정상 사본을 먼저 찾는다. 새 Reader는 v1 포인터와 디렉터리도 읽는다. 단일 인자 `open_exact(generation)`은 v1 사본을 계속 가리키고 v2는 `publication` 인자를 함께 사용한다. v2로 전환한 프로필에서 v1 Reader로 되돌리면 활성 조회가 중단된다. 현재 권리와 코어·선택 기능은 각 물리 사본에 대해 검증한다. [저장 계약](../contracts/serving/topic_v1.md#물리-게시물-및-포인터-v2) · [ADR 0009](adr/0009-serving-physical-publications.md)
+
+기준 `8176366`은 Mac 합성 Fixture의 Active·PIT·Backfill에서 I01 간선 파일만 손상되면 동일 원본의 재게시를 체크섬 오류로 중단했다. 수정판은 원래 v1 게시물을 임시 출력에 복사해 세 모드에서 실제 Spark로 재투영했다. 동일 논리 ID로 다른 물리 사본이 생성됐고, 재실행은 그 사본을 재사용했다. 기존 뷰와 v1 정확 조회는 원래 사본에서 산업 `corrupt`를 반환했다. 새 뷰의 산업은 `ready`였으며 문서 검색 순위·점수는 기존과 같았다. 원본 합성 Fixture의 읽기 전용 검증도 통과했다. [집중 회귀](../tests/test_topic_serving_recovery.py)
+
+단계별 비용은 Mac ARM64에서 약 2.34 MiB의 동일 JSONL을 재작성해 측정했다. 모드별로 새 임시 복사본을 만들어 5회 반복한 중앙값이다. Spark 집계와 Fixture 복사 비용은 제외했다. 게시 시간은 최종 권리·Stage 검증, 디렉터리 이동·동기화와 활성 포인터 교체를 포함한다. 최초 조회는 새 Repository에서 게시물 선택과 I01 간선 읽기를 포함한다.
+
+| p50 ms | Active | PIT | Backfill |
+| --- | ---: | ---: | ---: |
+| 정상 재사용 전체 | 76.712 | 76.501 | 76.056 |
+| 손상 사본 확인 | 0.796 | 0.744 | 0.761 |
+| 복구본 JSONL 생성과 1차 검증 | 52.299 | 51.573 | 51.398 |
+| 복구본 게시 | 11.934 | 12.064 | 12.039 |
+| 복구 후 첫 산업 조회 | 28.441 | 29.195 | 29.158 |
+
+기준판의 재게시 거부 p50은 64.0–65.3 ms였다. 기준판은 새 사본 게시와 포인터 확정까지 진행하지 않았다. 물리 사본이 누적되면 디스크 사용량과 후보 탐색 비용이 늘어난다. v2의 대규모 보관 비용과 Linux 운영 환경은 이번에 검증하지 않았다.
+
+```bash
+# 기존 Backend와 Spark 테스트 환경을 사용한다.
+PYTHONPATH="$PWD:$nabi_runtime/spark-dev/.venv/lib/python3.12/site-packages" \
+OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1 \
+  "$nabi_runtime/backend-dev/.venv/bin/python" -B -m benchmarks.topic_serving \
+  <합성-fixture-절대경로> --recovery --repetitions 5
+```

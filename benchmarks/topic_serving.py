@@ -5,12 +5,14 @@ import resource
 import sys
 from contextlib import nullcontext
 from pathlib import Path
+from shutil import copytree
 from statistics import median
 from tempfile import TemporaryDirectory
 from time import perf_counter
+from unittest.mock import patch
 
 from analysis.topic_serving_store import (
-    CORE_KEYS, INDUSTRY_KEYS, binding, candidates, publish, read_manifest, stage_table, verify_table,
+    CORE_KEYS, INDUSTRY_KEYS, binding, candidates, publish, read_manifest, read_table, stage_table, verify_table,
 )
 from api.topic_serving import LoadedGeneration, TopicServingRepository
 from tests.topic_serving_scenario import SPACE, scenarios
@@ -37,7 +39,7 @@ def actual(root, repetitions):
     row, authority = next(scenarios(root))
     repo = TopicServingRepository(root / "serving-out", authority)
     view, startup = timed(repo.open_active)
-    folder, manifest = read_manifest(repo.root, view.generation)
+    folder, manifest = read_manifest(repo.root, view.generation, view.publication)
     parent = authority.parent(row["generation"])[0]
     reference = manifest["identity"]["features"]["search"]["reference"]
     _, search_load = timed(lambda: view._loaded.indexes(authority.search(row["generation"], parent, reference["publication"])))
@@ -56,7 +58,8 @@ def actual(root, repetitions):
         "current_rights_ms": metrics(rights, repetitions), "warm_overview_ms": metrics(view.overview, repetitions),
         "warm_internal_search_ms": metrics(lambda: view.search(SPACE, "documents", vector, 10), repetitions),
         "serialize_overview_ms": metrics(lambda: json.dumps(overview, ensure_ascii=False), repetitions),
-        "archives": len(list((repo.root / "generations").iterdir())),
+        "archives": sum(len(list(path.iterdir())) for path in (repo.root / "generations", repo.root / "publications")
+                        if path.is_dir()),
         "archive_select_ms": metrics(lambda: repo.open_archive(row["generation"]), repetitions),
         "artifact_files": sum(1 for path in folder.iterdir() if path.is_file()),
         "artifact_bytes": sum(path.stat().st_size for path in folder.iterdir() if path.is_file()),
@@ -123,15 +126,78 @@ def archive_scale(count, repetitions):
         return {"archives": count, "repetitions": repetitions,
                 "manifest_enumeration_ms": metrics(lambda: candidates(folder, parent["topic_gold_generation"]), repetitions)}
 
+
+def recovery(root, repetitions):
+    """Compare phases by replaying verified fixture JSONL in isolated publication roots."""
+    from jobs.batch import topic_serving
+
+    serving = json.loads((root / "serving-publications.json").read_bytes())
+    search = json.loads((root / "search-publications.json").read_bytes())
+    measurements = {}
+    for row, authority in scenarios(root):
+        mode = row["namespace"]
+        origin = authority.directory(root / "serving-out")
+        generation, publication = serving[mode]["generation"], serving[mode].get("publication")
+        folder, manifest = read_manifest(origin, generation, publication)
+        tables = {name: read_table(folder, manifest, name) for name in manifest["identity"]["tables"]}
+        kwargs = {"industry_generation": row["industry_generation"], "search_publication": search[mode]}
+        samples = {name: [] for name in (
+            "healthy_reuse", "damaged_check", "recovery_prepare", "recovery_publish", "first_industry_read",
+        )}
+
+        def project(_spark, _authority, stage, *_):
+            return {name: stage_table(stage, name, records) for name, records in tables.items()}, {}
+
+        def republish(output):
+            return topic_serving.publish_read_model(None, authority, output, row["generation"], **kwargs)
+
+        with patch.object(topic_serving, "project", project):
+            for _ in range(repetitions):
+                with TemporaryDirectory(prefix="nabi-serving-recovery-benchmark-") as temporary:
+                    output = Path(temporary) / "serving"
+                    profile = authority.directory(output)
+                    copytree(origin, profile)
+                    reused, elapsed = timed(lambda: republish(output))
+                    assert reused["reused"] and reused["publication"] == publication and not reused["promoted"]
+                    samples["healthy_reuse"].append(elapsed)
+
+                    copied, _ = read_manifest(profile, generation, publication)
+                    damaged = copied / "topic_industry_edges.jsonl"
+                    damaged.write_bytes(damaged.read_bytes() + b"\n")
+                    repaired = republish(output)
+                    assert repaired["generation"] == generation and repaired["publication"] != publication
+                    assert not repaired["reused"] and repaired["promoted"]
+                    samples["damaged_check"].append(repaired["reuse_check_seconds"] * 1000)
+                    samples["recovery_prepare"].append(
+                        (repaired["projection_seconds"] + repaired["staged_verification_seconds"]) * 1000,
+                    )
+                    samples["recovery_publish"].append(repaired["publish_seconds"] * 1000)
+
+                    def first_read():
+                        repo = TopicServingRepository(output, authority)
+                        view = repo.open_active() if row["active"] else repo.open_archive(row["generation"])
+                        assert view.publication == repaired["publication"]
+                        return view.read("topic_industry_edges")
+
+                    response, elapsed = timed(first_read)
+                    assert response["status"] == "ready" and len(response["rows"]) == len(tables["topic_industry_edges"])
+                    samples["first_industry_read"].append(elapsed)
+        measurements[mode] = {f"{name}_p50_ms": round(median(values), 3) for name, values in samples.items()}
+    return {"repetitions": repetitions, "modes": measurements}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("root", type=Path)
     parser.add_argument("--repetitions", type=int, default=20)
     parser.add_argument("--topics", type=int)
     parser.add_argument("--archives", type=int)
+    parser.add_argument("--recovery", action="store_true")
     parser.add_argument("--strategy", choices=("eager", "lazy"), default="lazy")
     args = parser.parse_args()
-    if args.archives is not None:
+    if args.recovery:
+        result = recovery(args.root, args.repetitions)
+    elif args.archives is not None:
         result = archive_scale(args.archives, args.repetitions)
     elif args.topics is not None:
         result = scaled(args.root, args.topics, args.strategy)

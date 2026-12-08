@@ -3,12 +3,15 @@ import fcntl
 import hashlib
 import json
 import os
+import re
 import shutil
 from collections.abc import Callable, Iterable
 from contextlib import AbstractContextManager, nullcontext
+from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from time import perf_counter
+from uuid import uuid4
 
 from analysis.event_catalog import atomic_json, stage_json
 from analysis.events import canonical, digest, utc
@@ -29,11 +32,26 @@ INDUSTRY_KEYS = {name: tuple(key) for name, key in INDUSTRY_PRIMARY_KEYS.items()
 KEYS = CORE_KEYS | INDUSTRY_KEYS
 STATES = frozenset({"ready", "not_ready", "corrupt", "stale_parent", "unavailable"})
 INVALID = (ValueError, TypeError, KeyError, OSError, RecursionError, OverflowError)
-VERSION = 1
+VERSION = 2
+PUBLICATION = re.compile(r"([0-9a-f]{64})-[0-9a-f]{32}")
 
 
 def hash_id(value) -> bool:
     return isinstance(value, str) and HASH.fullmatch(value) is not None
+
+
+@dataclass(frozen=True)
+class PublicationRef:
+    generation: str
+    publication: str | None = None
+
+    def __post_init__(self) -> None:
+        if not hash_id(self.generation):
+            raise ValueError("Invalid Topic Serving generation")
+        if self.publication is not None:
+            match = PUBLICATION.fullmatch(self.publication) if isinstance(self.publication, str) else None
+            if match is None or match[1] != self.generation:
+                raise ValueError("Invalid Topic Serving publication")
 
 
 def local(path: Path, *, directory: bool = False) -> Path:
@@ -149,13 +167,21 @@ def check_files(folder: Path, manifest: dict, names: Iterable[str]) -> None:
             raise ValueError(f"Topic Serving table checksum mismatch: {name}")
 
 
-def read_manifest(root: Path, generation: str) -> tuple[Path, dict]:
-    if not hash_id(generation):
-        raise ValueError("Invalid Topic Serving generation")
-    folder = local(local(local(root, directory=True) / "generations", directory=True) / generation, directory=True)
+def read_manifest(root: Path, generation: str, publication: str | None = None) -> tuple[Path, dict]:
+    """Read one exact publication, using the legacy location when publication is absent."""
+    ref = PublicationRef(generation, publication)
+    fields = {"schema_version", "generation", "identity", "published_at"}
+    if ref.publication is None:
+        layout, name, version = "generations", ref.generation, 1
+    else:
+        layout, name, version = "publications", ref.publication, VERSION
+        fields.add("publication")
+    directory = local(local(root, directory=True) / layout, directory=True)
+    folder = local(directory / name, directory=True)
     manifest = read_object(folder / "manifest.json")
-    if (set(manifest) != {"schema_version", "generation", "identity", "published_at"}
-            or type(manifest["schema_version"]) is not int or manifest["schema_version"] != VERSION
+    if (set(manifest) != fields
+            or type(manifest["schema_version"]) is not int or manifest["schema_version"] != version
+            or manifest.get("publication") != ref.publication
             or not isinstance(manifest["identity"], dict) or manifest["generation"] != generation
             or digest(manifest["identity"]) != generation):
         raise ValueError("Invalid Topic Serving manifest")
@@ -191,36 +217,85 @@ def pointer(root: Path) -> dict | None:
     if not path.exists():
         return None
     value = read_object(path)
-    if (set(value) != {"current", "previous", "parent", "analysis_as_of", "input_as_of"}
-            or not hash_id(value["current"]) or not hash_id(value["parent"])
-            or (value["previous"] is not None and (not hash_id(value["previous"])
-                or value["previous"] == value["current"]))):
+    fields = {"current", "previous", "parent", "analysis_as_of", "input_as_of"}
+    legacy = set(value) == fields
+    if not legacy and (set(value) != fields | {"schema_version"}
+                       or type(value["schema_version"]) is not int or value["schema_version"] != VERSION):
+        raise ValueError("Invalid Topic Serving pointer")
+
+    def reference(encoded) -> PublicationRef:
+        if legacy:
+            return PublicationRef(encoded)
+        if not isinstance(encoded, dict) or set(encoded) != {"generation", "publication"}:
+            raise ValueError("Invalid Topic Serving pointer reference")
+        return PublicationRef(**encoded)
+
+    current = reference(value["current"])
+    previous = reference(value["previous"]) if value["previous"] is not None else None
+    if not hash_id(value["parent"]) or previous == current:
         raise ValueError("Invalid Topic Serving pointer")
     as_of(value)
-    return value
+    return {**value, "current": current, "previous": previous}
 
 
-def candidates(root: Path, parent: str) -> list[str]:
+def ranked_publications(root: Path, parent: str, generation: str | None = None,
+                        *, exclude: PublicationRef | None = None) -> list[tuple[PublicationRef, Path, dict]]:
+    root = local(root, directory=True)
     matches = []
-    for path in local(root / "generations", directory=True).iterdir():
+    for layout in ("generations", "publications"):
         try:
-            _, manifest = read_manifest(root, path.name)
-            pinned = manifest["identity"]["parent"]
-            if pinned["topic_gold_generation"] == parent:
-                matches.append((*as_of(pinned), utc(manifest["published_at"]), path.name))
+            entries = list(local(root / layout, directory=True).iterdir())
         except INVALID:
             continue
-    return [match[-1] for match in sorted(matches, reverse=True)]
+        for entry in entries:
+            try:
+                if layout == "generations":
+                    ref = PublicationRef(entry.name)
+                else:
+                    ref = PublicationRef(entry.name.partition("-")[0], entry.name)
+                if ref == exclude or (generation is not None and ref.generation != generation):
+                    continue
+                folder, manifest = read_manifest(root, ref.generation, ref.publication)
+                pinned = manifest["identity"]["parent"]
+                if pinned["topic_gold_generation"] == parent:
+                    order = (*as_of(pinned), utc(manifest["published_at"]), ref.generation, ref.publication or "")
+                    matches.append((order, ref, folder, manifest))
+            except INVALID:
+                continue
+    matches.sort(key=lambda entry: entry[0], reverse=True)
+    return [(ref, folder, manifest) for _, ref, folder, manifest in matches]
 
 
-def preserved_previous(root: Path, head: dict | None, parent: str, generation: str) -> str | None:
+def candidates(root: Path, parent: str) -> list[PublicationRef]:
+    return [ref for ref, _, _ in ranked_publications(root, parent)]
+
+
+def reusable_publication(root: Path, head: dict | None, parent: str, generation: str) -> PublicationRef | None:
+    current = head["current"] if head is not None else None
+    if current is not None and current.generation == generation:
+        try:
+            folder, manifest = read_manifest(root, current.generation, current.publication)
+            check_files(folder, manifest, manifest["identity"]["tables"])
+            return current
+        except INVALID:
+            pass
+    for ref, folder, manifest in ranked_publications(root, parent, generation, exclude=current):
+        try:
+            check_files(folder, manifest, manifest["identity"]["tables"])
+            return ref
+        except INVALID:
+            continue
+    return None
+
+
+def preserved_previous(root: Path, head: dict | None, parent: str, current: PublicationRef) -> PublicationRef | None:
     if head is None or head["parent"] != parent:
         return None
     for candidate in (head["current"], head["previous"]):
-        if candidate is None or candidate == generation:
+        if candidate is None or candidate == current:
             continue
         try:
-            folder, prior = read_manifest(root, candidate)
+            folder, prior = read_manifest(root, candidate.generation, candidate.publication)
             if prior["identity"]["parent"]["topic_gold_generation"] == parent:
                 check_files(folder, prior, CORE_KEYS)
                 return candidate
@@ -233,8 +308,7 @@ def publish(root: Path, parent: dict, features: dict, write,
             guard: Callable[[dict], AbstractContextManager[Callable[[], None] | None]]) -> dict:
     names = tables_for(features)
     private_directory(root)
-    generations = root / "generations"
-    private_directory(generations)
+    publications = root / "publications"
     with (root / ".writer.lock").open("a") as writer:
         fcntl.flock(writer.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
         head = pointer(root)
@@ -249,24 +323,30 @@ def publish(root: Path, parent: dict, features: dict, write,
             tables = {name: verify_table(stage, name, proof) for name, proof in expected.items()}
             identity = {"parent": parent, "features": features, "tables": tables}
             generation = digest(identity)
-            final = generations / generation
-            reused = final.exists()
-            if reused:
-                folder, manifest = read_manifest(root, generation)
-                check_files(folder, manifest, names)
-            else:
+            staged_verification_seconds = perf_counter() - started
+            parent_id = parent["topic_gold_generation"]
+            reuse_started = perf_counter()
+            current = reusable_publication(root, head, parent_id, generation)
+            reuse_check_seconds = perf_counter() - reuse_started
+            reused = current is not None
+            if current is None:
+                publication = f"{generation}-{uuid4().hex}"
+                current = PublicationRef(generation, publication)
+                private_directory(publications)
+                final = publications / publication
+                if os.path.lexists(final):
+                    raise FileExistsError("Topic Serving publication already exists")
                 staged_manifest = {
-                    "schema_version": VERSION, "generation": generation, "identity": identity,
+                    "schema_version": VERSION, "generation": generation, "publication": publication, "identity": identity,
                     "published_at": datetime.now(UTC).isoformat(),
                 }
                 atomic_json(stage / "manifest.json", staged_manifest)
                 fsync_directory(stage)
-            parent_id = parent["topic_gold_generation"]
-            previous = preserved_previous(root, head, parent_id, generation)
             promote = head is None or (
-                head["current"] != generation
+                head["current"] != current
                 and (head["parent"] == parent_id or as_of(parent) >= as_of(head))
             )
+            previous = preserved_previous(root, head, parent_id, current) if promote else None
             verification_seconds = perf_counter() - started
             started = perf_counter()
             pointer_path = root / "current.json"
@@ -274,7 +354,8 @@ def publish(root: Path, parent: dict, features: dict, write,
             if promote:
                 analysis, captured = as_of(parent)
                 pointer_stage = stage_json(pointer_path, {
-                    "current": generation, "previous": previous, "parent": parent_id,
+                    "schema_version": VERSION, "current": asdict(current),
+                    "previous": asdict(previous) if previous is not None else None, "parent": parent_id,
                     "analysis_as_of": analysis, "input_as_of": captured,
                 })
             with guard(identity) as check_time:
@@ -286,7 +367,7 @@ def publish(root: Path, parent: dict, features: dict, write,
                         if check_time is not None:
                             check_time()
                         os.rename(stage, final)
-                        fsync_directory(generations)
+                        fsync_directory(publications)
                         fsync_directory(stage.parent)
                     if staged_pointer is not None:
                         if check_time is not None:
@@ -294,10 +375,11 @@ def publish(root: Path, parent: dict, features: dict, write,
                         os.replace(staged_pointer, pointer_path)
                     elif reused and check_time is not None:
                         check_time()
-                if promote:
+                if promote or not reused:
                     fsync_directory(root)
-            return {"generation": generation, "reused": reused, "promoted": promote,
+            return {"generation": generation, "publication": current.publication, "reused": reused, "promoted": promote,
                     "projection_seconds": projection_seconds, "verification_seconds": verification_seconds,
+                    "staged_verification_seconds": staged_verification_seconds, "reuse_check_seconds": reuse_check_seconds,
                     "publish_seconds": perf_counter() - started}
         finally:
             if stage.exists():

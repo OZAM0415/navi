@@ -14,7 +14,7 @@ from analysis.topic_serving_inputs import (
     validate_search_rights, verify_physical_vectors,
 )
 from analysis.topic_serving_store import (
-    CORE_KEYS, INDUSTRY_KEYS, INVALID, as_of, binding, candidates, check_files, hash_id,
+    CORE_KEYS, INDUSTRY_KEYS, INVALID, PublicationRef, as_of, binding, candidates, check_files, hash_id,
     pointer, read_manifest, read_table,
 )
 
@@ -105,17 +105,18 @@ class TopicServingPart:
 
 
 class TopicServingRepository:
-    """Keeps the most recent parsed generation and any generations pinned by requests."""
+    """Keeps the most recent parsed publication and any publications pinned by requests."""
 
     def __init__(self, root: Path, authority: Authority):
         self.authority = authority
         self.root = authority.directory(root)
         self._lock = RLock()
-        self._loaded = WeakValueDictionary()
+        self._loaded: WeakValueDictionary[PublicationRef, LoadedGeneration] = WeakValueDictionary()
         self._recent = None
 
-    def _open(self, generation, selection, *, parent_id=None, active=False, fallback=False, expected_order=None):
-        folder, manifest = read_manifest(self.root, generation)
+    def _open(self, candidate: PublicationRef, selection: str, *, parent_id=None, active=False,
+              fallback=False, expected_order=None):
+        folder, manifest = read_manifest(self.root, candidate.generation, publication=candidate.publication)
         reference = manifest["identity"]["parent"]
         if parent_id is not None and reference["topic_gold_generation"] != parent_id:
             raise ValueError("Serving candidate has a different G01")
@@ -130,12 +131,12 @@ class TopicServingRepository:
             pass
         check_files(folder, manifest, CORE_KEYS)
         with self._lock:
-            loaded = self._loaded.get(generation)
-            if loaded is None or manifest != loaded.manifest:
+            loaded = self._loaded.get(candidate)
+            if loaded is None or folder != loaded.folder or manifest != loaded.manifest:
                 loaded = LoadedGeneration(folder, manifest)
                 loaded.rows("topics")
                 loaded.rows("topic_latest_windows")
-                self._loaded[generation] = loaded
+                self._loaded[candidate] = loaded
             self._recent = loaded
         return TopicServingView(self.authority, loaded, selection, fallback, active)
 
@@ -147,19 +148,19 @@ class TopicServingRepository:
                 return None
         except INVALID:
             return None
-        for fallback, generation in enumerate((selection["current"], selection["previous"])):
-            if generation is None or (fallback and not allow_fallback):
+        for fallback, publication in enumerate((selection["current"], selection["previous"])):
+            if publication is None or (fallback and not allow_fallback):
                 continue
             try:
-                return self._open(generation, "active", parent_id=parent, active=True,
+                return self._open(publication, "active", parent_id=parent, active=True,
                                   fallback=bool(fallback), expected_order=as_of(selection))
             except INVALID:
                 continue
         return None
 
-    def open_exact(self, generation: str):
+    def open_exact(self, generation: str, *, publication: str | None = None):
         try:
-            return self._open(generation, "exact")
+            return self._open(PublicationRef(generation, publication), "exact")
         except INVALID:
             return None
 
@@ -167,12 +168,12 @@ class TopicServingRepository:
         if not hash_id(parent_id):
             return None
         try:
-            names = candidates(self.root, parent_id)
+            publications = candidates(self.root, parent_id)
         except INVALID:
             return None
-        for offset, generation in enumerate(names):
+        for offset, publication in enumerate(publications):
             try:
-                return self._open(generation, "archive", parent_id=parent_id, fallback=offset > 0)
+                return self._open(publication, "archive", parent_id=parent_id, fallback=offset > 0)
             except INVALID:
                 continue
         return None
@@ -187,8 +188,12 @@ class TopicServingView:
     active: bool
 
     @property
-    def generation(self):
+    def generation(self) -> str:
         return self._loaded.manifest["generation"]
+
+    @property
+    def publication(self) -> str | None:
+        return self._loaded.manifest.get("publication")
 
     @property
     def _identity(self):
@@ -202,10 +207,19 @@ class TopicServingView:
         parent, binding_ = self.authority.parent(self._parent_id)
         if digest(binding_) != digest(self._identity["parent"]):
             raise ValueError("Pinned Serving view no longer has its exact G01 binding")
-        manifest = read_manifest(self._loaded.folder.parent.parent, self.generation)[1]
-        if manifest != self._loaded.manifest:
+        folder, manifest = read_manifest(self._loaded.folder.parent.parent, self.generation,
+                                         publication=self.publication)
+        if folder != self._loaded.folder or manifest != self._loaded.manifest:
             raise ValueError("Pinned Serving Manifest changed")
         return parent, self.authority.pinned(parent)[1]
+
+    def _response(self, status: str, **fields: object) -> dict:
+        response: dict[str, object] = {"status": status, "serving_generation": self.generation}
+        publication = self.publication
+        if publication is not None:
+            response["serving_publication"] = publication
+        response.update(fields)
+        return response
 
     def _feature(self, name, parent):
         feature = self._identity["features"][name]
@@ -269,7 +283,7 @@ class TopicServingView:
                         final["search"] = state, None
                 return finish({key: state for key, (state, _) in final.items()}, rights)
         except READ_INVALID:
-            return {"status": "unavailable", "serving_generation": self.generation}
+            return self._response("unavailable")
 
     def overview(self):
         return self._overview(("industry", "search"))
@@ -282,13 +296,15 @@ class TopicServingView:
             parent = self._identity["parent"]
 
             def result(states, _):
-                return deepcopy({"status": "ready", "serving_generation": self.generation,
-                                 "selection": self.selection, "fallback": self.fallback,
-                                 "parent": parent, "freshness": {"input_as_of": parent["input_as_of"],
-                                                                 "analysis_as_of": parent["analysis_as_of"],
-                                                                 "published_at": self._loaded.manifest["published_at"]},
-                                 "features": {name: {**status, "reason": REASONS[status["state"]]}
-                                              for name, status in states.items()}, "topics": topics})
+                return deepcopy(self._response(
+                    "ready", selection=self.selection, fallback=self.fallback, parent=parent,
+                    freshness={
+                        "input_as_of": parent["input_as_of"], "analysis_as_of": parent["analysis_as_of"],
+                        "published_at": self._loaded.manifest["published_at"],
+                    },
+                    features={name: {**status, "reason": REASONS[status["state"]]} for name, status in states.items()},
+                    topics=topics,
+                ))
 
             return result
 
@@ -300,10 +316,7 @@ class TopicServingView:
             raise ValueError("Unknown Topic Serving feature")
 
         def materialize(_):
-            return lambda states, _: {
-                "status": states[feature]["state"] if feature is not None else "ready",
-                "serving_generation": self.generation,
-            }
+            return lambda states, _: self._response(states[feature]["state"] if feature is not None else "ready")
 
         return self._request((feature,) if feature is not None else (), materialize)
 
@@ -337,7 +350,7 @@ class TopicServingView:
             if state == "ready":
                 continue
             if part._feature is None:
-                return {"status": "unavailable", "serving_generation": self.generation}
+                return self._response("unavailable")
             unavailable.setdefault(part._feature, state)
 
         def materialize(_):
@@ -354,8 +367,7 @@ class TopicServingView:
                     if feature is None or statuses[feature] == "ready":
                         _restrict_response_display(value, rights, now)
                         eligible[name] = value
-                return {"status": "ready", "serving_generation": self.generation,
-                        "features": statuses, "parts": eligible}
+                return self._response("ready", features=statuses, parts=eligible)
 
             return result
 
@@ -371,7 +383,7 @@ class TopicServingView:
 
             def result(states, rights):
                 state = states["industry"]["state"] if states else "ready"
-                output = {"status": state, "serving_generation": self.generation, "table": table}
+                output = self._response(state, table=table)
                 if state != "ready":
                     return output
                 now = datetime.now(UTC)
@@ -416,7 +428,7 @@ class TopicServingView:
 
             def result(states, rights):
                 feature = states["search"]
-                response = {"status": feature["state"], "serving_generation": self.generation, "target": target}
+                response = self._response(feature["state"], target=target)
                 if feature["state"] != "ready":
                     return response
                 now = datetime.now(UTC)

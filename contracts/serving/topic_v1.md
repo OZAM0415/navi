@@ -28,7 +28,14 @@ G01과 I01의 컬럼과 값은 각 원본 계약을 따른다. JSON의 숫자, �
 
 ## 게시와 검증
 
-`v1/<dataset>/<active|pit|backfill>/<g01_settings_id>/generations/<generation>/` 아래에 논리 테이블별 JSONL과 Manifest를 저장한다. 같은 경로 범위의 `current.json`에 현재와 이전 세대 및 입력 Freshness 비교용 기준을 기록한다. 세대 ID는 공통 입력 참조, 선택 기능의 정확한 참조와 상태 및 테이블 증거의 결정적 SHA-256이다. 게시 시각은 세대 ID의 입력에서 제외한다.
+프로필 경로는 `v1/<dataset>/<active|pit|backfill>/<g01_settings_id>/`다. 논리 세대 ID `generation`은 공통 입력 참조, 선택 기능의 정확한 참조와 상태 및 테이블 증거의 결정적 SHA-256이다. 게시 시각과 물리 게시물 ID는 이 해시의 입력에서 제외한다. JSONL과 상위 G01·I01·F01 참조의 의미를 유지한다.
+
+### 물리 게시물 및 포인터 v2
+
+- v1 Manifest는 `generations/<generation>/`의 기존 형식으로 읽는다. 새 v2 Manifest는 `publications/<publication>/`에 저장하고 기존 `generation`, `identity`, `published_at`에 `publication`을 추가한다. `schema_version`은 정수 `2`다. `publication`은 `<generation>-<32자리 소문자 16진수>`이며 디렉터리 이름과 일치해야 한다. 같은 논리 해시의 복구본은 새 물리 ID를 받는다.
+- v1 `current.json`의 `current`와 `previous`는 기존 64자리 해시다. v2 `current.json`은 정수 `schema_version: 2`, `current`, `previous`, `parent`, `analysis_as_of`, `input_as_of`를 가진다. 두 참조의 형식은 `{"generation": "<논리 해시>", "publication": "<물리 ID>"}`다. `publication: null`은 v1 경로를 가리키며, `previous: null`은 이전 참조가 없음을 뜻한다. 같은 논리 해시의 서로 다른 물리 참조를 현재와 이전으로 함께 둘 수 있다.
+- 새 Reader는 두 형식을 읽는다. `open_exact(generation)`은 기존 v1 위치만 연다. v2 정확 조회는 `open_exact(generation, publication=publication)`을 사용한다. 양쪽 모두 다른 사본으로 대체하지 않는다. 기존 Reader는 v2 포인터와 v2 물리 디렉터리를 읽을 수 없다. Reader를 먼저 전환하고 같은 프로필에 v2 Writer만 실행한다. 정상 v1 헤드를 그대로 재사용할 때는 포인터를 다시 쓰지 않는다.
+- Writer는 같은 논리 세대에서 선언된 모든 테이블을 검증할 수 있는 게시물을 재사용하며 현재 참조가 적격이면 우선한다. 손상된 게시물의 바이트는 보존한다. 재사용할 수 있는 게시물이 없으면 검증된 Stage를 별도 물리 디렉터리에 설치한다. 현재 및 이전 참조는 동일 G01 코어 검사를 거친 기존 우선순위를 적용한다.
 
 공통 입력 바인딩은 G01 Generation, Manifest와 capture 해시, 설정, Catalog, Topic Input, Silver 배치, Coverage, 고정 Rights, Topic Policy, Embedding Space, 분석 모드 및 두 기준 시각을 포함한다. I01은 정확한 Generation, 프로필과 검증된 자산 캡처에 연결한다. F01은 논리 세대 및 실제 물리 게시물, 물리 Manifest가 가리키는 원본 스냅샷과 해당 Parquet 검증 증거에 연결한다. FAISS 파일과 벡터는 원본에 둔다. 동일 논리 인덱스가 재사용되더라도 증거는 그 물리 게시물의 원본이어야 한다. 스냅샷 이동 시 전용 형제 경로 `.topic-search-snapshots/verified-parquet/`의 정확한 증거와 입력을 함께 보존한다. 로컬 작성자와 파일 권한을 신뢰한다.
 
@@ -44,11 +51,11 @@ Spark는 고정 입력에서 기대 행의 키와 내용에 대한 증거를 만
 
 Spark 게시 단계는 F01의 정확한 연결과 논리 모집단 증거를 검증한다. Backend는 검색 기능을 처음 `ready`로 제공할 때 해당 원본 교환본에서 Topic Centroid와 문서 벡터를 읽고, F01과 같은 L2 정규화·float32 변환 결과를 실제 FAISS 좌표와 대조한다. 각 좌표가 공유하는 모든 논리 키가 그 좌표와 일치해야 한다. 검증 결과는 정확한 물리 게시물 Manifest, 원본 스냅샷 및 증거에 묶어 메모리에 보관한다. 현재 권리·파일·참조 검증은 계속 수행한다. 벡터 불일치는 검색의 `corrupt` 상태로 처리하고 코어와 산업 기능은 독립적으로 검증한다.
 
-활성 조회는 언제나 **현재 활성 G01**의 Serving만 선택한다. 명시적으로 fallback을 허용한 경우 동일 활성 G01의 적격 이전 Serving을 선택할 수 있다. 정확한 세대 조회는 포인터와 무관하며 대체 결과를 반환하지 않는다. 보관 조회는 G01과 범위를 고정하고 적격 후보를 입력 시각, 게시 시각 및 세대 ID의 결정적인 내림차순으로 확인한다. 보관 및 정확 조회는 포인터를 변경하지 않는다. PIT는 입력 가용성을 의미하며 과거 Serving이 이미 게시됐다는 의미로 사용하지 않는다.
+Active 조회는 **현재 활성 G01**의 포인터가 지정한 정확 참조만 연다. 명시적으로 fallback을 허용한 경우 같은 G01의 `previous`를 검사한다. 코어가 적격이고 선택 기능만 손상된 게시물은 부분 제공한다. PIT·Backfill 보관 조회는 각각의 프로필과 지정 G01 안에서 v1·v2 물리 후보를 조사한다. 분석 시각, 입력 시각, 게시 시각, 논리 ID 및 물리 ID 내림차순으로 검사한다. 기존 v1 물리 ID 정렬값은 빈 문자열이다. 보관 및 정확 조회는 포인터와 독립이며 쓰기 동작이 없다. PIT는 입력 가용성을 의미한다.
 
 ## A01 전달
 
-내부 읽기 뷰는 Serving 세대, Dataset, 모드, 두 기준 시각, 선택 및 복구 상태, 정확한 상위 세대와 기능별 제한 상태를 제공한다. 활성 요청은 시작에서 뷰를 고정하고 반환 직전 현재 적격성을 다시 확인한다. 요청 도중 G01이 바뀌면 실패한다. 같은 G01의 다른 Serving 게시가 끼어들어도 기존 요청은 같은 뷰를 유지한다. 시계열·그래프·검색 인덱스는 지연 적재한다. 검색 결과는 F01의 순위와 점수를 유지하고 표시 허용 필드만 붙인다.
+내부 읽기 뷰는 Serving 논리 세대와 정확한 물리 게시물, Dataset, 모드, 두 기준 시각, 선택 및 복구 상태, 정확한 상위 세대와 기능별 제한 상태를 제공한다. v2 응답은 `serving_generation`과 `serving_publication`을 함께 반환한다. 요청은 처음 선택한 물리 디렉터리와 Manifest를 고정하고 반환 직전 현재 적격성을 다시 확인한다. 요청 도중 활성 G01이 바뀌면 실패한다. 같은 논리 세대가 복구되더라도 기존 요청은 원래 물리 게시물의 검증 결과를 사용한다. 시계열·그래프·검색 인덱스는 지연 적재한다. 검색 결과는 F01의 순위와 점수를 유지하고 표시 허용 필드만 붙인다.
 
 I01의 근거 문서 식별자는 현재 표시 허용을 확인하고 내부 임베딩 및 판정 참조는 비공개로 둔다.
 
@@ -60,6 +67,6 @@ A01의 조합 응답은 고정 뷰 하나에서 읽고, 최종 반환 전에 실
 
 1. 요청을 시작할 때 `TopicServingView` 하나를 연다. 같은 뷰의 `overview_part()`, `read_part()`, `search_part()`로 필요한 결과를 캡처한다. `overview_part()`는 공통 코어 결과를 캡처한다.
 2. 실제 응답에 사용하는 조각만 이름과 함께 `view.finalize_response(parts)`에 전달한다. 별도로 연 뷰의 조각은 세대 ID가 같아도 거부한다. 이 검증은 새 Serving을 열거나 fallback을 선택하지 않는다.
-3. 반환값의 `status`가 `ready`이면 `parts`에 남은 조각으로만 최종 응답을 조합한다. `features`는 포함을 요청한 선택 기능의 최종 상태를 담는다. 선택 기능이 부적격하면 해당 기능의 조각을 모두 제외한다. 적격 기능의 빈 결과는 빈 목록으로 남긴다. 공통 검증에 실패하면 `unavailable`과 고정 Serving 세대만 반환한다.
+3. 반환값의 `status`가 `ready`이면 `parts`에 남은 조각으로만 최종 응답을 조합한다. `features`는 포함을 요청한 선택 기능의 최종 상태를 담는다. 선택 기능이 부적격하면 해당 기능의 조각을 모두 제외한다. 적격 기능의 빈 결과는 빈 목록으로 남긴다. 공통 검증에 실패하면 `unavailable`과 고정 Serving 논리 세대를 반환하고, v2에서는 고정 물리 게시물도 함께 반환한다.
 
 최종 권리 가드 안에서 한 시각을 기준으로 캡처된 정확한 문서·리비전을 판정한다. 문서와 문서 검색의 제목·URL은 `persist_metadata`와 `display_evidence`를 필드별로 확인하고 제한된 값을 `null`로 보낸다. I01 근거 행과 S01 Topic–Event의 중첩 근거는 `source`, `doc_id`, `revision_id`를 함께 표시할 수 있을 때만 남긴다. 문서 조회 키, Topic–Event 연결과 검색 점수·순위는 유지한다. 이전 읽기에서 이미 제거된 값과 근거는 되살리지 않는다. 공통 가드가 실행되는 동안 권리 유효 시각 경계를 넘으면 기존 규칙대로 응답 전체가 `unavailable`이다. `validate_current()`는 공통 또는 개별 기능의 상태 확인에 사용한다. [실행 예](../../docs/TOPIC_SERVING.md#a01-응답-검증-실습)

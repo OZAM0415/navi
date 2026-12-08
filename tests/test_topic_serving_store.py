@@ -5,7 +5,7 @@ from types import SimpleNamespace
 import pytest
 
 from analysis.topic_serving_store import (
-    CORE_KEYS, binding, publish, read_manifest, read_table, stage_table,
+    CORE_KEYS, PublicationRef, binding, publish, read_manifest, read_table, stage_table,
 )
 
 
@@ -35,7 +35,8 @@ def test_immutable_publish_and_reuse(tmp_path):
     first = put(tmp_path)
     second = put(tmp_path)
     assert first["generation"] == second["generation"] and second["reused"]
-    path, manifest = read_manifest(tmp_path, first["generation"])
+    assert first["publication"] == second["publication"]
+    path, manifest = read_manifest(tmp_path, first["generation"], first["publication"])
     assert read_table(path, manifest, "topics") == payload()["topics"]
 
 
@@ -53,18 +54,18 @@ def test_changed_or_omitted_staged_logical_rows_cannot_advance_pointer(tmp_path)
             "industry": binding("not_ready"), "search": binding("not_ready"),
         }, drop, lambda _: nullcontext())
     assert (tmp_path / "current.json").read_bytes() == before
-    assert read_manifest(tmp_path, first["generation"])
+    assert read_manifest(tmp_path, first["generation"], first["publication"])
 
 
-@pytest.mark.parametrize("version", [True, 1.0, "1"])
+@pytest.mark.parametrize("version", [True, 2.0, "2"])
 def test_manifest_version_requires_an_integer(tmp_path, version):
     import json
     first = put(tmp_path)
-    path = tmp_path / "generations" / first["generation"] / "manifest.json"
+    path = tmp_path / "publications" / first["publication"] / "manifest.json"
     value = json.loads(path.read_bytes())
     path.write_text(json.dumps({**value, "schema_version": version}))
     with pytest.raises(ValueError, match="manifest"):
-        read_manifest(tmp_path, first["generation"])
+        read_manifest(tmp_path, first["generation"], first["publication"])
 
 
 
@@ -88,7 +89,9 @@ def test_staging_mutation_at_guard_cannot_publish(tmp_path):
     with pytest.raises(ValueError, match="checksum"):
         put(tmp_path, "new", guard=mutate)
     import json
-    assert json.loads((tmp_path / "current.json").read_bytes())["current"] == previous["generation"]
+    assert json.loads((tmp_path / "current.json").read_bytes())["current"] == {
+        key: previous[key] for key in ("generation", "publication")
+    }
 
 
 def test_conflicting_writer_does_not_start_projection(tmp_path):
@@ -210,7 +213,7 @@ def test_publication_rights_expiry_respects_commit_point(tmp_path, monkeypatch, 
                          inputs.source.rights.path.with_name(".rights.json.lock")):
                 with lock.open("rb") as handle, pytest.raises(BlockingIOError):
                     fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-        if ((boundary in ("generation-sync", "archive-sync") and path == root / "generations")
+        if ((boundary in ("generation-sync", "archive-sync") and path == root / "publications")
                 or (boundary == "pointer-sync" and path == root)):
             clock.now_at = clock.expiry
 
@@ -227,29 +230,33 @@ def test_publication_rights_expiry_respects_commit_point(tmp_path, monkeypatch, 
             publish_read_model(None, authority, root, "a" * 64)
         assert (root / "current.json").read_bytes() == before
         if boundary == "pointer-preparation":
-            assert {path.name for path in (root / "generations").iterdir()} == {previous["generation"]}
+            assert {path.name for path in (root / "publications").iterdir()} == {previous["publication"]}
         else:
-            installed, = {path.name for path in (root / "generations").iterdir()} - {previous["generation"]}
-            assert TopicServingRepository(root, authority).open_exact(installed) is None
+            installed, = {path.name for path in (root / "publications").iterdir()} - {previous["publication"]}
+            installed_generation = installed.split("-")[0]
+            assert TopicServingRepository(root, authority).open_exact(installed_generation, publication=installed) is None
     else:
         result = publish_read_model(None, authority, root, "a" * 64)
         assert not result["reused"]
         assert result["promoted"] == (boundary == "pointer-sync")
         if result["promoted"]:
-            assert store.pointer(root)["current"] == result["generation"]
-            assert store.pointer(root)["previous"] == previous["generation"]
+            assert store.pointer(root)["current"] == PublicationRef(result["generation"], result["publication"])
+            assert store.pointer(root)["previous"] == PublicationRef(previous["generation"], previous["publication"])
         else:
             assert (root / "current.json").read_bytes() == before
-        assert read_manifest(root, result["generation"])
-        assert TopicServingRepository(root, authority).open_exact(result["generation"]) is None
+        assert read_manifest(root, result["generation"], result["publication"])
+        assert TopicServingRepository(root, authority).open_exact(
+            result["generation"], publication=result["publication"],
+        ) is None
     assert authority.inputs.source.rights.load().generation == rights_generation
     if boundary == "generation-sync":
         rights = authority.inputs.source.rights
         renewed = [{**rule, "expires_at": None} for rule in rights.load().policies]
         rights.replace({"schema_version": 1, "policies": renewed})
         result = publish_read_model(None, authority, root, "a" * 64)
-        assert result["generation"] == installed and result["reused"] and result["promoted"]
-        assert store.pointer(root)["current"] == installed
+        assert (result["generation"], result["publication"]) == (installed_generation, installed)
+        assert result["reused"] and result["promoted"]
+        assert store.pointer(root)["current"] == PublicationRef(installed_generation, installed)
 
 
 def test_serving_read_still_checks_expiry_on_guard_exit(publication_clock):
