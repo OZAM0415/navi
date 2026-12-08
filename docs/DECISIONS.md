@@ -46,3 +46,7 @@ ADR 신규 기록 예시: `docs/adr/0001-<slug>.md`: 상태/날짜, 관련 D ID,
 ## Topic 산업 매핑 세부 결정
 
 개발자가 승인한 I01-D01~D04는 [ADR 0006](adr/0006-topic-industry-mapping.md)과 [Topic 산업 매핑 v1](../contracts/industry/topic_mapping_v1.md)에 기록한다.
+
+## Topic 검색 세부 결정
+
+개발자가 승인한 F01-D01~D04는 [ADR 0007](adr/0007-topic-faiss-search.md)과 [Topic FAISS v1](../contracts/search/topic_faiss_v1.md)에 기록한다.
