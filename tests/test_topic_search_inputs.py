@@ -49,3 +49,16 @@ def test_expiration_changes_search_decision_under_same_policy_hash():
     ref = {"dataset": "mock", "source": "mock", "doc_id": "A", "revision_id": "r1"}
     assert search_allowed(rules, ref, datetime(2026, 1, 1, 12, tzinfo=UTC))
     assert not search_allowed(rules, ref, AT)
+
+
+@pytest.mark.parametrize("version", [True, 1.0])
+def test_profile_capture_rejects_equivalent_noninteger_version(tmp_path, version):
+    import json
+
+    path = profile_capture(tmp_path)
+    value = json.loads(path.read_bytes())
+    value["record"]["profile"]["contract_version"] = version
+    value["sha256"] = digest(value["record"])
+    path.write_text(json.dumps(value))
+    with pytest.raises(ValueError, match="profile"):
+        verify_profile_capture(path)

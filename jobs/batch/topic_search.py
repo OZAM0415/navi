@@ -41,7 +41,7 @@ def candidate_guard(scope: Scope, parent: dict, *, require_head: bool) -> Guard:
 
     @contextmanager
     def guard(identity, capture, indexes):
-        if scope.bindings(parent, capture) != identity["bindings"]:
+        if digest(scope.bindings(parent, capture)) != digest(identity["bindings"]):
             raise ValueError("Search capture or exact G01 references do not match")
         doc_refs = [ref for group in indexes.documents for ref in group]
         for ref in doc_refs:
@@ -84,7 +84,7 @@ def isolated_root(root: Path, scope: Scope, snapshot: Path) -> Path:
 def build(scope: Scope, snapshot: Path, root: Path) -> dict:
     parent = scope.parent()
     source = read_snapshot(snapshot)
-    if source["bindings"] != scope.bindings(parent, source["capture"]):
+    if digest(source["bindings"]) != digest(scope.bindings(parent, source["capture"])):
         raise ValueError("Spark search snapshot binds different G01 inputs")
     output = scope.output_profile(isolated_root(root, scope, snapshot), parent)
     return publish(output, source["bindings"], source["capture"], load_indexes(snapshot, source), digest(source),

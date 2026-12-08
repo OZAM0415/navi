@@ -53,7 +53,7 @@ def verify_profile_capture(path: Path, *, pit_at: datetime | None = None) -> dic
 
 
 def verify_profile_record(record: dict, *, pit_at: datetime | None = None) -> None:
-    if (set(record) != {"profile", "available_at"} or record["profile"] != PROFILE
+    if (set(record) != {"profile", "available_at"} or digest(record["profile"]) != PROFILE_ID
             or instant(record["available_at"]) > datetime.now(UTC)):
         raise ValueError("Invalid Topic search profile capture")
     if pit_at is not None and instant(record["available_at"]) > pit_at:

@@ -58,7 +58,8 @@ def read_manifest(folder: Path, name: str) -> dict:
     files = manifest["files"]
     if (not isinstance(files, dict) or set(files) != PAYLOADS
             or any(not isinstance(value, str) or not HASH.fullmatch(value) for value in files.values())
-            or manifest["schema_version"] != 1 or name != manifest["publication"] or
+            or type(manifest.get("schema_version")) is not int or manifest["schema_version"] != 1
+            or name != manifest["publication"] or
             manifest["generation"] != name.split("-")[0] or digest(manifest["identity"]) != manifest["generation"]
             or not HASH.fullmatch(manifest["snapshot_sha256"])
             or {path.name for path in folder.iterdir()} != PAYLOADS | {"manifest.json"}):

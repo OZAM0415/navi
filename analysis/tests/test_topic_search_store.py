@@ -218,3 +218,25 @@ def test_cached_search_checks_expiry_for_a_nonrepresentative_contributor(tmp_pat
     reader = topic_search.SearchReader(selection, topic_search.candidate_guard(scope, parent, require_head=True))
     assert reader.search(SPACE, "topics", vector([1, 0]), 2)["status"] == "ready"
     assert reader.search(SPACE, "topics", vector([1, 0]), 2)["status"] == "unavailable"
+
+
+@pytest.mark.parametrize("version", [True, False, 1.0, "1", None, "missing", 2])
+def test_manifest_version_is_strict_and_candidate_local(tmp_path, version):
+    import json
+
+    root = tmp_path / "history"
+    prior, current = build(root), build(root, 2)
+    path = root / "publications" / current["publication"] / "manifest.json"
+    manifest = json.loads(path.read_bytes())
+    if version == "missing":
+        manifest.pop("schema_version")
+    else:
+        manifest["schema_version"] = version
+    path.write_text(json.dumps(manifest))
+    assert select(root, PARENT, allowed, publication=current["publication"]) is None
+    assert select(root, PARENT, allowed, generation=current["generation"]) is None
+    fallback = select(root, PARENT, allowed, active=True)
+    assert fallback.publication == prior["publication"] and fallback.fallback
+    assert select(root, PARENT, allowed).publication == prior["publication"]
+    (root / "publications" / prior["publication"] / "manifest.json").write_text("{}")
+    assert select(root, PARENT, allowed, active=True) is None
