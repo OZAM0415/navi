@@ -769,3 +769,19 @@ nabi_runtime=/absolute/path/to/navi/.data
 "$nabi_runtime/spark-dev/.venv/bin/python" -B -m pytest -q -p no:cacheprovider \
   tests/test_rights_input.py tests/test_topic_search_pointers.py tests/test_topic_serving_read.py tests/test_topic_serving_store.py
 ```
+
+## S01 · 조합 응답의 최종 표시 권리 검증
+
+- `feat/topic-serving`의 기준은 Manifest 수정 커밋 `67ad362`다. `TopicServingView`에서 응답 조각을 캡처하고 `finalize_response()`에서 같은 뷰의 실제 사용 조각만 받는다. 공통 실패는 전체 조각을 차단하고, 부적격 선택 기능은 해당 조각을 제외한다. 마지막 권리 가드에서 정확한 리비전별 제목·URL과 표시 근거를 제한한다. 기존 G01·I01·F01 게시 형식 및 Event HTTP 경로를 보존했다. [A01 전달 계약](../contracts/serving/topic_v1.md#최종-응답-검증-경계)
+- 수정 전에는 기존 Mac 합성 게시물에서 제목 5건을 읽은 후 표시 권리를 메모리에서 제거했을 때 새 읽기에 제목이 0건이 됐지만 `validate_current()`는 `ready`였다. 수정 후 한 리비전의 표시 권리만 제한하면 조합 결과의 제목이 5건에서 4건, I01 근거가 2건에서 1건으로 줄었다. F01 다섯 결과의 순위·키·점수는 일치했다. 한 기여자의 검색 권리 철회는 검색 조각만, 공통 권리 철회는 모든 조각을 제거했다. 기존 Mac fixture는 Active·PIT·Backfill 읽기 전용 검증을 통과했다. [실행](TOPIC_SERVING.md#a01-응답-검증-실습)
+- Mac ARM64 집중 회귀 92개에는 신규 12개가 포함된다. 전체는 Collector·Spark·S01 260개, FAISS 54개, Backend HTTP 18개, AI 25개로 Python 357개, Vue 9개가 통과했다. 실패와 skip은 0건이다. 기존 PySpark UDF 및 OpenTelemetry 경고는 각 1건이다. 합성 루프백을 사용하는 테스트는 허용된 로컬 환경에서 실행했다. [신규 회귀](../tests/test_topic_serving_response.py) · [기존 fixture 검증](../tests/topic_serving_verify.py)
+- 이번 커밋 메시지는 `fix(serving): revalidate display rights for composed responses`다. 게시 중 권리 만료, F01 물리 벡터와 원본 증거 연결, 손상된 선택 파일의 재게시 복구가 다음 검토 대상이다. `main` 병합 보류와 기존 P0 판정을 유지한다.
+
+집중 명령은 현재 작업 트리에서 실행한다. Backend 실제 FAISS의 회귀는 기존 Mac 게시물 경로에 `tests.topic_serving_scenario verify <절대경로> --read-only`로 실행한다.
+
+```bash
+nabi_runtime=/absolute/path/to/navi/.data
+"$nabi_runtime/spark-dev/.venv/bin/python" -B -m pytest -q -p no:cacheprovider \
+  tests/test_rights_input.py tests/test_topic_search_pointers.py tests/test_topic_serving_read.py \
+  tests/test_topic_serving_store.py tests/test_topic_serving_response.py
+```

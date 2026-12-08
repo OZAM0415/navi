@@ -47,3 +47,13 @@ Spark는 고정 입력에서 기대 행의 키와 내용에 대한 증거를 만
 I01의 근거 문서 식별자는 현재 표시 허용을 확인하고 내부 임베딩 및 판정 참조는 비공개로 둔다.
 
 A01에서 HTTP, 세대 기반 페이지네이션 및 텍스트 임베딩을 연결한다. [G01](../gold/topic_trends_v1.md), [I01](../industry/topic_mapping_v1.md), [F01](../search/topic_faiss_v1.md), [Rights v1](../input/source_rights_v1.md).
+
+### 최종 응답 검증 경계
+
+A01의 조합 응답은 고정 뷰 하나에서 읽고, 최종 반환 전에 실제 사용한 기능과 응답에 남길 문서·리비전·필드를 다시 검사해야 한다. 표시 권리만 변경되면 해당 필드와 근거 식별자부터 제한한다. 공통 권리나 상위 세대가 달라지면 응답을 폐기한다.
+
+1. 요청을 시작할 때 `TopicServingView` 하나를 연다. 같은 뷰의 `overview_part()`, `read_part()`, `search_part()`로 필요한 결과를 캡처한다. `overview_part()`는 공통 코어 결과를 캡처한다.
+2. 실제 응답에 사용하는 조각만 이름과 함께 `view.finalize_response(parts)`에 전달한다. 별도로 연 뷰의 조각은 세대 ID가 같아도 거부한다. 이 검증은 새 Serving을 열거나 fallback을 선택하지 않는다.
+3. 반환값의 `status`가 `ready`이면 `parts`에 남은 조각으로만 최종 응답을 조합한다. `features`는 포함을 요청한 선택 기능의 최종 상태를 담는다. 선택 기능이 부적격하면 해당 기능의 조각을 모두 제외한다. 적격 기능의 빈 결과는 빈 목록으로 남긴다. 공통 검증에 실패하면 `unavailable`과 고정 Serving 세대만 반환한다.
+
+최종 권리 가드 안에서 한 시각을 기준으로 캡처된 정확한 문서·리비전을 판정한다. 문서와 문서 검색의 제목·URL은 `persist_metadata`와 `display_evidence`를 필드별로 확인하고 제한된 값을 `null`로 보낸다. I01 근거 행과 S01 Topic–Event의 중첩 근거는 `source`, `doc_id`, `revision_id`를 함께 표시할 수 있을 때만 남긴다. 문서 조회 키, Topic–Event 연결과 검색 점수·순위는 유지한다. 이전 읽기에서 이미 제거된 값과 근거는 되살리지 않는다. 공통 가드가 실행되는 동안 권리 유효 시각 경계를 넘으면 기존 규칙대로 응답 전체가 `unavailable`이다. `validate_current()`는 공통 또는 개별 기능의 상태 확인에 사용한다. [실행 예](../../docs/TOPIC_SERVING.md#a01-응답-검증-실습)

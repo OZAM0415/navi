@@ -1,4 +1,5 @@
 """Request-pinned Topic Serving views with a Spark-free read boundary."""
+from collections.abc import Mapping
 from copy import deepcopy
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
@@ -7,7 +8,8 @@ from threading import RLock
 from weakref import WeakValueDictionary
 
 from analysis.events import EmbeddingSpace, digest
-from analysis.topic_serving_inputs import Authority, display_allowed, feature_state, validate_search_rights
+from analysis.source_rights import RightsSnapshot
+from analysis.topic_serving_inputs import Authority, display_allowed, document_key, feature_state, validate_search_rights
 from analysis.topic_serving_store import (
     CORE_KEYS, INDUSTRY_KEYS, INVALID, as_of, binding, candidates, check_files, hash_id,
     pointer, read_manifest, read_table,
@@ -52,9 +54,37 @@ class LoadedGeneration:
             return self.search_index
 
 
-def present_document(rights, row, now):
+def present_document(rights: RightsSnapshot, row: dict, now: datetime) -> dict:
     return {**row, **{key: row[key] if row.get(key) is not None and display_allowed(rights, row, key, now)
                      else None for key in DISPLAY_FIELDS}}
+
+
+def _evidence_allowed(rights: RightsSnapshot, row: dict, now: datetime) -> bool:
+    return rights.decide(*document_key(row), "display_evidence", EVIDENCE_FIELDS, at=now).status == "allowed"
+
+
+def _restrict_response_display(part: dict, rights: RightsSnapshot, now: datetime) -> None:
+    """Apply display rights to a detached copy of one captured result."""
+    table = part.get("table")
+    if table == "documents":
+        part["rows"] = [present_document(rights, row, now) for row in part["rows"]]
+    elif part.get("target") == "documents":
+        for hit in part["matches"]:
+            hit["reference"] = present_document(rights, hit["reference"], now)
+    elif table == "topic_industry_evidence":
+        part["rows"] = [row for row in part["rows"] if _evidence_allowed(rights, row, now)]
+    elif table == "topic_events":
+        for event in part["rows"]:
+            event["evidence"] = [row for row in event["evidence"] if _evidence_allowed(rights, row, now)]
+
+
+@dataclass(frozen=True, eq=False)
+class TopicServingPart:
+    """An internal result captured by a particular view for final response validation."""
+
+    _view: "TopicServingView" = field(repr=False)
+    _feature: str | None
+    _value: dict = field(repr=False)
 
 
 class TopicServingRepository:
@@ -217,27 +247,30 @@ class TopicServingView:
             return {"status": "unavailable", "serving_generation": self.generation}
 
     def overview(self):
+        return self._overview(("industry", "search"))
+
+    def _overview(self, features: tuple[str, ...]) -> dict:
         def materialize(_):
             latest = {row["topic_id"]: row for row in self._loaded.rows("topic_latest_windows")}
             topics = [{**topic, "latest_window": latest.get(topic["topic_id"])}
                       for topic in self._loaded.rows("topics")]
             parent = self._identity["parent"]
 
-            def result(features, _):
+            def result(states, _):
                 return deepcopy({"status": "ready", "serving_generation": self.generation,
                                  "selection": self.selection, "fallback": self.fallback,
                                  "parent": parent, "freshness": {"input_as_of": parent["input_as_of"],
                                                                  "analysis_as_of": parent["analysis_as_of"],
                                                                  "published_at": self._loaded.manifest["published_at"]},
                                  "features": {name: {**status, "reason": REASONS[status["state"]]}
-                                              for name, status in features.items()}, "topics": topics})
+                                              for name, status in states.items()}, "topics": topics})
 
             return result
 
-        return self._request(("industry", "search"), materialize)
+        return self._request(features, materialize)
 
     def validate_current(self, *, feature: str | None = None):
-        """Recheck a pinned view immediately before A01 returns a composed response."""
+        """Check the current eligibility of a pinned view or one optional feature."""
         if feature not in (None, "industry", "search"):
             raise ValueError("Unknown Topic Serving feature")
 
@@ -248,6 +281,60 @@ class TopicServingView:
             }
 
         return self._request((feature,) if feature is not None else (), materialize)
+
+    def overview_part(self) -> TopicServingPart:
+        result = self._overview(())
+        result.pop("features", None)
+        return TopicServingPart(self, None, result)
+
+    def read_part(self, table: str, *, topic_id: str | None = None) -> TopicServingPart:
+        result = self.read(table, topic_id=topic_id)
+        # A missing table marker denotes a common validation failure in _request.
+        feature = "industry" if table in INDUSTRY_KEYS and "table" in result else None
+        return TopicServingPart(self, feature, result)
+
+    def search_part(self, space: EmbeddingSpace, target: str, vector, k: int, *,
+                    sources=None, topic_id: str | None = None) -> TopicServingPart:
+        result = self.search(space, target, vector, k, sources=sources, topic_id=topic_id)
+        feature = "search" if "target" in result else None
+        return TopicServingPart(self, feature, result)
+
+    def finalize_response(self, parts: Mapping[str, TopicServingPart]) -> dict:
+        """Return the eligible parts to use for the response, with all display rights reapplied."""
+        parts = dict(parts)
+        if any(not isinstance(part, TopicServingPart) or part._view is not self for part in parts.values()):
+            raise ValueError("Response parts must come from the same Topic Serving view")
+
+        unavailable = {}
+        features = dict.fromkeys(part._feature for part in parts.values() if part._feature is not None)
+        for part in parts.values():
+            state = part._value["status"]
+            if state == "ready":
+                continue
+            if part._feature is None:
+                return {"status": "unavailable", "serving_generation": self.generation}
+            unavailable.setdefault(part._feature, state)
+
+        def materialize(_):
+            detached = {name: deepcopy(part._value) for name, part in parts.items()
+                        if part._feature not in unavailable}
+
+            def result(states, rights):
+                statuses = {name: unavailable[name] if name in unavailable else states[name]["state"]
+                            for name in features}
+                now = datetime.now(UTC)
+                eligible = {}
+                for name, value in detached.items():
+                    feature = parts[name]._feature
+                    if feature is None or statuses[feature] == "ready":
+                        _restrict_response_display(value, rights, now)
+                        eligible[name] = value
+                return {"status": "ready", "serving_generation": self.generation,
+                        "features": statuses, "parts": eligible}
+
+            return result
+
+        return self._request(tuple(name for name in features if name not in unavailable), materialize)
 
     def read(self, table: str, *, topic_id: str | None = None):
         if table not in CORE_KEYS and table not in INDUSTRY_KEYS:
@@ -268,10 +355,7 @@ class TopicServingView:
                 elif table == "topic_industry_evidence":
                     output["rows"] = [
                         {key: value for key, value in row.items() if key not in PRIVATE_EVIDENCE}
-                        for row in rows if rights.decide(
-                            row["dataset"], row["source"], row["doc_id"], row["revision_id"],
-                            "display_evidence", EVIDENCE_FIELDS, at=now,
-                        ).status == "allowed"
+                        for row in rows if _evidence_allowed(rights, row, now)
                     ]
                 else:
                     output["rows"] = deepcopy(rows)

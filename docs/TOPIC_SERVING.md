@@ -4,7 +4,7 @@
 
 Spark 게시기 `jobs.batch.topic_serving`은 G01·I01 Parquet의 정렬된 행을 스트리밍해 검증 가능한 JSONL로 투영한다. G01은 Catalog 및 전체 고정 Topic Input을 함께 사용한다. F01은 원본 물리 게시물과 Spark 증거를 연결한다. 최초 연결에만 원본 교환본의 키·행·벡터 다이제스트를 읽어 Parquet 증거의 논리 모집단 해시를 대조한다. 조회 시에는 정확한 증거의 신원, 파일 무결성, 현재 분석·검색 권리를 검증한다.
 
-`TopicServingRepository.open_active(allow_fallback=True)`는 현 G01에서만 이전 후보를 확인한다. `open_exact()`와 `open_archive()`가 보관 결과를 읽으며 포인터는 이동하지 않는다. 뷰의 `overview()`, `read()`, `search()`는 반환 직전에도 같은 뷰의 적격성을 확인한다. A01은 여러 액션을 조합할 때 하나의 뷰를 사용하고 최종 반환 전에 `validate_current(feature=...)`를 호출할 수 있다. Topic HTTP·텍스트 검색과 Vue 화면 전환은 A01·A02 범위다.
+`TopicServingRepository.open_active(allow_fallback=True)`는 현 G01에서만 이전 후보를 확인한다. `open_exact()`와 `open_archive()`가 보관 결과를 읽으며 포인터는 이동하지 않는다. 뷰의 `overview()`, `read()`, `search()`는 반환 직전에도 같은 뷰의 적격성을 확인한다. A01 조합 응답은 하나의 뷰에서 캡처한 조각을 `finalize_response()`로 검증해 반환한다. Topic HTTP·텍스트 검색과 Vue 화면 전환은 A01·A02 범위다. [조합 실행](#a01-응답-검증-실습)
 
 Linux 읽기 시험의 파일은 작성자와 같은 UID 10001이 소유하고 Backend 검증도 UID/GID 10001에서 수행했다. 기존 Event Compose 서비스의 기본 UID 1000은 0700 Topic 디렉터리를 읽을 수 없다. 실제 운영에서는 제한된 읽기 권한과 정확한 입력 마운트 경로를 별도 검증해야 한다. Silver 생성 시 사용한 절대 경로가 스냅샷 해시에 포함되며 Backend와 Spark는 그 경로를 동일하게 봐야 한다. 기존 Event Compose 설정을 유지한다. 새 잠금은 게시 단계에서 생성하고 Backend는 읽기 전용으로 연다. 스냅샷을 옮길 때 실제 F01 Manifest의 원본 스냅샷과 형제 `.topic-search-snapshots/verified-parquet/`의 정확한 증거를 함께 보존한다.
 
@@ -70,3 +70,20 @@ Manifest 포함 활성 결과는 18개 파일, 2,459,769 B다. 같은 활성 입
 - 로컬 Docker 네트워크 주소 풀과 Backend 빌드 소스 허용 목록에서 재현 문제가 있었다. 기존 격리 네트워크를 재사용하고 읽기 경계에 필요한 소스만 Docker 빌드 허용 목록에 추가했다. 새 Python 의존성 설치 없이 기존 Backend 패키지를 재사용했다.
 
 상세 [데이터 계약](../contracts/serving/topic_v1.md) · [ADR 0008](adr/0008-topic-serving.md) · [개발 장부](DEVELOPMENT_STATUS.md).
+
+## A01 응답 검증 실습
+
+요청에서 한 번 연 `view`로 응답의 조각을 캡처한다. 반환 직전에 조각을 검증하고, 응답은 최종 결과에 남은 조각에서 구성한다. 이 호출은 기존 문서 및 산업 근거 읽기를 재사용한다.
+
+```python
+parts = {
+    "overview": view.overview_part(),
+    "documents": view.read_part("documents"),
+    "industry_evidence": view.read_part("topic_industry_evidence", topic_id=topic_id),
+}
+checked = view.finalize_response(parts)
+```
+
+`checked["status"]`가 `unavailable`이면 응답 조각이 없다. `ready`이면 `checked["parts"]`에 남은 조각을 사용한다. 선택 기능이 부적격하면 해당 조각이 빠지고 `checked["features"]`에 상태가 남는다. 정상 빈 결과는 빈 목록을 제공한다. 검색을 포함하는 요청은 같은 뷰의 `search_part()`에서 얻은 조각을 전달한다. [A01 내부 계약](../contracts/serving/topic_v1.md#최종-응답-검증-경계)
+
+회귀는 임시 Serving 게시물의 정확한 리비전과 합성 `RightsSnapshot`을 사용한다. 첫 읽기와 최종 검증 사이에 제목, URL, 근거 식별자, 산업 또는 검색의 적격 여부를 각각 바꾼다. 기존 Mac 합성 게시물은 정책 읽기만 메모리에서 대체해 실제 I01과 F01 결과를 확인했다. [집중 회귀](../tests/test_topic_serving_response.py)

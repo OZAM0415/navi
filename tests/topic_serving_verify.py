@@ -36,6 +36,7 @@ def verify(root, *, run_faults=True):
     from time import perf_counter
     from unittest.mock import patch
 
+    from analysis.source_rights import RightsSnapshot
     from api.topic_serving import TopicServingRepository
     from jobs.batch.topic_search_inputs import parquet_proof_location
     from tests.topic_serving_scenario import SPACE, scenarios
@@ -80,6 +81,19 @@ def verify(root, *, run_faults=True):
                                          first_edges_ms=first_edges_ms, first_search_ms=first_search_ms)
         if not row["active"]:
             continue
+        parts = {"documents": view.read_part("documents"),
+                 "search": view.search_part(SPACE, "documents", query, 10)}
+        assert view.finalize_response(parts)["parts"]["search"] == result
+        rights = authority.inputs.source.rights
+        hidden = [{**policy, "permissions": {**policy["permissions"], "display_evidence": None}}
+                  for policy in rights.load().policies]
+        with patch.object(rights, "load", return_value=RightsSnapshot.parse({"schema_version": 1, "policies": hidden})):
+            finalized = view.finalize_response(parts)
+        assert finalized["features"] == {"search": "ready"}
+        assert all(doc["title"] is None for doc in finalized["parts"]["documents"]["rows"])
+        expected = [{**hit, "reference": {**hit["reference"], "title": None, "canonical_url": None}}
+                    for hit in result["matches"]]
+        assert finalized["parts"]["search"]["matches"] == expected
         for name in ("core", "industry", "search"):
             alternate = TopicServingRepository(root / f"partial-{name}", authority).open_active()
             if alternate is None and not run_faults:
