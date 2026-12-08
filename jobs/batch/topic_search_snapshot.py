@@ -5,6 +5,7 @@ import json
 import os
 from datetime import UTC, datetime
 from pathlib import Path
+from time import perf_counter
 
 from pyspark.sql import SparkSession, functions as F
 
@@ -13,9 +14,10 @@ from analysis.search_contract import fsync_directory, private_publication_stage
 from analysis.source_rights import RightsSnapshot
 from jobs.batch.topic_search_inputs import (
     DOCUMENT_FIELDS, LINK_FIELDS, REVISION_KEY, Scope, add_scope_arguments, eligible_projection, instant,
-    profile_capture, scope_from_arguments, search_allowed, snapshot_artifacts, verify_profile_capture,
+    parquet_verification, population_signatures, profile_capture, projected_rows, scope_from_arguments,
+    snapshot_artifacts, verify_profile_capture,
 )
-from jobs.batch.topic_gold_publication import private_directory
+from jobs.batch.topic_gold_publication import private_directory, table_artifacts
 from jobs.batch.topic_trends import duplicate_keys
 from jobs.streaming.bronze_to_silver import read_current_documents
 from jobs.streaming.topic_assignment import require_separate
@@ -23,6 +25,21 @@ from jobs.streaming.topic_assignment import require_separate
 REVISION_SCHEMA = ", ".join(f"{field} string" for field in REVISION_KEY)
 DOCUMENT_SCHEMA = ", ".join(f"{field} string" for field in DOCUMENT_FIELDS)
 LINK_SCHEMA = ", ".join(f"{field} string" for field in LINK_FIELDS)
+
+
+def validate_parquet(expected, written, table: str, expected_count: int) -> None:
+    if written.schema.simpleString() != expected.schema.simpleString():
+        raise ValueError(f"Topic search Parquet schema differs from the pinned population: {table}")
+
+    def fingerprints(frame):
+        # Keep shuffle rows small. Both sides use the same Spark encoding and schema.
+        return frame.select(F.sha2(F.to_json(F.struct(*frame.columns), {"ignoreNullFields": "false"}), 256)
+                            .alias("row_sha256"))
+
+    original, persisted = fingerprints(expected), fingerprints(written)
+    if (written.count() != expected_count
+            or original.exceptAll(persisted).union(persisted.exceptAll(original)).limit(1).count()):
+        raise ValueError(f"Topic search Parquet content differs from the pinned population: {table}")
 
 
 def export(spark: SparkSession, scope: Scope, capture_path: Path, output: Path, *, explain: bool = False) -> dict:
@@ -61,7 +78,9 @@ def export(spark: SparkSession, scope: Scope, capture_path: Path, output: Path, 
                                         "topic_id string, vector array<double>"),
         "topic_documents": spark.createDataFrame(links, LINK_SCHEMA),
     }
-    rows = {"documents": len(selected), "topics": len(topics), "topic_documents": len(links)}
+    logical = projected_rows(selected, topics, links)
+    expected = population_signatures(logical)
+    rows = {table: len(items) for table, items in logical.items()}
     output.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     stage_root = output.parent / ".topic-search-snapshots"
     private_directory(stage_root)
@@ -70,26 +89,40 @@ def export(spark: SparkSession, scope: Scope, capture_path: Path, output: Path, 
         if output.exists() or output.is_symlink():
             raise FileExistsError("Choose a new immutable search snapshot output")
         stage = private_publication_stage(stage_root)
+        readback_seconds = {}
+        verified_parquet = {}
         for table, frame in tables.items():
             if explain:
                 frame.explain()
-            keys = {"documents": REVISION_KEY[:-1], "topics": ["topic_id"], "topic_documents": LINK_FIELDS}[table]
             parquet = stage / "parquet" / table
             frame.write.parquet(str(parquet))
+            verified_parquet.update({f"parquet/{table}/{name}": sha
+                                     for name, sha in table_artifacts(parquet).items()})
             written = spark.read.parquet(str(parquet))
-            if written.count() != rows[table] or duplicate_keys(written, keys).limit(1).count():
-                raise ValueError(f"Unexpected Topic search rows or duplicate key in {table}")
+            started = perf_counter()
+            validate_parquet(frame, written, table, rows[table])
+            readback_seconds[table] = round(perf_counter() - started, 6)
             written.write.json(str(stage / "exchange" / table))
         files = snapshot_artifacts(stage, sync=True)
+        if verified_parquet != {name: sha for name, sha in files.items() if name.startswith("parquet/")}:
+            raise ValueError("Topic search Parquet bytes changed during read-back or exchange export")
         manifest = {"bindings": bindings, "capture": capture, "rows": rows, "files": files}
         atomic_json(stage / "snapshot.json", manifest)
         fsync_directory(stage)
         with scope.guard(parent, require_head=scope.active) as current:
-            now = datetime.now(UTC)
-            if any(not search_allowed(current, row, now) for row in selected):
-                raise PermissionError("Topic search rights changed during snapshot export")
+            latest = projected_rows(*eligible_projection(
+                members, catalog, RightsSnapshot.parse(gold["rights"]), current, captured, datetime.now(UTC)))
+            if population_signatures(latest) != expected:
+                raise PermissionError("Topic search eligibility changed during snapshot export")
+            proof, verification = parquet_verification(output, manifest, expected)
+            private_directory(proof.parent)
+            atomic_json(proof, verification)
+            fsync_directory(proof.parent)
+            fsync_directory(stage_root)
             os.rename(stage, output)
             fsync_directory(output.parent)
+        print(json.dumps({"event": "topic_search_parquet_verified", "snapshot": output.name,
+                          "readback_seconds": readback_seconds}), flush=True)
         return manifest
 
 

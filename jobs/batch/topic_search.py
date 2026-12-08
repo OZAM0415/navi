@@ -4,6 +4,8 @@ import json
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from functools import partial
+from time import perf_counter
 from pathlib import Path
 
 import numpy as np
@@ -14,8 +16,9 @@ from analysis.topic_search_store import Guard, INVALID, Selection, publish, sele
 from analysis.vector_search import unit_float32
 from jobs.batch.build_topic_faiss import load_indexes
 from jobs.batch.topic_search_inputs import (
-    DOCUMENT_FIELDS, REVISION_KEY, Scope, add_scope_arguments, catalog_members, instant, read_snapshot,
-    scope_from_arguments, search_allowed,
+    DOCUMENT_FIELDS, LINK_FIELDS, REVISION_KEY, Scope, add_scope_arguments, catalog_members, eligible_projection, instant,
+    population_signatures, projected_rows, read_snapshot, require_parquet_verification, scope_from_arguments,
+    search_allowed,
 )
 
 
@@ -31,8 +34,10 @@ class SearchReader:
         return self.selection.query(self.guard, space, target, vector, k, **filters)
 
 
-def candidate_guard(scope: Scope, parent: dict, *, require_head: bool) -> Guard:
-    _, members, catalog = scope.pinned(parent)
+def candidate_guard(
+    scope: Scope, parent: dict, *, require_head: bool, inputs: tuple[list[dict], dict] | None = None,
+) -> Guard:
+    members, catalog = inputs if inputs is not None else scope.pinned(parent)[1:]
     prior = RightsSnapshot.parse(parent["input_capture"]["rights"])
     at = instant(parent["input_as_of"])
     pinned = {tuple(row[key] for key in REVISION_KEY): row for row in members}
@@ -40,7 +45,7 @@ def candidate_guard(scope: Scope, parent: dict, *, require_head: bool) -> Guard:
     active_topics = {row["topic_id"]: row["centroid"] for row in catalog["topics"] if row["status"] == "active"}
 
     @contextmanager
-    def guard(identity, capture, indexes):
+    def guard(identity, capture, indexes, *, require_complete=False):
         if digest(scope.bindings(parent, capture)) != digest(identity["bindings"]):
             raise ValueError("Search capture or exact G01 references do not match")
         doc_refs = [ref for group in indexes.documents for ref in group]
@@ -68,9 +73,23 @@ def candidate_guard(scope: Scope, parent: dict, *, require_head: bool) -> Guard:
             now = datetime.now(UTC)
             if any(not search_allowed(current, row, now) for row in rows):
                 raise PermissionError("Current Topic search rights were denied or expired")
+            if require_complete:
+                selected, topics, links = projected_rows_to_sets(
+                    eligible_projection(members, catalog, prior, current, at, now))
+                if (selected != {ref.revision_key for ref in doc_refs}
+                        or topics != {ref.topic_id for group in indexes.topics for ref in group}
+                        or links != set(indexes.links)):
+                    raise ValueError("Topic search publication differs from the complete pinned population")
             yield
 
     return guard
+
+
+def projected_rows_to_sets(projection) -> tuple[set, set, set]:
+    members, topics, links = projection
+    return ({tuple(row[key] for key in REVISION_KEY) for row in members},
+            {row["topic_id"] for row in topics},
+            {tuple(row[key] for key in LINK_FIELDS) for row in links})
 
 
 def isolated_root(root: Path, scope: Scope, snapshot: Path) -> Path:
@@ -83,12 +102,31 @@ def isolated_root(root: Path, scope: Scope, snapshot: Path) -> Path:
 
 def build(scope: Scope, snapshot: Path, root: Path) -> dict:
     parent = scope.parent()
+    started = perf_counter()
     source = read_snapshot(snapshot)
+    snapshot_seconds = perf_counter() - started
     if digest(source["bindings"]) != digest(scope.bindings(parent, source["capture"])):
         raise ValueError("Spark search snapshot binds different G01 inputs")
     output = scope.output_profile(isolated_root(root, scope, snapshot), parent)
-    return publish(output, source["bindings"], source["capture"], load_indexes(snapshot, source), digest(source),
-                   candidate_guard(scope, parent, require_head=scope.active))
+    started = perf_counter()
+    _, members, catalog = scope.pinned(parent)
+    prior = RightsSnapshot.parse(parent["input_capture"]["rights"])
+    with scope.guard(parent, require_head=scope.active) as current:
+        expected = population_signatures(projected_rows(*eligible_projection(
+            members, catalog, prior, current, instant(parent["input_as_of"]), datetime.now(UTC))))
+    require_parquet_verification(snapshot, source, expected)
+    expected_seconds = perf_counter() - started
+    started = perf_counter()
+    indexes = load_indexes(snapshot, source, expected)
+    index_seconds = perf_counter() - started
+    started = perf_counter()
+    guard = partial(candidate_guard(scope, parent, require_head=scope.active, inputs=(members, catalog)),
+                    require_complete=True)
+    result = publish(output, source["bindings"], source["capture"], indexes, digest(source), guard)
+    return {**result, "snapshot_checksum_seconds": round(snapshot_seconds, 6),
+            "population_verification_seconds": round(expected_seconds, 6),
+            "exchange_and_index_seconds": round(index_seconds, 6),
+            "publication_seconds": round(perf_counter() - started, 6)}
 
 
 def open_search(

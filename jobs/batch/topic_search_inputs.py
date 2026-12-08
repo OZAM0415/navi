@@ -236,3 +236,52 @@ def read_snapshot(root: Path) -> dict:
             or manifest["files"] != snapshot_artifacts(root)):
         raise ValueError("Invalid Topic search snapshot or checksum mismatch")
     return manifest
+
+
+def projected_rows(selected, topics, links) -> dict:
+    return {
+        "documents": [{key: row[key] for key in DOCUMENT_FIELDS} for row in selected],
+        "topics": [{"topic_id": row["topic_id"], "vector": row["centroid"]} for row in topics],
+        "topic_documents": links,
+    }
+
+
+KEY_FIELDS = {"documents": DOC_KEY, "topics": ("topic_id",), "topic_documents": LINK_FIELDS}
+
+
+def logical_key(table: str, row: dict) -> tuple[str, ...]:
+    return tuple(row[key] for key in KEY_FIELDS[table])
+
+
+def population_signatures(rows: dict) -> dict:
+    signatures = {}
+    for table, records in rows.items():
+        signatures[table] = {logical_key(table, row): digest(row) for row in records}
+        if len(signatures[table]) != len(records):
+            raise ValueError(f"Duplicate pinned Topic search key in {table}")
+    return signatures
+
+
+def parquet_verification(snapshot: Path, manifest: dict, expected: dict) -> tuple[Path, dict]:
+    """Describe the Spark read-back proof, isolated from the exchange and its manifest."""
+    files = {name: value for name, value in manifest["files"].items() if name.startswith("parquet/")}
+    identity = {"bindings_sha256": digest(manifest["bindings"]), "parquet_files": files}
+    root = snapshot.parent / ".topic-search-snapshots" / "verified-parquet"
+    for path in (root.parent, root):
+        check_local(path)
+    rows = {table: sorted(signatures.items()) for table, signatures in expected.items()}
+    return root / f"{digest(identity)}.json", {
+        "schema_version": 1, **identity, "logical_population_sha256": digest(rows),
+    }
+
+
+def require_parquet_verification(snapshot: Path, manifest: dict, expected: dict) -> None:
+    path, verification = parquet_verification(snapshot, manifest, expected)
+    try:
+        if any(parent.stat().st_mode & 0o077 for parent in (path.parent, path.parent.parent)):
+            raise PermissionError("Spark Topic search verification must be private")
+        recorded = read_local_object(path)
+    except FileNotFoundError as error:
+        raise ValueError("No Spark read-back proof for these Parquet artifacts; re-export the snapshot") from error
+    if digest(recorded) != digest(verification):
+        raise ValueError("Topic search Parquet read-back proof differs from the pinned population")
