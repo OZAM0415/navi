@@ -4,14 +4,13 @@ import math
 from pyspark.sql import DataFrame, functions as F
 
 from jobs.batch.scoring import Settings, score_windows
+from jobs.batch.topic_gold_publication import TABLES
 from jobs.batch.trends import window_epoch
 
 DOC_KEY = ["dataset", "source", "doc_id"]
 REVISION_KEY = [*DOC_KEY, "revision_id"]
 SOURCE_KEY = ["window_epoch", "source"]
 PUBLISHER_KEY = ["window_epoch", "publisher_id"]
-TABLES = ("topics", "topic_windows", "topic_window_sources", "topic_window_publishers",
-          "corpus_windows", "corpus_window_sources", "corpus_window_publishers")
 COMPLETE_STATES = ("complete", "source_empty", "filtered_empty")
 COVERAGE_SCHEMA = (
     "source string, window_epoch long, coverage_status string, coverage_generation string, "

@@ -14,11 +14,10 @@ from analysis.topic_catalog import TopicCatalog
 from collectors.nabi_collector.collection_runs import Window
 from collectors.nabi_collector.storage import CollectionStorage
 from jobs.batch.collection_coverage import COMPLETE, classify
-from jobs.batch.scoring import COMPONENTS, Settings
+from jobs.batch.scoring import COMPONENTS, SCORING_VERSION, Settings
 from jobs.batch.topic_gold_publication import private_directory
 from jobs.batch.topic_input import TopicInputs
-from jobs.batch.trends import select_silver
-from jobs.streaming.bronze_to_silver import batch_directories
+from jobs.silver_snapshot import batch_directories, select_silver
 
 
 def instant(value: str) -> datetime:
@@ -325,3 +324,13 @@ def current_rights(inputs: Inputs, identity: dict, *, exact_head: bool = False):
         if exact_head and stale:
             raise ValueError("Topic Gold active inputs changed before publication")
         yield stale
+
+
+def generation_identity(snapshot: dict, mode: str, active: bool) -> dict:
+    horizon = cutoff_for_capture(snapshot, mode, active)
+    return {
+        "dataset": "mock", "contract_version": 1, "analysis_version": "topic-gold-v1", "analysis_mode": mode,
+        "settings_id": digest(snapshot["profile"]), "analysis_as_of": horizon.isoformat(),
+        "input_as_of": snapshot["input_as_of"], "input_capture_sha256": digest(snapshot),
+        "scoring_version": SCORING_VERSION, "input_capture": snapshot,
+    }

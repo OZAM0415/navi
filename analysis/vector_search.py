@@ -2,8 +2,9 @@
 
 import hashlib
 import math
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
+from typing import Generic, Protocol, TypeVar
 
 import faiss
 import numpy as np
@@ -43,10 +44,18 @@ class Record:
     rights: str
 
 
+class SearchKey(Protocol):
+    @property
+    def key(self) -> str | tuple[str, ...]: ...
+
+
+EvidenceT = TypeVar("EvidenceT", bound=SearchKey)
+
+
 @dataclass(frozen=True)
-class Hit:
+class Hit(Generic[EvidenceT]):
     score: float
-    evidence: Evidence
+    evidence: EvidenceT
 
 
 def unit_float32(value: ArrayLike) -> NDArray[np.float32]:
@@ -73,57 +82,76 @@ class ExactIndex:
     def search(
         self, vector: ArrayLike, k: int, *, sources: frozenset[str] | None = None, event_id: str | None = None,
         allowed_keys: frozenset[str] | None = None,
-    ) -> list[Hit]:
-        if type(k) is not int or k < 1:
-            raise ValueError("k must be positive")
-        query = unit_float32(vector).reshape(1, DIMENSION)
-        groups = self.evidence
-        params = None
-        count = len(groups)
-        if sources is not None or event_id is not None or allowed_keys is not None:
-            selected = {
-                index: tuple(row for row in group if (sources is None or row.source in sources)
-                             and (event_id is None or row.event_id == event_id)
-                             and (allowed_keys is None or row.key in allowed_keys))
-                for index, group in enumerate(groups)
-            }
-            eligible = {index: group for index, group in selected.items() if group}
-            count = len(eligible)
-            groups = eligible
-            if count:
-                ids = np.fromiter(eligible, dtype=np.int64, count=count)
-                params = faiss.SearchParameters(sel=faiss.IDSelectorBatch(ids))
-        if not count:
-            return []
+    ) -> list[Hit[Evidence]]:
+        def eligible(row: Evidence) -> bool:
+            return ((sources is None or row.source in sources)
+                    and (event_id is None or row.event_id == event_id)
+                    and (allowed_keys is None or row.key in allowed_keys))
 
-        scores, ids = self.index.search(query, min(k + 1, count), params=params)
-        similarities, labels = scores[0], ids[0]
-        if count > k and similarities[k - 1] == similarities[k]:
-            # FAISS's range comparison is strict. The previous float32 includes the entire tie.
-            floor = np.nextafter(similarities[k - 1], np.float32(-np.inf))
-            _, similarities, labels = self.index.range_search(query, float(floor), params=params)
-        ranked = sorted(
-            ((float(score), row) for score, label in zip(similarities, labels, strict=True) for row in groups[int(label)]),
-            key=lambda pair: (-pair[0], pair[1].key),
-        )
-        return [Hit(max(-1.0, min(score, 1.0)), row) for score, row in ranked[:k]]
+        filtered = sources is not None or event_id is not None or allowed_keys is not None
+        return search_exact(self.index, self.evidence, vector, k, eligible if filtered else None)
+
+
+def search_exact(
+    index: faiss.IndexFlatIP, evidence: tuple[tuple[EvidenceT, ...], ...], vector: ArrayLike, k: int,
+    predicate: Callable[[EvidenceT], bool] | None = None,
+) -> list[Hit[EvidenceT]]:
+    if type(k) is not int or k < 1:
+        raise ValueError("k must be positive")
+    query = unit_float32(vector).reshape(1, DIMENSION)
+    groups = evidence
+    params = None
+    count = len(groups)
+    if predicate is not None:
+        selected = {position: tuple(row for row in group if predicate(row))
+                                for position, group in enumerate(groups)}
+        eligible = {index: group for index, group in selected.items() if group}
+        count = len(eligible)
+        groups = eligible
+        if count:
+            ids = np.fromiter(eligible, dtype=np.int64, count=count)
+            params = faiss.SearchParameters(sel=faiss.IDSelectorBatch(ids))
+    if not count:
+        return []
+
+    scores, ids = index.search(query, min(k + 1, count), params=params)
+    similarities, labels = scores[0], ids[0]
+    if count > k and similarities[k - 1] == similarities[k]:
+        # FAISS's range comparison is strict. The previous float32 includes the entire tie.
+        floor = np.nextafter(similarities[k - 1], np.float32(-np.inf))
+        _, similarities, labels = index.range_search(query, float(floor), params=params)
+    ranked = sorted(
+        ((float(score), row) for score, label in zip(similarities, labels, strict=True) for row in groups[int(label)]),
+        key=lambda pair: (-pair[0], pair[1].key),
+    )
+    return [Hit(max(-1.0, min(score, 1.0)), row) for score, row in ranked[:k]]
 
 
 def build_index(space: EmbeddingSpace, kind: str, rows: Iterable[Record]) -> ExactIndex:
     if space.dimension != DIMENSION or kind not in KINDS:
         raise ValueError("Invalid search space or index kind")
+    def accepted():
+        for row in rows:
+            if row.rights != "eligible":
+                continue
+            if row.space != space:
+                raise ValueError("Cannot mix embedding spaces in a search index")
+            metadata = row.evidence
+            expected = metadata.doc_id if kind == "documents" else metadata.event_id
+            if expected != metadata.key:
+                raise ValueError("Evidence key does not match index kind")
+            yield metadata, row.vector
+
+    return ExactIndex(*pack_index(accepted()))
+
+
+def pack_index(
+    rows: Iterable[tuple[EvidenceT, ArrayLike]],
+) -> tuple[faiss.IndexFlatIP, tuple[tuple[EvidenceT, ...], ...]]:
     vectors, evidence, keys = [], [], {}
     positions: dict[bytes, int] = {}
-    for row in sorted(rows, key=lambda record: record.evidence.key):
-        if row.rights != "eligible":
-            continue
-        if row.space != space:
-            raise ValueError("Cannot mix embedding spaces in a search index")
-        metadata = row.evidence
-        expected = metadata.doc_id if kind == "documents" else metadata.event_id
-        if expected != metadata.key:
-            raise ValueError("Evidence key does not match index kind")
-        vector = unit_float32(row.vector)
+    for metadata, value in sorted(rows, key=lambda row: row[0].key):
+        vector = unit_float32(value)
         signature = hashlib.sha256(vector.astype("<f4", copy=False).tobytes()).digest()
         if metadata.key in keys:
             if keys[metadata.key] != (metadata, signature):
@@ -140,4 +168,4 @@ def build_index(space: EmbeddingSpace, kind: str, rows: Iterable[Record]) -> Exa
     index = faiss.IndexFlatIP(DIMENSION)
     if vectors:
         index.add(np.stack(vectors))
-    return ExactIndex(index, tuple(tuple(group) for group in evidence))
+    return index, tuple(tuple(group) for group in evidence)

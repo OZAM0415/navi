@@ -11,10 +11,11 @@ from pathlib import Path
 from analysis.event_catalog import atomic_json
 from analysis.events import digest, utc
 from analysis.search_contract import HASH, checksum, fsync_directory, private_publication_stage
-from jobs.batch.topic_trends import TABLES
 
 Guard = Callable[[dict], AbstractContextManager]
 INVALID = (OSError, ValueError, KeyError, TypeError)
+TABLES = ("topics", "topic_windows", "topic_window_sources", "topic_window_publishers",
+          "corpus_windows", "corpus_window_sources", "corpus_window_publishers")
 KEYS = {
     "topics": ("topic_id",),
     "topic_windows": ("topic_window_id",),

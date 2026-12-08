@@ -10,6 +10,7 @@ from pathlib import Path
 
 from pyspark.sql import Column, DataFrame, SparkSession, Window, functions as F
 
+from jobs.silver_snapshot import batch_directories
 from jobs.streaming.bronze_decode import DECODED_SCHEMA, decode_bronze
 
 VERSION = 1
@@ -68,13 +69,6 @@ def classify_revisions(documents: DataFrame, previous: DataFrame | None) -> Data
     else:
         duplicate = F.col("ordinal") > 1
     return ranked.withColumn("is_duplicate", duplicate).drop("ordinal", "seen")
-
-
-def batch_directories(target: Path) -> list[Path]:
-    return sorted(
-        path for path in (target / "batches").glob("*")
-        if path.is_dir() and path.name.isascii() and path.name.isdecimal()
-    )
 
 
 def read_current_documents(

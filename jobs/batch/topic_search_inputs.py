@@ -1,0 +1,212 @@
+"""Pin Topic FAISS inputs and validate current search rights without Spark or FAISS."""
+import fcntl
+import os
+from collections import defaultdict
+from contextlib import ExitStack, contextmanager
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from pathlib import Path
+
+from analysis.event_catalog import atomic_json
+from analysis.events import digest
+from analysis.search_contract import checksum, fsync_directory
+from analysis.source_rights import RightsSnapshot, RightsStore
+from analysis.topic_catalog import TopicCatalog
+from analysis.topics import load_policy, load_space
+from jobs.batch import topic_gold_publication as gold
+from jobs.batch.topic_gold_inputs import Inputs, generation_identity, instant, json_file, member_ref, pinned_inputs, current_rights
+from jobs.batch.topic_input import TopicInputs
+
+PROFILE = {"contract_version": 1, "algorithm": "IndexFlatIP", "dtype": "float32", "dimension": 1024,
+           "ranking": "cosine-float32-key-v1", "document_scope": "pinned-topic-input-v1",
+           "topic_scope": "catalog-centroid-v1", "filters": ["source", "topic_id"]}
+PROFILE_ID = digest(PROFILE)
+TABLES = ("topics", "documents", "topic_documents")
+DOC_KEY = ["dataset", "source", "doc_id"]
+REVISION_KEY = [*DOC_KEY, "revision_id"]
+DOCUMENT_FIELDS = [*REVISION_KEY, "embedding_key", "vector_sha256"]
+LINK_FIELDS = ["topic_id", *REVISION_KEY]
+
+
+def profile_capture(root: Path) -> Path:
+    gold.private_directory(root)
+    path = root / f"{PROFILE_ID}.json"
+    with (root / ".writer.lock").open("a") as lock:
+        fcntl.flock(lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        if path.exists() or path.is_symlink():
+            verify_profile_capture(path)
+        else:
+            record = {"profile": PROFILE, "available_at": datetime.now(UTC).isoformat()}
+            atomic_json(path, {"record": record, "sha256": digest(record)})
+            fsync_directory(root)
+    return path
+
+
+def verify_profile_capture(path: Path, *, pit_at: datetime | None = None) -> dict:
+    value = json_file(path)
+    record = value["record"]
+    if (value["sha256"] != digest(record) or record["profile"] != PROFILE
+            or set(record) != {"profile", "available_at"} or instant(record["available_at"]) > datetime.now(UTC)):
+        raise ValueError("Invalid Topic search profile capture")
+    if pit_at is not None and instant(record["available_at"]) > pit_at:
+        raise ValueError("PIT search profile was captured after input_as_of")
+    return record
+
+
+def search_allowed(rights: RightsSnapshot, row: dict, at: datetime) -> bool:
+    return rights.decide(row["dataset"], row["source"], row["doc_id"], row["revision_id"],
+                         "index_search", ("vector",), at=at).status == "allowed"
+
+
+def catalog_members(members: list[dict], catalog: dict) -> dict:
+    refs = {member_ref(row): row for row in members}
+    topics = {row["topic_id"]: row for row in catalog["topics"]}
+    by_topic = defaultdict(dict)
+    for link in catalog["members"]:
+        ref = member_ref(link["document"])
+        key = link["topic_id"]
+        if ref not in refs or key not in topics or ref in by_topic[key]:
+            raise ValueError("Topic search membership disagrees with its pinned input")
+        by_topic[key][ref] = refs[ref]
+    for key, topic in topics.items():
+        if (topic["eligible_count"] != len(by_topic[key]) or
+                (topic["status"] == "active" and (not by_topic[key] or topic["centroid"] is None))):
+            raise ValueError("Topic search contributions disagree with its pinned catalog")
+    return by_topic
+
+
+def eligible_projection(members, catalog, historical, current, captured_at, now):
+    by_topic = catalog_members(members, catalog)
+    selected = [row for row in members if search_allowed(historical, row, captured_at)
+                and search_allowed(current, row, now)]
+    refs = {member_ref(row) for row in selected}
+    topics = [topic for topic in catalog["topics"] if topic["status"] == "active"
+              and refs.issuperset(by_topic[topic["topic_id"]])]
+    links = [{"topic_id": topic["topic_id"], **{key: row[key] for key in REVISION_KEY}}
+             for topic in topics for row in by_topic[topic["topic_id"]].values()]
+    return selected, topics, links
+
+
+@dataclass(frozen=True)
+class Scope:
+    inputs: Inputs
+    parent_dir: Path
+    parent_generation: str
+    mode: str
+    active: bool
+
+    @property
+    def namespace(self) -> str:
+        return "active" if self.active else self.mode
+
+    def parent(self) -> dict:
+        check_local(self.parent_dir)
+        check_local(self.parent_dir / "generations")
+        manifest = gold.read_generation(self.parent_dir, self.parent_generation)
+        parent = manifest["identity"]
+        expected = generation_identity(parent["input_capture"], self.mode, self.active)
+        if (self.mode not in ("pit", "backfill") or parent != expected
+                or self.parent_dir.name != parent["settings_id"] or self.parent_dir.parent.name != self.namespace):
+            raise ValueError("Topic search and G01 identity or mode differ")
+        return parent
+
+    def output_profile(self, root: Path, parent: dict) -> Path:
+        return root / "v1" / parent["dataset"] / self.namespace / digest([parent["settings_id"], PROFILE_ID])
+
+    def bindings(self, parent: dict, capture: dict) -> dict:
+        snapshot = parent["input_capture"]
+        if self.mode == "pit" and instant(capture["available_at"]) > instant(snapshot["input_as_of"]):
+            raise ValueError("PIT search profile was captured after input_as_of")
+        fields = ("silver_snapshot", "coverage_snapshot", "rights_generation", "topic_input_generation",
+                  "topic_catalog_generation", "topic_policy_key", "embedding_space")
+        return {"schema_version": 1, "profile_id": PROFILE_ID, "g01_settings_id": parent["settings_id"],
+                "dataset": parent["dataset"], "topic_gold_generation": self.parent_generation,
+                "namespace": self.namespace, "analysis_mode": self.mode, "analysis_as_of": parent["analysis_as_of"],
+                "input_as_of": parent["input_as_of"], "search_available_at": capture["available_at"],
+                "search_capture_sha256": digest(capture), "g01_capture_sha256": parent["input_capture_sha256"],
+                **{key: snapshot[key] for key in fields}}
+
+    @contextmanager
+    def guard(self, parent: dict):
+        # Match I01 and G01: the G01 writer lock precedes the upstream and Rights locks.
+        with ExitStack() as locks:
+            if self.active:
+                handle = locks.enter_context((self.parent_dir / ".writer.lock").open("rb"))
+                fcntl.flock(handle.fileno(), fcntl.LOCK_SH | fcntl.LOCK_NB)
+                if gold.pointer(self.parent_dir)[0] != self.parent_generation:
+                    raise ValueError("Active G01 changed")
+            locks.enter_context(current_rights(self.inputs, parent, exact_head=self.active))
+            yield self.inputs.source.rights.load()
+
+    def pinned(self, parent: dict):
+        snapshot = parent["input_capture"]
+        for path in (self.inputs.silver, self.inputs.source.root, self.inputs.catalog.root,
+                     self.inputs.source.root / "generations" / snapshot["topic_input_generation"],
+                     self.inputs.catalog.path(snapshot["topic_catalog_generation"])):
+            check_local(path)
+        return pinned_inputs(self.inputs, snapshot)
+
+
+def check_local(path: Path) -> None:
+    if path.is_symlink():
+        raise ValueError("Expected a local Topic search artifact")
+
+
+def add_scope_arguments(parser) -> None:
+    for key in ("silver", "collections", "input", "catalog", "rights", "space", "policy", "topic-gold-profile"):
+        parser.add_argument(f"--{key}", required=True, type=Path)
+    parser.add_argument("--topic-gold-generation", required=True)
+    parser.add_argument("--mode", choices=("pit", "backfill"), required=True)
+    parser.add_argument("--active", action="store_true")
+
+
+def scope_from_arguments(args) -> Scope:
+    space = load_space(args.space)
+    inputs = Inputs(args.silver, args.collections, TopicInputs(args.input, RightsStore(args.rights), space),
+                    TopicCatalog(args.catalog, space, load_policy(args.policy)))
+    return Scope(inputs, args.topic_gold_profile, args.topic_gold_generation, args.mode, args.active)
+
+
+def snapshot_artifacts(root: Path, *, sync: bool = False) -> dict:
+    files = {}
+    check_local(root)
+    for layer, extension in (("parquet", ".parquet"), ("exchange", ".json")):
+        layer_path = root / layer
+        check_local(layer_path)
+        if set(p.name for p in layer_path.iterdir()) != set(TABLES):
+            raise ValueError("Invalid Topic search snapshot tables")
+        for table in TABLES:
+            folder = layer_path / table
+            check_local(folder)
+            entries = sorted(folder.iterdir())
+            if "_SUCCESS" not in {p.name for p in entries} or not any(
+                    p.name.startswith("part-") and p.name.endswith(extension) for p in entries):
+                raise ValueError("Incomplete Topic search snapshot table")
+            for path in entries:
+                check_local(path)
+                if not path.is_file():
+                    raise ValueError("Invalid Topic search snapshot file")
+                if sync:
+                    path.chmod(0o600)
+                    with path.open("rb") as handle:
+                        os.fsync(handle.fileno())
+                files[str(path.relative_to(root))] = checksum(path)
+            if sync:
+                folder.chmod(0o700)
+                fsync_directory(folder)
+        if sync:
+            layer_path.chmod(0o700)
+            fsync_directory(layer_path)
+    return files
+
+
+def read_snapshot(root: Path) -> dict:
+    check_local(root)
+    manifest = json_file(root / "snapshot.json")
+    if (set(manifest) != {"bindings", "capture", "rows", "files"}
+            or set(manifest["rows"]) != set(TABLES)
+            or any(type(value) is not int or value < 0 for value in manifest["rows"].values())
+            or set(p.name for p in root.iterdir()) != {"snapshot.json", "parquet", "exchange"}
+            or manifest["files"] != snapshot_artifacts(root)):
+        raise ValueError("Invalid Topic search snapshot or checksum mismatch")
+    return manifest

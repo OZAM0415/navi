@@ -15,7 +15,8 @@ from analysis.event_catalog import CatalogStore
 from analysis.events import ALGORITHM, EmbeddingSpace, Policy, digest, utc
 from jobs.batch.gold import TABLES, publish
 from jobs.batch.scoring import SCORING_VERSION, Settings, score_windows
-from jobs.streaming.bronze_to_silver import batch_directories, read_current_documents
+from jobs.silver_snapshot import select_silver
+from jobs.streaming.bronze_to_silver import read_current_documents
 
 CATALOG_SCHEMA = """
     events ARRAY<STRUCT<event_id:STRING,status:STRING,document_count:LONG,first_observed_at:STRING,
@@ -29,19 +30,6 @@ SOURCE_KEYS = ["window_epoch", "source"]
 
 def window_epoch(timestamp: Column, window_seconds: int) -> Column:
     return (F.floor(F.unix_seconds(timestamp) / window_seconds) * window_seconds).cast("long")
-
-
-def select_silver(target: Path, as_of: str) -> tuple[list[Path], str]:
-    batches, fingerprints = [], []
-    for batch in batch_directories(target):
-        metrics = json.loads((batch / "metrics.json").read_bytes())
-        if utc(metrics["processed_at"]) <= as_of:
-            batches.append(batch)
-            fingerprints.append((batch.name, digest(metrics)))
-    if not batches:
-        raise ValueError("No Silver batches eligible at analysis as_of")
-    binding = json.loads((target / "_stream.json").read_bytes())
-    return batches, digest({"root": str(target), "binding": binding, "batches": fingerprints})
 
 
 def snapshot_coverage(source: Path, directory: Path) -> tuple[str, Path]:

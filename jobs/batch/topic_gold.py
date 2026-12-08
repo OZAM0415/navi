@@ -12,9 +12,8 @@ from analysis.source_rights import RightsSnapshot, RightsStore
 from analysis.topic_catalog import TopicCatalog
 from analysis.topics import load_policy, load_space
 from jobs.batch import topic_gold_publication as publication
-from jobs.batch.scoring import SCORING_VERSION
 from jobs.batch.topic_gold_inputs import (
-    Inputs, PitEvidenceUnavailable, capture_inputs, current_rights, cutoff_for_capture, instant, json_file,
+    Inputs, PitEvidenceUnavailable, capture_inputs, current_rights, cutoff_for_capture, generation_identity, instant, json_file,
     member_ref, permitted,
     pinned_inputs, read_capture, scoring_settings, window_bounds,
 )
@@ -203,16 +202,6 @@ def processed_coverage(spark, inputs, snapshot, batches, latest, lineage, eligib
                  | (F.col("embedding_pending_documents") > 0) | F.col("collected_rows").isNull()), "pending")
                 .otherwise("unknown"))
             .drop("unreconciled", "outside_evidence", "unresolved_time"))
-
-
-def generation_identity(snapshot: dict, mode: str, active: bool) -> dict:
-    horizon = cutoff_for_capture(snapshot, mode, active)
-    return {
-        "dataset": "mock", "contract_version": 1, "analysis_version": "topic-gold-v1", "analysis_mode": mode,
-        "settings_id": digest(snapshot["profile"]), "analysis_as_of": horizon.isoformat(),
-        "input_as_of": snapshot["input_as_of"], "input_capture_sha256": digest(snapshot),
-        "scoring_version": SCORING_VERSION, "input_capture": snapshot,
-    }
 
 
 def output_profile(root: Path, identity: dict, active: bool) -> Path:
