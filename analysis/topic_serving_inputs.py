@@ -1,0 +1,259 @@
+"""Serving's read-only checks of G01 and the independent I01 and F01 publications."""
+import fcntl
+import json
+from contextlib import ExitStack, contextmanager
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from pathlib import Path
+
+from analysis.events import digest
+from analysis.source_rights import RightsSnapshot, unique_fields
+from analysis import topic_search_artifacts as search
+from analysis.topic_serving_store import INVALID, REVISION_KEY, binding, hash_id, local, read_object
+from jobs.batch import topic_gold_publication as gold
+from jobs.batch import topic_industry_publication as industry
+from jobs.batch.topic_gold_inputs import Inputs, current_rights, generation_identity, instant, member_ref
+from jobs.batch.topic_search_inputs import Scope, parquet_proof_location, read_snapshot, search_allowed
+
+
+class StaleParent(ValueError):
+    """An independently published feature points to another G01."""
+
+
+@dataclass(frozen=True)
+class IndustryLocation:
+    profile: Path
+    captures: Path
+
+
+@dataclass(frozen=True)
+class SearchLocation:
+    root: Path
+    snapshots: tuple[Path, ...]
+
+
+def artifact_version(manifest: dict) -> None:
+    if type(manifest.get("schema_version")) is not int or manifest["schema_version"] != 1:
+        raise ValueError("Unsupported upstream schema version")
+
+
+def checked_head(root: Path) -> str | None:
+    path = root / "current.json"
+    if not path.exists() and not path.is_symlink():
+        return None
+    value = read_object(path)
+    if (set(value) != {"current", "previous"} or not hash_id(value["current"])
+            or (value["previous"] is not None and not hash_id(value["previous"]))):
+        raise ValueError("Invalid upstream publication pointer")
+    return value["current"]
+
+
+def document_key(row: dict) -> tuple[str, ...]:
+    return tuple(row[key] for key in REVISION_KEY)
+
+
+def display_allowed(rights: RightsSnapshot, row: dict, field: str, now: datetime) -> bool:
+    return all(rights.decide(*document_key(row), purpose, (field,), at=now).status == "allowed"
+               for purpose in ("persist_metadata", "display_evidence"))
+
+
+@dataclass(frozen=True)
+class Authority:
+    inputs: Inputs
+    gold_dir: Path
+    mode: str
+    active: bool
+    industry_location: IndustryLocation | None = None
+    search_location: SearchLocation | None = None
+
+    @property
+    def namespace(self) -> str:
+        return "active" if self.active else self.mode
+
+    def directory(self, root: Path) -> Path:
+        result = root / "v1" / self.inputs.source.space.dataset / self.namespace / self.gold_dir.name
+        if not hash_id(self.gold_dir.name) or any(path.is_symlink() for path in (result, *result.parents[:4])):
+            raise ValueError("Invalid Topic Serving profile directory")
+        return result
+
+    def active_generation(self) -> str | None:
+        if not self.active:
+            raise ValueError("Active lookup requires the active profile")
+        return checked_head(self.gold_dir)
+
+    def scope(self, generation: str) -> Scope:
+        return Scope(self.inputs, self.gold_dir, generation, self.mode, self.active)
+
+    def parent(self, generation: str) -> tuple[dict, dict]:
+        if not hash_id(generation):
+            raise ValueError("Invalid G01 generation")
+        local(self.gold_dir, directory=True)
+        local(self.gold_dir / "generations", directory=True)
+        manifest_path = self.gold_dir / "generations" / generation / "manifest.json"
+        declared = read_object(manifest_path)
+        artifact_version(declared)
+        manifest = gold.read_generation(self.gold_dir, generation)
+        if digest(manifest) != digest(declared):
+            raise ValueError("G01 Manifest changed during verification")
+        parent = manifest["identity"]
+        capture = parent["input_capture"]
+        artifact_version(capture)
+        if (tuple(self.gold_dir.parts[-4:]) != ("v1", parent["dataset"], self.namespace, parent["settings_id"])
+                or digest(parent) != digest(generation_identity(capture, self.mode, self.active))):
+            raise ValueError("G01 identity or mode does not match the Serving profile")
+        common = ("topic_catalog_generation", "topic_input_generation", "silver_snapshot", "silver_batches",
+                  "coverage_snapshot", "rights_generation", "topic_policy_key", "embedding_space")
+        return parent, {
+            "dataset": parent["dataset"], "namespace": self.namespace, "topic_gold_generation": generation,
+            "g01_settings_id": parent["settings_id"], "g01_capture_sha256": parent["input_capture_sha256"],
+            "g01_manifest_sha256": digest(manifest),
+            "analysis_mode": parent["analysis_mode"], "analysis_as_of": parent["analysis_as_of"],
+            "input_as_of": parent["input_as_of"], **{key: capture[key] for key in common},
+        }
+
+    @contextmanager
+    def guard(self, generation: str, parent: dict, *, active: bool):
+        # A serving reader opens only writer-created locks. The order matches G01, I01 and F01.
+        with ExitStack() as locks:
+            if active:
+                handle = locks.enter_context(local(self.gold_dir / ".writer.lock").open("rb"))
+                fcntl.flock(handle.fileno(), fcntl.LOCK_SH | fcntl.LOCK_NB)
+                if self.active_generation() != generation:
+                    raise StaleParent("Active G01 changed")
+            source, catalog = self.inputs.source, self.inputs.catalog
+            local(source.pointer)
+            local(catalog.pointer)
+            locks.enter_context(current_rights(self.inputs, parent, exact_head=active, serving_read=True))
+            current_catalog = catalog.pointers()["current"]
+            local(catalog.path(current_catalog))
+            current = catalog.read(current_catalog)
+            artifact_version(current)
+            yield source.rights.load()
+
+    def industry(self, generation: str, parent: dict, exact: str | None = None) -> tuple[dict, Path] | None:
+        location = self.industry_location
+        if location is None:
+            return None
+        if any(path.is_symlink() for path in (location.profile, *location.profile.parents[:3], location.captures)):
+            raise ValueError("Expected local I01 directories")
+        candidate = checked_head(location.profile) if exact is None else exact
+        if candidate is None:
+            return None
+        manifest = industry.read_manifest(location.profile, candidate)
+        artifact_version(manifest)
+        identity = manifest["identity"]
+        if identity["topic_gold_generation"] != generation:
+            raise StaleParent("I01 has another G01")
+        capture_hash = identity["industry_capture_sha256"]
+        if not hash_id(capture_hash):
+            raise ValueError("Invalid I01 capture ID")
+        capture = read_object(location.captures / f"{capture_hash}.json")
+        artifact_version(capture)
+        if (digest(capture) != capture_hash or capture["space"] != parent["input_capture"]["embedding_space"]
+                or instant(capture["available_at"]) > datetime.now(UTC)
+                or digest(identity) != digest(industry.generation_identity_for(parent, generation, capture, self.active))
+                or tuple(location.profile.parts[-4:]) != (
+                    "v1", parent["dataset"], self.namespace,
+                    industry.output_profile(Path(), identity).name,
+                )):
+            raise ValueError("I01 capture, asset references or settings mismatch")
+        verified = industry.read_generation(location.profile, candidate)
+        return {
+            "generation": candidate, "profile": location.profile.name,
+            "manifest_sha256": digest(verified), "capture_sha256": capture_hash,
+            "available_at": capture["available_at"], "assets": capture["industry_inputs"],
+        }, location.profile / "generations" / candidate
+
+    def search(self, generation: str, parent: dict, exact: str | None = None) -> tuple[dict, Path, dict] | None:
+        location = self.search_location
+        if location is None:
+            return None
+        scope = self.scope(generation)
+        profile = scope.output_profile(location.root, parent)
+        if exact is None:
+            if not profile.exists():
+                return None
+            names = search.pointer(profile)
+            if not names:
+                return None
+            exact = names[0]
+        folder, manifest = search.manifest_for(profile, exact)
+        bindings = manifest["identity"]["bindings"]
+        if bindings["topic_gold_generation"] != generation:
+            raise StaleParent("F01 has another G01")
+        capture = read_object(folder / "capture.json")
+        if digest(bindings) != digest(scope.bindings(parent, capture)):
+            raise ValueError("F01 publication does not bind the exact G01 and search capture")
+        sources = []
+        for snapshot in location.snapshots:
+            # An unrelated damaged snapshot must not mask this publication's original one.
+            try:
+                declared = read_object(local(snapshot, directory=True) / "snapshot.json")
+                if digest(declared) == manifest["snapshot_sha256"]:
+                    sources.append(snapshot)
+            except INVALID:
+                continue
+        for snapshot in sources:
+            try:
+                source = read_snapshot(snapshot)
+                if digest(source) != manifest["snapshot_sha256"] or digest(source["bindings"]) != digest(bindings):
+                    raise ValueError("F01 physical publication uses a different Spark snapshot")
+                path, identity = parquet_proof_location(snapshot, source)
+                if any(local(parent_path, directory=True).stat().st_mode & 0o077
+                       for parent_path in (path.parent, path.parent.parent)):
+                    raise PermissionError("F01 Parquet verification requires a private location")
+                proof = read_object(path)
+                artifact_version(proof)
+                if (set(proof) != {*identity, "schema_version", "logical_population_sha256"}
+                        or not hash_id(proof["logical_population_sha256"])
+                        or digest({key: proof[key] for key in identity}) != digest(identity)):
+                    raise ValueError("F01 Parquet verification does not bind this snapshot")
+                search.check_payloads(folder, manifest)
+                return {
+                    "generation": manifest["generation"], "publication": exact, "profile": profile.name,
+                    "manifest_sha256": digest(manifest), "snapshot_sha256": digest(source),
+                    "proof_sha256": digest(proof), "population_sha256": proof["logical_population_sha256"],
+                    "available_at": bindings["search_available_at"],
+                }, folder, manifest
+            except INVALID:
+                continue
+        raise ValueError("Missing or damaged evidence for the original F01 physical publication")
+
+
+def validate_search_rights(folder: Path, parent: dict, rights: RightsSnapshot, members: list[dict]) -> None:
+    """Check every indexed revision, including all contributors of every indexed Topic."""
+    pinned = {document_key(row): row for row in members}
+    historical = RightsSnapshot.parse(parent["input_capture"]["rights"])
+    at, now = instant(parent["input_as_of"]), datetime.now(UTC)
+    indexed = set()
+    with local(folder / "documents.jsonl").open("rb") as stream:
+        for line in stream:
+            group = json.loads(line, object_pairs_hook=unique_fields)
+            if not isinstance(group, list) or not group:
+                raise ValueError("Invalid F01 document mapping")
+            for ref in group:
+                key = document_key(ref)
+                row = pinned[key]
+                if key in indexed or member_ref(ref) != member_ref(row):
+                    raise ValueError("F01 document mapping is not the pinned revision or vector")
+                indexed.add(key)
+                if not (search_allowed(historical, row, at) and search_allowed(rights, row, now)):
+                    raise PermissionError("F01 document no longer permits search")
+    # F01's original population proof checked Centroids against these exact references.
+    with local(folder / "topic_documents.jsonl").open("rb") as stream:
+        for line in stream:
+            link = json.loads(line)
+            if not isinstance(link, list) or len(link) != 5 or tuple(link[1:]) not in indexed:
+                raise ValueError("F01 Centroid contributor does not resolve to an indexed revision")
+
+
+def feature_state(attempt):
+    try:
+        item = attempt()
+        return binding("ready", item[0]) if item is not None else binding("not_ready"), item
+    except StaleParent:
+        return binding("stale_parent"), None
+    except PermissionError:
+        return binding("unavailable"), None
+    except INVALID:
+        return binding("corrupt"), None

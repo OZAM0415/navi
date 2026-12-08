@@ -26,7 +26,7 @@ from jobs.batch.topic_input import TopicInputs, eligible_members, spark_rows
 from jobs.batch.trends import select_silver
 
 
-def run_scenario(root: Path, *, explain: bool = False, verify_downstream=None, search_rights: bool = False):
+def run_scenario(root: Path, *, explain: bool = False, verify_downstream=None, search_rights: bool = False, display_rights: bool = False):
     root.mkdir(mode=0o700, parents=True, exist_ok=True)
     epoch = datetime.now(UTC).replace(minute=0, second=0, microsecond=0)
     start = epoch - timedelta(hours=1)
@@ -65,6 +65,8 @@ def run_scenario(root: Path, *, explain: bool = False, verify_downstream=None, s
     }
     if search_rights:
         rule["permissions"]["index_search"] = ["vector"]
+    if display_rights:
+        rule["permissions"].update(persist_metadata=["title", "canonical_url"], display_evidence=["title", "canonical_url"])
     rights = store.replace({"schema_version": 1, "policies": [rule]})
     space = EmbeddingSpace("mock", "nabi/mock-embedding", "mock-v1", "title-v1", "mock", 1024)
     source = TopicInputs(root / "topic-input", store, space)

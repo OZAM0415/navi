@@ -24,6 +24,7 @@ from jobs.batch import topic_industry_publication as publication
 from jobs.batch.topic_gold import generation_identity
 from jobs.batch.topic_gold_inputs import Inputs, current_rights, instant, json_file, pinned_inputs
 from jobs.batch.topic_industry_mapping import KEYS, build_outputs
+from jobs.batch.topic_industry_publication import generation_identity_for, industry_scope, output_profile, verify_availability
 from jobs.batch.topic_input import TopicInputs, decisions
 from jobs.batch.topic_trends import REVISION_KEY, duplicate_keys
 from jobs.batch.trends import read_current_documents
@@ -98,11 +99,6 @@ def read_asset_capture(path: Path, assets: Assets, space: EmbeddingSpace) -> dic
     return record
 
 
-def verify_availability(parent: dict, capture: dict) -> None:
-    if parent["analysis_mode"] == "pit" and instant(capture["available_at"]) > instant(parent["input_as_of"]):
-        raise ValueError("Industry PIT evidence was unavailable at the pinned G01 input cutoff")
-
-
 def read_parent(directory: Path, generation: str, mode: str, active: bool) -> dict:
     parent = upstream.read_generation(directory, generation)["identity"]
     namespace = "active" if active else mode
@@ -111,40 +107,6 @@ def read_parent(directory: Path, generation: str, mode: str, active: bool) -> di
             or parent != generation_identity(parent["input_capture"], mode, active)):
         raise ValueError("Topic Gold generation, profile or mode mismatch")
     return parent
-
-
-def industry_scope(parent: dict, industry_inputs: dict, active: bool) -> dict:
-    return {
-        "namespace": "active" if active else parent["analysis_mode"],
-        "topic_gold_settings_id": parent["settings_id"],
-        "embedding_space": parent["input_capture"]["embedding_space"],
-        "industry_inputs": industry_inputs,
-    }
-
-
-def generation_identity_for(
-    parent: dict, parent_generation: str, capture: dict, active: bool,
-) -> dict:
-    verify_availability(parent, capture)
-    input_capture = parent["input_capture"]
-    return {
-        "contract_version": 1, "dataset": "mock", "analysis_scope": "catalog_membership",
-        **industry_scope(parent, capture["industry_inputs"], active),
-        "analysis_mode": parent["analysis_mode"], "analysis_as_of": parent["analysis_as_of"],
-        "input_as_of": parent["input_as_of"], "topic_gold_generation": parent_generation,
-        "topic_gold_capture_sha256": parent["input_capture_sha256"],
-        "topic_catalog_generation": input_capture["topic_catalog_generation"],
-        "topic_input_generation": input_capture["topic_input_generation"],
-        "silver_snapshot": input_capture["silver_snapshot"], "coverage_snapshot": input_capture["coverage_snapshot"],
-        "rights_generation": input_capture["rights_generation"],
-        "topic_policy_key": input_capture["topic_policy_key"], "industry_capture_sha256": digest(capture),
-        "industry_available_at": capture["available_at"],
-    }
-
-
-def output_profile(root: Path, identity: dict) -> Path:
-    settings_id = digest([identity["topic_gold_settings_id"], identity["embedding_space"], identity["industry_inputs"]])
-    return root / "v1" / "mock" / identity["namespace"] / settings_id
 
 
 @contextmanager

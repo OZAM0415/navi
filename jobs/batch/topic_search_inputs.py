@@ -262,15 +262,20 @@ def population_signatures(rows: dict) -> dict:
     return signatures
 
 
-def parquet_verification(snapshot: Path, manifest: dict, expected: dict) -> tuple[Path, dict]:
-    """Describe the Spark read-back proof, isolated from the exchange and its manifest."""
+def parquet_proof_location(snapshot: Path, manifest: dict) -> tuple[Path, dict]:
+    """Locate the Spark read-back proof independently of the exchange."""
     files = {name: value for name, value in manifest["files"].items() if name.startswith("parquet/")}
     identity = {"bindings_sha256": digest(manifest["bindings"]), "parquet_files": files}
     root = snapshot.parent / ".topic-search-snapshots" / "verified-parquet"
     for path in (root.parent, root):
         check_local(path)
+    return root / f"{digest(identity)}.json", identity
+
+
+def parquet_verification(snapshot: Path, manifest: dict, expected: dict) -> tuple[Path, dict]:
+    path, identity = parquet_proof_location(snapshot, manifest)
     rows = {table: sorted(signatures.items()) for table, signatures in expected.items()}
-    return root / f"{digest(identity)}.json", {
+    return path, {
         "schema_version": 1, **identity, "logical_population_sha256": digest(rows),
     }
 

@@ -12,11 +12,63 @@ from analysis.event_catalog import atomic_json
 from analysis.events import digest, utc
 from analysis.search_contract import HASH, fsync_directory, private_publication_stage
 from jobs.batch.topic_gold_publication import INVALID, pointer, private_directory, table_artifacts
-from jobs.batch.topic_industry_mapping import TABLES
+
+TOPIC_KEY = ["topic_id"]
+MAP_KEY = ["topic_id", "industry_code"]
+EVIDENCE_KEY = [*MAP_KEY, "source", "doc_id", "revision_id"]
+KEYS = {
+    "topic_industry_status": TOPIC_KEY,
+    "topic_industries": MAP_KEY,
+    "topic_industry_evidence": EVIDENCE_KEY,
+    "topic_industry_nodes": MAP_KEY,
+    "topic_industry_edges": ["topic_id", "source_sha256", "cell"],
+    "topic_industry_paths": ["topic_id", "route_id"],
+}
+TABLES = tuple(KEYS)
+
 
 Guard = Callable[[dict], AbstractContextManager]
 # JSON decoding and canonical checksum calculation can exceed the parser nesting limit.
 READ_INVALID = (*INVALID, RecursionError)
+
+
+def verify_availability(parent: dict, capture: dict) -> None:
+    if parent["analysis_mode"] == "pit" and datetime.fromisoformat(capture["available_at"]) > datetime.fromisoformat(parent["input_as_of"]):
+        raise ValueError("Industry PIT evidence was unavailable at the pinned G01 input cutoff")
+
+
+def industry_scope(parent: dict, industry_inputs: dict, active: bool) -> dict:
+    return {
+        "namespace": "active" if active else parent["analysis_mode"],
+        "topic_gold_settings_id": parent["settings_id"],
+        "embedding_space": parent["input_capture"]["embedding_space"],
+        "industry_inputs": industry_inputs,
+    }
+
+
+def generation_identity_for(
+    parent: dict, parent_generation: str, capture: dict, active: bool,
+) -> dict:
+    verify_availability(parent, capture)
+    input_capture = parent["input_capture"]
+    return {
+        "contract_version": 1, "dataset": "mock", "analysis_scope": "catalog_membership",
+        **industry_scope(parent, capture["industry_inputs"], active),
+        "analysis_mode": parent["analysis_mode"], "analysis_as_of": parent["analysis_as_of"],
+        "input_as_of": parent["input_as_of"], "topic_gold_generation": parent_generation,
+        "topic_gold_capture_sha256": parent["input_capture_sha256"],
+        "topic_catalog_generation": input_capture["topic_catalog_generation"],
+        "topic_input_generation": input_capture["topic_input_generation"],
+        "silver_snapshot": input_capture["silver_snapshot"], "coverage_snapshot": input_capture["coverage_snapshot"],
+        "rights_generation": input_capture["rights_generation"],
+        "topic_policy_key": input_capture["topic_policy_key"], "industry_capture_sha256": digest(capture),
+        "industry_available_at": capture["available_at"],
+    }
+
+
+def output_profile(root: Path, identity: dict) -> Path:
+    settings_id = digest([identity["topic_gold_settings_id"], identity["embedding_space"], identity["industry_inputs"]])
+    return root / "v1" / "mock" / identity["namespace"] / settings_id
 
 
 def generation_directory(root: Path) -> Path:

@@ -9,20 +9,9 @@ from analysis.industry_mapping import path_rows
 from analysis.topic_industry_mapping import IndustrySettings, ProfileSet, shortlist
 from jobs.batch.industry_mapping import PATH_SCHEMA
 from jobs.batch.topic_gold_inputs import member_ref
+from jobs.batch.topic_industry_publication import EVIDENCE_KEY, KEYS, MAP_KEY, TABLES, TOPIC_KEY
 from jobs.batch.topic_trends import DOC_KEY, REVISION_KEY, duplicate_keys
 
-TOPIC_KEY = ["topic_id"]
-MAP_KEY = ["topic_id", "industry_code"]
-EVIDENCE_KEY = [*MAP_KEY, "source", "doc_id", "revision_id"]
-KEYS = {
-    "topic_industry_status": TOPIC_KEY,
-    "topic_industries": MAP_KEY,
-    "topic_industry_evidence": EVIDENCE_KEY,
-    "topic_industry_nodes": MAP_KEY,
-    "topic_industry_edges": ["topic_id", "source_sha256", "cell"],
-    "topic_industry_paths": ["topic_id", "route_id"],
-}
-TABLES = tuple(KEYS)
 
 
 def verified_topics_and_members(catalog: dict, members: list[dict]) -> tuple[list, list]:

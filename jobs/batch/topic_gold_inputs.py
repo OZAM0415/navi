@@ -16,7 +16,7 @@ from collectors.nabi_collector.storage import CollectionStorage
 from jobs.batch.collection_coverage import COMPLETE, classify
 from jobs.batch.scoring import COMPONENTS, SCORING_VERSION, Settings
 from jobs.batch.topic_gold_publication import private_directory
-from jobs.batch.topic_input import TopicInputs
+from jobs.batch.topic_input import TopicInputs, decisions
 from jobs.silver_snapshot import batch_directories, select_silver
 
 
@@ -160,17 +160,17 @@ class Inputs:
     catalog: TopicCatalog
 
     @contextmanager
-    def stable_heads(self):
+    def stable_heads(self, *, read_only: bool = False):
         """Coordinate with the existing sequential writers at capture and commit boundaries."""
         with ExitStack() as locks:
             for path in (self.silver / ".writer.lock", self.catalog.root / ".batch.lock",
                          self.source.root / ".writer.lock"):
                 handle = locks.enter_context(path.open("rb"))
                 fcntl.flock(handle.fileno(), fcntl.LOCK_SH | fcntl.LOCK_NB)
-            locks.enter_context(self.source.rights.locked())
+            locks.enter_context(self.source.rights.locked(read_only=True) if read_only else self.source.rights.locked())
             yield
 
-    def current_input(self, now: datetime) -> tuple[dict, list[dict], list[Path]]:
+    def current_input(self, now: datetime, *, verify_policy_generation: bool = True) -> tuple[dict, list[dict], list[Path]]:
         generation = self.source._pointer().get("current")
         manifest, members = self.source._read(generation)
         identity = manifest["identity"]
@@ -179,7 +179,8 @@ class Inputs:
         batches, reference = select_silver(self.silver, identity["silver_as_of"])
         if reference != identity["silver_snapshot"] or batches != batch_directories(self.silver):
             raise ValueError("Current Topic Input does not cover the fixed Silver head")
-        self.source._check_rights(identity["rights_generation"], members)
+        if verify_policy_generation:
+            self.source._check_rights(identity["rights_generation"], members)
         return manifest, members, batches
 
 
@@ -299,11 +300,14 @@ def member_ref(row: dict) -> tuple[str, ...]:
 
 
 @contextmanager
-def current_rights(inputs: Inputs, identity: dict, *, exact_head: bool = False):
+def current_rights(
+    inputs: Inputs, identity: dict, *, exact_head: bool = False, serving_read: bool = False,
+):
     snapshot = identity["input_capture"]
-    with inputs.stable_heads():
+    with inputs.stable_heads(read_only=True) if serving_read else inputs.stable_heads():
         now = datetime.now(UTC)
-        manifest, current, _ = inputs.current_input(now)
+        manifest, current, _ = (inputs.current_input(now, verify_policy_generation=False)
+                                 if serving_read else inputs.current_input(now))
         rights = inputs.source.rights.load()
         _, pinned = inputs.source._read(snapshot["topic_input_generation"])
         historical = RightsSnapshot.parse(snapshot["rights"])
@@ -312,7 +316,7 @@ def current_rights(inputs: Inputs, identity: dict, *, exact_head: bool = False):
         captured = instant(snapshot["input_as_of"])
         for row in pinned:
             # Catalog counts also include members without permission for the selected time field.
-            if member_ref(row) not in refs:
+            if member_ref(row) not in refs or (serving_read and decisions(rights, row, now) is None):
                 raise PermissionError("Topic Gold catalog contribution no longer meets current rights or revision")
             if permitted(historical, row, scope, captured) and (
                 not permitted(rights, row, scope, now) or (permitted(historical, row, "publisher", captured)
