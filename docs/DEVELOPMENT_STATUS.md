@@ -720,3 +720,12 @@ Git 확인은 `git switch main`, `git merge --ff-only docs/handoff-integration`,
 - 10만 논리 문서에서 p50은 권리 I/O를 분리한 미필터 검색 5.066 ms, 출처 약 5% 선택 1.208 ms였습니다. 전체 그룹 순회 때의 같은 출처 필터 p50은 18.211 ms였습니다. 최대 RSS 1,894.6 MiB는 원본·빌드·재로딩을 포함합니다. [측정과 조건](TOPIC_SEARCH.md#성능-측정)
 - README 다단계 파이프라인의 Mermaid 두 블록은 노드·간선 구문과 선언·연결 관계를 정적으로 검사했습니다. 변경 문서의 로컬 Markdown 링크와 앵커 169개를 확인했습니다. 별도 Mermaid 렌더러는 실행하지 않았습니다.
 - P0 판정은 유지됩니다. 실제 자료의 검색 품질·운영 AMD64, 상시 권리·세대 갱신 비용, S01 Topic Serving과 A01 검색 API 및 A02 화면 전환이 남아 있습니다. S01은 정확한 물리 게시물과 논리 세대, 동일 G01, 현재 권리를 묶습니다. 로컬 main 병합은 별도 승인을 기다립니다. [S01 전달 계약](TOPIC_SEARCH.md#s01-전달-계약)
+
+## F01 최종 검토 차단 결함 수정
+
+- 기준 `001e1fa`, 브랜치 `feat/topic-faiss`, 통합 기준 `00cdba6`. Topic Input·Catalog 포인터의 객체·필수 필드·세대 참조·중복 키 검증과 검색 Manifest·프로필의 엄격한 버전 검증을 추가했습니다. 독립 리뷰에서 Event Backend 이미지에는 `analysis.source_rights`가 없는 것을 확인해 Topic 포인터 판독 함수 안에서만 가져옵니다. 최소 Docker 파일 경계를 가정한 Backend import를 통과했습니다.
+- 수정 전 포인터·Manifest 관련 입력에서 실패 23건을 확인했고, 이후 중복 키와 프로필 자료형 문제도 각각 2건씩 추가 재현했습니다. 기존의 `files` 배열 격리 외에 Manifest 버전의 정수·bool·float 구분, 정확 조회, 활성 fallback, 보관 후보 격리를 대조했습니다. Mac·Linux ARM64에서 각각 손상된 상위 포인터의 신규·캐시 조회 120건을 차단하고 복원 뒤 정상 조회를 확인했습니다.
+- 초기 빌더는 적격 행 누락, Topic 누락, 두 표현에서 같은 행 누락, Parquet만 변형한 4가지 스냅샷을 거부하지 못했습니다. 단일 Manifest 체크섬이나 행 수 비교는 신뢰하는 적격 모집단의 완전성을 증명하지 못합니다. Spark의 실제 Parquet 양방향 비교와 파일 읽기 전후 SHA-256, 분리된 로컬 증거, CPU의 고정 모집단 대비 JSONL 전체 키·내용 검증을 추가했습니다. Parquet 읽기 검증 뒤 바이트가 변하거나 현재 권리가 바뀌면 게시하지 않습니다. 기존 정상 활성 포인터와 불변 게시물을 유지하는 12개 변형 시험을 통과했습니다. [수정 계약](../contracts/search/topic_faiss_v1.md) · [실행과 완전성](TOPIC_SEARCH.md#스냅샷-완전성)
+- Collector·Spark 211, AI 25, FAISS 54, Backend 18, Vue 9개 통과입니다. Mac Local과 Linux ARM64 Standalone에서 Active·PIT·Backfill 전체를 합성 검증했습니다. 기준 main과 같은 기존 Event 재구축 논리 세대 `f2fd7613…` 및 문서·Event 검색 결과, 사전 후보 구성의 9,900개 비교 결과가 일치했습니다. 기존 PySpark·Backend 경고 각 1건입니다. Mermaid 렌더링은 기존 환경에서 미검증입니다.
+- 5문서 CPU 빌드·게시를 동일 입력으로 9회 교대 측정한 중앙값은 12.094→14.744 ms, 별도 모집단·증거 확인은 4.001 ms였습니다. 두 최대 RSS 범위가 겹칩니다. 기존 10만 합성 문서 필터 결과(18.211→1.208 ms)와 다른 실험입니다. [비용과 재현](TOPIC_SEARCH.md#최종-검토-수정-비용)
+- 기존 P0, 실제 자료 이용 제한과 운영 AMD64·실제 품질 미검증 상태를 유지합니다. S01은 정확한 논리·물리 게시물과 상위 세대 및 현재 검색 적격성 검증을 함께 사용합니다.

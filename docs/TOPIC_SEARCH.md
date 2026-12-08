@@ -28,9 +28,18 @@ export PYSPARK_SUBMIT_ARGS='--master local[2] --conf spark.ui.enabled=false --co
 
 Linux ARM64는 검증된 이미지를 사용하는 [Standalone Compose](../infra/spark/README.md#compose-standalone-검증)와 `infra/spark/compose.mvp.yaml`을 사용합니다. Driver에서 위 `prepare`를 `PYSPARK_SUBMIT_ARGS=--properties-file /opt/nabi/spark-defaults.conf pyspark-shell` 설정과 동작 데이터 마운트 `/nabi/data/<새 경로>`로 실행합니다. 기존 `nabi-search:1.14.3` 이미지에도 소스와 **같은 컨테이너 절대 데이터 경로**를 마운트하여 `verify`를 실행합니다. Silver 스냅샷 해시에 그 경로가 포함됩니다.
 
-두 환경에서 문서 5건·Topic 1건·소속 3건이 검색에 게시됐고 G01의 집계 적격 문서는 4건이었습니다. Active·Backfill 각각의 논리 세대 재사용, 정확 조회, 활성 포인터 보존 및 권리 변경 후 캐시 차단을 확인했습니다. Spark 파일 쓰기 직후 권리를 변경한 경우 스냅샷 공개를 차단했습니다.
+두 환경에서 문서 5건·Topic 1건·소속 3건이 검색에 게시됐고 G01의 집계 적격 문서는 4건이었습니다. Active·PIT·Backfill 각각의 논리 세대 재사용, 정확 조회, 활성 포인터 보존 및 권리 변경 후 캐시 차단을 확인했습니다. Spark 파일 쓰기 직후 권리를 변경하거나 읽기 검사 이후 Parquet 바이트를 바꾸면 스냅샷 공개를 차단했습니다. 각 환경에서 손상된 상위 포인터를 사용하는 신규·캐시 조회 120건이 모두 제공을 차단했습니다.
 
 기존 적격 입력에는 `python -B -m jobs.batch.topic_search_snapshot capture --capture-root <private-root>`로 설정 증거를 만든 뒤 `export --help`에 표시되는 인수에 G01과 입력 경로를 전달합니다. 검색 런타임에서는 `python -B -m jobs.batch.topic_search build --help`와 `query --help`를 사용합니다. 질의 파일은 `space`와 `vector`를 가진 로컬 JSON입니다. `--active`는 활성 네임스페이스를 고르고, `--archived`는 해당 네임스페이스에서도 지정 G01의 보관 탐색을 요청합니다. `--generation`과 `--publication`은 범위를 더 좁힙니다.
+
+
+## 스냅샷 완전성
+
+Spark는 고정 입력에서 문서·Topic·Bridge를 투영하고 실제 Parquet을 다시 읽어 스키마, 기대 행 수와 행 해시의 다중집합을 양방향으로 비교합니다. 행별 해시를 교환해 전체 벡터 배열을 비교용으로 셔플하거나 Driver로 수집하는 일을 피합니다. Spark의 같은 스키마와 JSON 인코딩으로 양쪽을 비교합니다. 파일 해시가 읽기 전후 동일할 때만 출력과 분리된 비공개 검증 디렉터리에 Spark 읽기 증거를 남깁니다.
+
+CPU 빌더는 원본 JSONL의 선언 행 수와 체크섬에 더해 고정 G01·Topic Input·Catalog·Silver와 권리에서 전체 기대 키·행 해시를 독립 계산합니다. 비교 중 같은 키의 중복과 추가를 거부하고, 마지막에 미확인 기대 키가 하나라도 있으면 빌드를 중단합니다. 문서 벡터 내용은 고정 Topic Input의 원래 해시와 비교하며, Topic은 원래 Centroid를 검증합니다. 매 질의에서는 게시된 인덱스의 기여 문서에 대해 현재 권리를 다시 확인합니다.
+
+업스트림 권리 변경이나 증거 파일 누락으로 검증에 실패하면 동일 스냅샷을 재사용하기 전에 새 경로로 재내보냅니다. 데이터를 다른 환경에서 이용할 때는 Spark가 만든 스냅샷과 같은 상위 경로의 `.topic-search-snapshots/verified-parquet/`를 함께 보존합니다. 검증 증거는 신뢰하는 로컬 Spark 작성자와 비공개 파일 권한을 전제로 하며 외부 작성자의 서명을 대체하지 않습니다.
 
 ## 보관 조회와 권리
 
@@ -70,6 +79,23 @@ for nabi_count in 1000 10000 100000; do
   "$nabi_runtime/faiss-dev/.venv/bin/python" -B -m benchmarks.topic_search "$nabi_count" "$nabi_bench/$nabi_count"
 done
 "$nabi_runtime/faiss-dev/.venv/bin/python" -B -m benchmarks.topic_search 0 "$nabi_bench/archive"
+```
+
+
+### 최종 검토 수정 비용
+
+Mac ARM64에서 같은 5문서·1 Topic·3 Bridge의 활성 합성 스냅샷을 사용해 `001e1fa`와 수정본으로 프로세스를 각각 9회 교대로 시작했습니다. 매회 새 출력으로 처음 게시했고 FAISS는 단일 스레드입니다. 논리 검색 세대 ID는 전후 동일했습니다.
+
+| 구간 | 수정 전 중앙값 | 수정 후 중앙값 |
+|---|---:|---:|
+| CPU 빌드·첫 게시 | 12.094 ms | 14.744 ms |
+| 고정 집합·Parquet 증거 확인 | 미계측 | 4.001 ms |
+| 프로세스 최대 RSS | 46.344 MiB | 45.750 MiB |
+
+최대 RSS 범위는 각각 44.031–48.094 MiB와 44.969–47.062 MiB로 겹칩니다. 이 표본으로 메모리 개선을 판단할 수 없습니다. Spark의 활성 스냅샷 Parquet 읽기 비교에 기록된 세 테이블 시간의 합은 Mac 0.887초, Linux ARM64 Standalone 0.922초였습니다. 이는 동시 검증 실행에서 얻은 별도 단계 실측입니다. 위 CPU 측정이나 기존 10만 문서 필터 측정과 합산할 수 없습니다. 신규 완전성 검증의 대규모 CPU·Spark 메모리는 미측정입니다.
+
+```bash
+"$nabi_runtime/faiss-dev/.venv/bin/python" -B -m benchmarks.topic_search_build   "$nabi_run/run" "$(mktemp -d /tmp/nabi-topic-faiss-build.XXXXXX)/published"
 ```
 
 ## S01 전달 계약

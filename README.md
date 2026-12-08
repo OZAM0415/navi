@@ -262,7 +262,7 @@ Complete-link는 미할당 Pending을 대상으로 신규 Topic을 찾습니다.
 
 **구현과 검증 범위.** Topic Input·Catalog, G01 Topic Gold, I01 Topic Industry Gold, F01 Topic 검색까지 합성 종단간 검증을 완료했습니다. I01은 실측 한국은행 거래표와 합성 Topic·산업 프로파일을 사용합니다. Topic Serving(S01), 검색 API(A01), Vue 전환(A02)은 후속 개발입니다. 실제 산업 매핑·검색 품질과 AMD64 운영 수용은 별도입니다.
 
-**세대 의존성.** I01은 Catalog·Topic Input·Silver 스냅샷·Coverage·권리가 고정된 G01과 버전·해시가 일치하는 산업 입력을 사용합니다. PIT 재현과 나중에 확보한 입력을 쓰는 Backfill은 게시 경로가 분리되며, 조회 시 현재 권리를 확인합니다. F01은 같은 G01의 최신 리비전과 Catalog Centroid를 고정하고 검색 이용 권리를 확인합니다. 검증된 스냅샷으로 재구축할 수 있고, 정확한 보관 조회와 활성 fallback을 별도로 제공합니다. [F01 검색 계약](contracts/search/topic_faiss_v1.md) · [F01 재현과 성능](docs/TOPIC_SEARCH.md#성능-측정)
+**세대 의존성.** I01은 Catalog·Topic Input·Silver 스냅샷·Coverage·권리가 고정된 G01과 버전·해시가 일치하는 산업 입력을 사용합니다. PIT 재현과 나중에 확보한 입력을 쓰는 Backfill은 게시 경로가 분리되며, 조회 시 현재 권리를 확인합니다. F01은 같은 G01의 최신 리비전과 Catalog Centroid를 고정하고 검색 이용 권리를 확인합니다. 고정 입력과 Parquet·JSONL의 완전성을 검증한 스냅샷으로 재구축할 수 있고, 정확한 보관 조회와 활성 fallback을 별도로 제공합니다. [F01 검색 계약](contracts/search/topic_faiss_v1.md) · [F01 재현과 성능](docs/TOPIC_SEARCH.md#성능-측정)
 
 **해석과 한계.** I01 점수는 Catalog의 전체 적격 소속을 설명합니다. 개별 G01 시간창은 별도의 집계 범위입니다. Centroid는 복합 주제의 소수 산업 신호를 약하게 만들 수 있습니다. 공식 거래액은 2020년의 관측 구조를 기록하며, 의미 유사도와 트렌드 점수는 독립 지표입니다. [Topic 알고리즘 설계](docs/TOPIC_CLUSTERING_DESIGN.md) · [Topic 탐지와 합성 실험](docs/TOPIC_DETECTION.md#합성-성능) · [G01 집계·세대 재현](docs/TOPIC_GOLD.md) · [I01 계약](contracts/industry/topic_mapping_v1.md) · [I01 실측](docs/TOPIC_INDUSTRY.md#확인한-합성-결과) · [그래프 출력 규모 실험](benchmarks/topic_industry.py) · [시스템 설계](docs/02_ARCHITECTURE.md)
 
@@ -331,7 +331,7 @@ benchmarks/   FAISS 등 재현용 성능 측정
 
 | 검증 | 재현 환경 및 결과 |
 |---|---|
-| F01 전체 회귀 | Python **261개**, Vue **9개** 통과. Collector·Spark 183개, AI 25개, FAISS 35개, Backend 18개입니다. Mac 및 Linux ARM64 Spark Standalone에서 G01→F01 합성 검증을 실행했습니다. [F01 검증 기록](docs/TOPIC_SEARCH.md#합성-재현) |
+| F01 전체 회귀 | Python **308개**, Vue **9개** 통과. Collector·Spark 211개, AI 25개, FAISS 54개, Backend 18개입니다. Mac 및 Linux ARM64 Spark Standalone에서 G01→F01 합성 검증을 실행했습니다. [F01 검증 기록](docs/TOPIC_SEARCH.md#합성-재현) |
 | 기존 Event MVP HTTP·브라우저 | 이전 검증에서 Postman **5개**, Chrome **63개** 검사 통과. |
 | 합성 종단간 | 새 문서와 리비전이 들어올 때 문서 수, 계보, 사건 ID를 비교합니다. 같은 입력의 반복 게시와 서비스 재시작에서 Serving 세대 재사용을 확인하는 시나리오가 포함됩니다. |
 | A5000 실제 CUDA 추론 | RTX A5000, 실제 BGE-M3 CUDA 모델, 합성 입력, 루프백 요청으로 배치를 **3회** 측정했습니다. **85.05 documents/s**, 요청 지연 중앙값 **16.99 ms**, VRAM **1,375 / 24,564 MiB**입니다. |
