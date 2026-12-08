@@ -26,7 +26,7 @@ from jobs.batch.topic_input import TopicInputs, eligible_members, spark_rows
 from jobs.batch.trends import select_silver
 
 
-def run_scenario(root: Path, *, explain: bool = False, verify_downstream=None):
+def run_scenario(root: Path, *, explain: bool = False, verify_downstream=None, search_rights: bool = False):
     root.mkdir(mode=0o700, parents=True, exist_ok=True)
     epoch = datetime.now(UTC).replace(minute=0, second=0, microsecond=0)
     start = epoch - timedelta(hours=1)
@@ -63,6 +63,8 @@ def run_scenario(root: Path, *, explain: bool = False, verify_downstream=None):
         "effective_from": (start - timedelta(days=1)).isoformat(), "expires_at": None,
         "permissions": {"persist_vector": ["vector"], "analyze": ["vector", "published_at", "publisher", "origin_ref"]},
     }
+    if search_rights:
+        rule["permissions"]["index_search"] = ["vector"]
     rights = store.replace({"schema_version": 1, "policies": [rule]})
     space = EmbeddingSpace("mock", "nabi/mock-embedding", "mock-v1", "title-v1", "mock", 1024)
     source = TopicInputs(root / "topic-input", store, space)
@@ -158,6 +160,8 @@ def run_scenario(root: Path, *, explain: bool = False, verify_downstream=None):
             on_revoked()
         assert publication.read_current(directory, lambda item: current_rights(inputs, item)) is None
         proof["revoked_read_blocked"] = True
+        if search_rights:
+            store.replace({"schema_version": 1, "policies": [rule]})
         print(json.dumps(proof, sort_keys=True), flush=True)
     finally:
         spark.stop()

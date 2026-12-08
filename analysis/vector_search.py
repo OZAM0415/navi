@@ -94,23 +94,24 @@ class ExactIndex:
 
 def search_exact(
     index: faiss.IndexFlatIP, evidence: tuple[tuple[EvidenceT, ...], ...], vector: ArrayLike, k: int,
-    predicate: Callable[[EvidenceT], bool] | None = None,
+    predicate: Callable[[EvidenceT], bool] | None = None, *,
+    selected: dict[int, tuple[EvidenceT, ...]] | None = None,
 ) -> list[Hit[EvidenceT]]:
     if type(k) is not int or k < 1:
         raise ValueError("k must be positive")
     query = unit_float32(vector).reshape(1, DIMENSION)
-    groups = evidence
-    params = None
-    count = len(groups)
     if predicate is not None:
-        selected = {position: tuple(row for row in group if predicate(row))
-                                for position, group in enumerate(groups)}
-        eligible = {index: group for index, group in selected.items() if group}
-        count = len(eligible)
-        groups = eligible
-        if count:
-            ids = np.fromiter(eligible, dtype=np.int64, count=count)
-            params = faiss.SearchParameters(sel=faiss.IDSelectorBatch(ids))
+        filtered = {
+            position: tuple(row for row in group if predicate(row))
+            for position, group in enumerate(evidence)
+        }
+        selected = {position: rows for position, rows in filtered.items() if rows}
+    groups = evidence if selected is None else selected
+    count = len(groups)
+    params = None
+    if selected:
+        ids = np.fromiter(selected, dtype=np.int64, count=count)
+        params = faiss.SearchParameters(sel=faiss.IDSelectorBatch(ids))
     if not count:
         return []
 

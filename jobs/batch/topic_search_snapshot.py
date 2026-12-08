@@ -13,7 +13,7 @@ from analysis.search_contract import fsync_directory, private_publication_stage
 from analysis.source_rights import RightsSnapshot
 from jobs.batch.topic_search_inputs import (
     DOCUMENT_FIELDS, LINK_FIELDS, REVISION_KEY, Scope, add_scope_arguments, eligible_projection, instant,
-    profile_capture, scope_from_arguments, snapshot_artifacts, verify_profile_capture,
+    profile_capture, scope_from_arguments, search_allowed, snapshot_artifacts, verify_profile_capture,
 )
 from jobs.batch.topic_gold_publication import private_directory
 from jobs.batch.topic_trends import duplicate_keys
@@ -35,7 +35,7 @@ def export(spark: SparkSession, scope: Scope, capture_path: Path, output: Path, 
     capture = verify_profile_capture(capture_path, pit_at=captured if scope.mode == "pit" else None)
     bindings = scope.bindings(parent, capture)
     batches, members, catalog = scope.pinned(parent)
-    with scope.guard(parent) as rights:
+    with scope.guard(parent, require_head=scope.active) as rights:
         selected, topics, links = eligible_projection(
             members, catalog, RightsSnapshot.parse(gold["rights"]), rights, captured, datetime.now(UTC))
 
@@ -52,8 +52,8 @@ def export(spark: SparkSession, scope: Scope, capture_path: Path, output: Path, 
     vectors = spark.read.schema("embedding_key string, vector array<double>").option("mode", "FAILFAST").json(str(vectors_path))
     if duplicate_keys(vectors, ["embedding_key"]).limit(1).count():
         raise ValueError("Ambiguous pinned Topic Input embedding key")
-    selected = spark.createDataFrame([{key: row[key] for key in DOCUMENT_FIELDS} for row in selected], DOCUMENT_SCHEMA)
-    documents = (selected.join(latest, REVISION_KEY, "inner").join(vectors, "embedding_key", "inner")
+    selected_frame = spark.createDataFrame([{key: row[key] for key in DOCUMENT_FIELDS} for row in selected], DOCUMENT_SCHEMA)
+    documents = (selected_frame.join(latest, REVISION_KEY, "inner").join(vectors, "embedding_key", "inner")
                  .select(*DOCUMENT_FIELDS, "vector"))
     tables = {
         "documents": documents,
@@ -61,7 +61,7 @@ def export(spark: SparkSession, scope: Scope, capture_path: Path, output: Path, 
                                         "topic_id string, vector array<double>"),
         "topic_documents": spark.createDataFrame(links, LINK_SCHEMA),
     }
-    rows = {"documents": selected.count(), "topics": len(topics), "topic_documents": len(links)}
+    rows = {"documents": len(selected), "topics": len(topics), "topic_documents": len(links)}
     output.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     stage_root = output.parent / ".topic-search-snapshots"
     private_directory(stage_root)
@@ -84,8 +84,12 @@ def export(spark: SparkSession, scope: Scope, capture_path: Path, output: Path, 
         manifest = {"bindings": bindings, "capture": capture, "rows": rows, "files": files}
         atomic_json(stage / "snapshot.json", manifest)
         fsync_directory(stage)
-        os.rename(stage, output)
-        fsync_directory(output.parent)
+        with scope.guard(parent, require_head=scope.active) as current:
+            now = datetime.now(UTC)
+            if any(not search_allowed(current, row, now) for row in selected):
+                raise PermissionError("Topic search rights changed during snapshot export")
+            os.rename(stage, output)
+            fsync_directory(output.parent)
         return manifest
 
 

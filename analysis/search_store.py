@@ -33,15 +33,19 @@ class Snapshot:
 
 
 def table_identity(table: ExactIndex) -> dict:
-    size = table.index.ntotal
-    if size != len(table.evidence) or table.index.d != DIMENSION:
+    return index_identity(table.index, table.evidence)
+
+
+def index_identity(index: faiss.IndexFlatIP, evidence: tuple) -> dict:
+    size = index.ntotal
+    if size != len(evidence) or index.d != DIMENSION:
         raise ValueError("Index and evidence counts do not match")
-    vectors = faiss.rev_swig_ptr(table.index.get_xb(), size * DIMENSION) if size else ()
+    vectors = faiss.rev_swig_ptr(index.get_xb(), size * DIMENSION) if size else ()
     vector_hash = hashlib.sha256(vectors.astype("<f4", copy=False) if size else b"").hexdigest()
     metadata = hashlib.sha256()
-    for group in table.evidence:
+    for group in evidence:
         metadata.update(canonical([asdict(row) for row in group]) + b"\n")
-    return {"vectors": size, "records": sum(map(len, table.evidence)), "vectors_sha256": vector_hash,
+    return {"vectors": size, "records": sum(map(len, evidence)), "vectors_sha256": vector_hash,
             "evidence_sha256": metadata.hexdigest()}
 
 

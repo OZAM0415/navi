@@ -1,5 +1,6 @@
 """Pin Topic FAISS inputs and validate current search rights without Spark or FAISS."""
 import fcntl
+import json
 import os
 from collections import defaultdict
 from contextlib import ExitStack, contextmanager
@@ -10,11 +11,11 @@ from pathlib import Path
 from analysis.event_catalog import atomic_json
 from analysis.events import digest
 from analysis.search_contract import checksum, fsync_directory
-from analysis.source_rights import RightsSnapshot, RightsStore
+from analysis.source_rights import RightsSnapshot, RightsStore, unique_fields
 from analysis.topic_catalog import TopicCatalog
 from analysis.topics import load_policy, load_space
 from jobs.batch import topic_gold_publication as gold
-from jobs.batch.topic_gold_inputs import Inputs, generation_identity, instant, json_file, member_ref, pinned_inputs, current_rights
+from jobs.batch.topic_gold_inputs import Inputs, current_rights, generation_identity, instant, member_ref, pinned_inputs
 from jobs.batch.topic_input import TopicInputs
 
 PROFILE = {"contract_version": 1, "algorithm": "IndexFlatIP", "dtype": "float32", "dimension": 1024,
@@ -43,14 +44,20 @@ def profile_capture(root: Path) -> Path:
 
 
 def verify_profile_capture(path: Path, *, pit_at: datetime | None = None) -> dict:
-    value = json_file(path)
+    value = read_local_object(path)
     record = value["record"]
-    if (value["sha256"] != digest(record) or record["profile"] != PROFILE
-            or set(record) != {"profile", "available_at"} or instant(record["available_at"]) > datetime.now(UTC)):
+    if value["sha256"] != digest(record):
+        raise ValueError("Invalid Topic search profile capture checksum")
+    verify_profile_record(record, pit_at=pit_at)
+    return record
+
+
+def verify_profile_record(record: dict, *, pit_at: datetime | None = None) -> None:
+    if (set(record) != {"profile", "available_at"} or record["profile"] != PROFILE
+            or instant(record["available_at"]) > datetime.now(UTC)):
         raise ValueError("Invalid Topic search profile capture")
     if pit_at is not None and instant(record["available_at"]) > pit_at:
         raise ValueError("PIT search profile was captured after input_as_of")
-    return record
 
 
 def search_allowed(rights: RightsSnapshot, row: dict, at: datetime) -> bool:
@@ -111,12 +118,14 @@ class Scope:
         return parent
 
     def output_profile(self, root: Path, parent: dict) -> Path:
-        return root / "v1" / parent["dataset"] / self.namespace / digest([parent["settings_id"], PROFILE_ID])
+        profile = root / "v1" / parent["dataset"] / self.namespace / digest([parent["settings_id"], PROFILE_ID])
+        for path in (profile, *profile.parents[:4]):
+            check_local(path)
+        return profile
 
     def bindings(self, parent: dict, capture: dict) -> dict:
         snapshot = parent["input_capture"]
-        if self.mode == "pit" and instant(capture["available_at"]) > instant(snapshot["input_as_of"]):
-            raise ValueError("PIT search profile was captured after input_as_of")
+        verify_profile_record(capture, pit_at=instant(snapshot["input_as_of"]) if self.mode == "pit" else None)
         fields = ("silver_snapshot", "coverage_snapshot", "rights_generation", "topic_input_generation",
                   "topic_catalog_generation", "topic_policy_key", "embedding_space")
         return {"schema_version": 1, "profile_id": PROFILE_ID, "g01_settings_id": parent["settings_id"],
@@ -127,20 +136,21 @@ class Scope:
                 **{key: snapshot[key] for key in fields}}
 
     @contextmanager
-    def guard(self, parent: dict):
+    def guard(self, parent: dict, *, require_head: bool):
         # Match I01 and G01: the G01 writer lock precedes the upstream and Rights locks.
         with ExitStack() as locks:
-            if self.active:
+            if require_head:
                 handle = locks.enter_context((self.parent_dir / ".writer.lock").open("rb"))
                 fcntl.flock(handle.fileno(), fcntl.LOCK_SH | fcntl.LOCK_NB)
                 if gold.pointer(self.parent_dir)[0] != self.parent_generation:
                     raise ValueError("Active G01 changed")
-            locks.enter_context(current_rights(self.inputs, parent, exact_head=self.active))
+            locks.enter_context(current_rights(self.inputs, parent, exact_head=require_head))
             yield self.inputs.source.rights.load()
 
     def pinned(self, parent: dict):
         snapshot = parent["input_capture"]
         for path in (self.inputs.silver, self.inputs.source.root, self.inputs.catalog.root,
+                     self.inputs.source.root / "generations", self.inputs.catalog.root / "generations",
                      self.inputs.source.root / "generations" / snapshot["topic_input_generation"],
                      self.inputs.catalog.path(snapshot["topic_catalog_generation"])):
             check_local(path)
@@ -150,6 +160,16 @@ class Scope:
 def check_local(path: Path) -> None:
     if path.is_symlink():
         raise ValueError("Expected a local Topic search artifact")
+
+
+def read_local_object(path: Path) -> dict:
+    check_local(path)
+    if not path.is_file():
+        raise ValueError("Expected a local regular Topic search file")
+    value = json.loads(path.read_bytes(), object_pairs_hook=unique_fields)
+    if not isinstance(value, dict):
+        raise ValueError("Expected a Topic search JSON object")
+    return value
 
 
 def add_scope_arguments(parser) -> None:
@@ -202,9 +222,11 @@ def snapshot_artifacts(root: Path, *, sync: bool = False) -> dict:
 
 def read_snapshot(root: Path) -> dict:
     check_local(root)
-    manifest = json_file(root / "snapshot.json")
+    if root.stat().st_mode & 0o077:
+        raise PermissionError("Topic search snapshot directory must be private")
+    manifest = read_local_object(root / "snapshot.json")
     if (set(manifest) != {"bindings", "capture", "rows", "files"}
-            or set(manifest["rows"]) != set(TABLES)
+            or not isinstance(manifest["rows"], dict) or set(manifest["rows"]) != set(TABLES)
             or any(type(value) is not int or value < 0 for value in manifest["rows"].values())
             or set(p.name for p in root.iterdir()) != {"snapshot.json", "parquet", "exchange"}
             or manifest["files"] != snapshot_artifacts(root)):

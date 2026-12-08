@@ -1,6 +1,7 @@
 """Topic-specific keys, bridge and exact search over one frozen embedding space."""
+from collections import defaultdict
 from collections.abc import Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 import faiss
 from numpy.typing import ArrayLike
@@ -13,6 +14,7 @@ from analysis.vector_search import Hit, pack_index, search_exact
 
 RevisionKey = tuple[str, str, str, str]
 Link = tuple[str, str, str, str, str]
+DocumentGroups = dict[int, tuple["DocumentRef", ...]]
 
 
 @dataclass(frozen=True)
@@ -59,6 +61,8 @@ class TopicIndexes:
     document_index: faiss.IndexFlatIP
     documents: tuple[tuple[DocumentRef, ...], ...]
     links: tuple[Link, ...]
+    _by_topic: dict[str, DocumentGroups] = field(init=False, repr=False, compare=False)
+    _by_source: dict[str, DocumentGroups] = field(init=False, repr=False, compare=False)
 
     def __post_init__(self) -> None:
         topic_keys = [row.key for group in self.topics for row in group]
@@ -76,6 +80,39 @@ class TopicIndexes:
                 or any(len(link) != 5 or link[0] not in topic_ids or link[1:] not in revisions for link in self.links)):
             raise ValueError("Invalid Topic search Bridge endpoint or duplicate")
 
+        positions = {row.revision_key: (i, row) for i, group in enumerate(self.documents) for row in group}
+        topic_groups = defaultdict(lambda: defaultdict(list))
+        source_groups = defaultdict(lambda: defaultdict(list))
+        for topic, *revision in self.links:
+            position, row = positions[tuple(revision)]
+            topic_groups[topic][position].append(row)
+        for position, row in positions.values():
+            source_groups[row.source][position].append(row)
+
+        for field_name, groups in (("_by_topic", topic_groups), ("_by_source", source_groups)):
+            object.__setattr__(self, field_name, {
+                key: {position: tuple(rows) for position, rows in matches.items()}
+                for key, matches in groups.items()
+            })
+
+    def document_filter(self, sources: frozenset[str] | None, topic_id: str | None) -> DocumentGroups | None:
+        if topic_id is not None:
+            groups = self._by_topic.get(topic_id, {})
+            if sources is None:
+                return groups
+            filtered = {position: tuple(row for row in rows if row.source in sources)
+                        for position, rows in groups.items()}
+            return {position: rows for position, rows in filtered.items() if rows}
+        if sources is None or self._by_source.keys() <= sources:
+            return None
+        if len(sources) == 1:
+            return self._by_source.get(next(iter(sources)), {})
+        combined = defaultdict(list)
+        for source in sorted(sources):
+            for position, rows in self._by_source.get(source, {}).items():
+                combined[position].extend(rows)
+        return {position: tuple(rows) for position, rows in combined.items()}
+
     def search(
         self, space: EmbeddingSpace, target: str, vector: ArrayLike, k: int, *,
         sources: frozenset[str] | None = None, topic_id: str | None = None,
@@ -88,14 +125,8 @@ class TopicIndexes:
             return search_exact(self.topic_index, self.topics, vector, k)
         if target != "documents":
             raise ValueError("Expected topics or documents")
-        revisions = {link[1:] for link in self.links if link[0] == topic_id} if topic_id is not None else None
-
-        def eligible(row: DocumentRef) -> bool:
-            return ((sources is None or row.source in sources)
-                    and (revisions is None or row.revision_key in revisions))
-
-        filtered = sources is not None or topic_id is not None
-        return search_exact(self.document_index, self.documents, vector, k, eligible if filtered else None)
+        selected = self.document_filter(sources, topic_id)
+        return search_exact(self.document_index, self.documents, vector, k, selected=selected)
 
     def counts(self) -> dict[str, int]:
         return {"topics": sum(map(len, self.topics)), "documents": sum(map(len, self.documents)),

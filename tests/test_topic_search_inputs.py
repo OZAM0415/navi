@@ -38,3 +38,14 @@ def test_profile_capture_does_not_make_late_configuration_pit_eligible(tmp_path)
     with pytest.raises(ValueError, match="PIT"):
         verify_profile_capture(path, pit_at=AT)
     assert profile_capture(tmp_path) == path
+
+
+def test_expiration_changes_search_decision_under_same_policy_hash():
+    from jobs.batch.topic_search_inputs import search_allowed
+
+    rules = RightsSnapshot.parse({"schema_version": 1, "policies": [
+        policy({"index_search": ["vector"]}, "2026-01-02T00:00:00+00:00"),
+    ]})
+    ref = {"dataset": "mock", "source": "mock", "doc_id": "A", "revision_id": "r1"}
+    assert search_allowed(rules, ref, datetime(2026, 1, 1, 12, tzinfo=UTC))
+    assert not search_allowed(rules, ref, AT)

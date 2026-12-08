@@ -189,17 +189,31 @@ flowchart TD
     Profiles["동일 임베딩 공간의 산업 프로파일"] --> Match
     BOK["한국은행 2020년 공식 거래표"] --> Graph
 
+    subgraph Search["F01 Topic 의미 검색"]
+        SearchSnapshot["Spark 검색 스냅샷"]
+        TopicIndex["Topic Centroid · FlatIP"]
+        DocumentIndex["최신 적격 문서 · FlatIP"]
+        Bridge["Topic–문서 소속"]
+        SearchSnapshot --> TopicIndex
+        SearchSnapshot --> DocumentIndex
+        SearchSnapshot --> Bridge
+        Bridge -->|문서 Topic 필터| DocumentIndex
+    end
+
     subgraph Next["Topic 제공 · 후속 개발"]
-        F01["F01 Topic FAISS"]
         S01["S01 Topic Serving"]
         A01["A01 Topic API"]
         A02["A02 Vue Topic 전환"]
-        F01 -.-> S01 -.-> A01 -.-> A02
+        S01 -.-> A01 -.-> A02
     end
 
-    Gold -.-> F01
-    Catalog -.-> F01
-    Input -.-> F01
+    Gold -->|고정 세대| SearchSnapshot
+    Catalog -->|Centroid와 소속| SearchSnapshot
+    Input -->|최신 리비전 벡터| SearchSnapshot
+    Silver -->|정확한 리비전| SearchSnapshot
+    Rights -->|검색 이용 권리| SearchSnapshot
+    TopicIndex -.-> S01
+    DocumentIndex -.-> S01
     IndustryGold -.-> S01
     Gold -.-> S01
 
@@ -230,7 +244,7 @@ flowchart TD
     EventProfiles["기존 Event 산업 프로파일"] --> EventIndustry
 ```
 
-Complete-link는 미할당 Pending을 대상으로 신규 Topic을 찾습니다. 기존 소속과 새 Topic은 Batch에서 합류해 다음 Catalog 세대를 형성합니다. I01 산업 분석과 예정된 F01 의미 검색은 고정 Topic Catalog·G01을 참조하는 별도 파생 경로입니다. 그림의 점선은 후속 개발 경로입니다.
+Complete-link는 미할당 Pending을 대상으로 신규 Topic을 찾습니다. 기존 소속과 새 Topic은 Batch에서 합류해 다음 Catalog 세대를 형성합니다. I01 산업 분석과 F01 의미 검색은 고정 Topic Catalog·G01을 공유하는 독립 파생 경로입니다. F01의 사용자 검색 결과는 Topic 배정과 신규 발견에 영향을 주지 않습니다. 그림의 점선은 후속 개발 경로입니다.
 
 | 단계·알고리즘 | 입력 → 출력 | 역할과 선택 이유 |
 |---|---|---|
@@ -242,12 +256,13 @@ Complete-link는 미할당 Pending을 대상으로 신규 Topic을 찾습니다.
 | Spark Batch · trend-v1 | 고정 Silver·Topic Input·Catalog, 수집·처리 Coverage와 당시 권리 → Topic Gold 7개 테이블 | Spark는 조인과 시간창 집계를 실행합니다. 기존 Event 점수와 구성 요소를 공유해 Topic의 언급량과 변화를 비교합니다. |
 | Centroid 후보 · 문서 근거 | 정확한 G01 세대, 고정 Catalog 전체 소속, 동일 공간의 산업 프로파일과 적격 최신 리비전 → 산업별 관련성 순위와 근거 문서 최대 1건 | Centroid로 후보를 줄인 뒤 문서로 근거를 확인합니다. 후보 점수와 문서 점수는 각각 저장합니다. |
 | 방향·가중 그래프 · 1~2홉 | 확인된 매핑 상품과 한국은행 전국 2020년 생산자가격 33×33 중간거래 행렬 → 공급→사용 노드·간선·경로 | 검증된 탐색을 재사용하며 백만원 단위 거래액의 부호와 원본 셀을 보존합니다. 의미 매핑에서 선택한 상품을 기준으로 거래 경로를 찾습니다. |
-| FAISS IndexFlatIP | 기존 Event·문서의 적격 정규화 벡터와 ID 매핑, 질의 벡터 → 상위 K 내적 점수와 근거 | 단위 벡터의 내적이 코사인과 같아 정확 검색의 기준으로 사용합니다. Topic 인덱스와의 연결은 F01에 해당합니다. |
+| FAISS IndexFlatIP · Topic | 고정 Catalog의 적격 Centroid, 질의 벡터 → 관련 Topic ID와 상위 K 점수 | 전체 Topic의 대표 방향을 비교합니다. 1,024차원 단위 벡터의 내적을 정확 검색의 기준으로 사용합니다. |
+| FAISS IndexFlatIP · 문서 | 고정 Topic Input의 적격 최신 리비전과 질의 벡터 → 문서·리비전별 상위 K 점수 | 미할당 문서도 검색합니다. 출처·Topic 소속 필터를 순위 계산 전에 적용하고 다대다 소속은 별도 연결로 관리합니다. 기존 Event·문서 검색도 독립 경로에서 같은 정확 검색을 사용합니다. |
 | Serving · FastAPI · Vue | 일치하는 분석·인덱스 세대 → Serving 스냅샷 → API 응답과 화면 | 조회는 검증된 세대를 사용합니다. 현재 제공 범위는 Event MVP입니다. |
 
-**구현과 검증 범위.** Topic Input·Catalog, G01 Topic Gold, I01 Topic Industry Gold까지 합성 종단간 검증을 완료했습니다. I01은 실측 한국은행 거래표와 합성 Topic·산업 프로파일을 사용합니다. Topic 검색(F01), Serving(S01), API(A01), Vue 전환(A02)은 후속 개발입니다. 실제 Topic 매핑 품질과 AMD64 운영 수용은 별도입니다.
+**구현과 검증 범위.** Topic Input·Catalog, G01 Topic Gold, I01 Topic Industry Gold, F01 Topic 검색까지 합성 종단간 검증을 완료했습니다. I01은 실측 한국은행 거래표와 합성 Topic·산업 프로파일을 사용합니다. Topic Serving(S01), 검색 API(A01), Vue 전환(A02)은 후속 개발입니다. 실제 산업 매핑·검색 품질과 AMD64 운영 수용은 별도입니다.
 
-**세대 의존성.** I01은 Catalog·Topic Input·Silver 스냅샷·Coverage·권리가 고정된 G01과 버전·해시가 일치하는 산업 입력을 사용합니다. PIT 재현과 나중에 확보한 입력을 쓰는 Backfill은 게시 경로가 분리되며, 조회 시 현재 권리를 확인합니다.
+**세대 의존성.** I01은 Catalog·Topic Input·Silver 스냅샷·Coverage·권리가 고정된 G01과 버전·해시가 일치하는 산업 입력을 사용합니다. PIT 재현과 나중에 확보한 입력을 쓰는 Backfill은 게시 경로가 분리되며, 조회 시 현재 권리를 확인합니다. F01은 같은 G01의 최신 리비전과 Catalog Centroid를 고정하고 검색 이용 권리를 확인합니다. 검증된 스냅샷으로 재구축할 수 있고, 정확한 보관 조회와 활성 fallback을 별도로 제공합니다. [F01 검색 계약](contracts/search/topic_faiss_v1.md) · [F01 재현과 성능](docs/TOPIC_SEARCH.md#성능-측정)
 
 **해석과 한계.** I01 점수는 Catalog의 전체 적격 소속을 설명합니다. 개별 G01 시간창은 별도의 집계 범위입니다. Centroid는 복합 주제의 소수 산업 신호를 약하게 만들 수 있습니다. 공식 거래액은 2020년의 관측 구조를 기록하며, 의미 유사도와 트렌드 점수는 독립 지표입니다. [Topic 알고리즘 설계](docs/TOPIC_CLUSTERING_DESIGN.md) · [Topic 탐지와 합성 실험](docs/TOPIC_DETECTION.md#합성-성능) · [G01 집계·세대 재현](docs/TOPIC_GOLD.md) · [I01 계약](contracts/industry/topic_mapping_v1.md) · [I01 실측](docs/TOPIC_INDUSTRY.md#확인한-합성-결과) · [그래프 출력 규모 실험](benchmarks/topic_industry.py) · [시스템 설계](docs/02_ARCHITECTURE.md)
 
@@ -316,11 +331,12 @@ benchmarks/   FAISS 등 재현용 성능 측정
 
 | 검증 | 재현 환경 및 결과 |
 |---|---|
-| I01 전체 회귀 | Python **240개**, Vue **9개** 통과. Mac ARM64에서 Collector·Spark 180개, AI 25개, FAISS 17개, Backend 18개를 확인했습니다. [I01 조회·복구 검증](docs/DEVELOPMENT_STATUS.md#i01-d04-보관-세대-조회-및-캡처-복구) |
+| F01 전체 회귀 | Python **261개**, Vue **9개** 통과. Collector·Spark 183개, AI 25개, FAISS 35개, Backend 18개입니다. Mac 및 Linux ARM64 Spark Standalone에서 G01→F01 합성 검증을 실행했습니다. [F01 검증 기록](docs/TOPIC_SEARCH.md#합성-재현) |
 | 기존 Event MVP HTTP·브라우저 | 이전 검증에서 Postman **5개**, Chrome **63개** 검사 통과. |
 | 합성 종단간 | 새 문서와 리비전이 들어올 때 문서 수, 계보, 사건 ID를 비교합니다. 같은 입력의 반복 게시와 서비스 재시작에서 Serving 세대 재사용을 확인하는 시나리오가 포함됩니다. |
 | A5000 실제 CUDA 추론 | RTX A5000, 실제 BGE-M3 CUDA 모델, 합성 입력, 루프백 요청으로 배치를 **3회** 측정했습니다. **85.05 documents/s**, 요청 지연 중앙값 **16.99 ms**, VRAM **1,375 / 24,564 MiB**입니다. |
 | FAISS 정확 검색 | Mac ARM64, 1스레드, 합성 10만 벡터(1,024차원 `float32`), Top-10, 40질의에서 p50 **5.397 ms**, p95 **6.410 ms**. |
+| F01 정확 검색 | Mac ARM64, 1스레드, 합성 문서 10만 건, Top-10에서 문서 검색 p50 **5.066 ms**, p95 **5.719 ms**. 현재 권리·상위 파일 검증은 별도로 계측했습니다. [F01 벤치마크](docs/TOPIC_SEARCH.md#성능-측정) |
 | Backend HTTP | Linux ARM64 Docker 합성 데이터, 각 40회 순차 요청. 일반 조회 p50/p95 **1.316/2.406 ms**, Mock AI 포함 검색 **2.672/3.888 ms**. |
 
 [테스트와 P0 장부](docs/DEVELOPMENT_STATUS.md) · [GPU 검증](infra/ai/README.md#실제-amd64-gpu-검증) · [FAISS 재현](infra/search/README.md#측정)

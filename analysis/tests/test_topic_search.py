@@ -33,7 +33,7 @@ def test_overlap_and_centroid():
     assert indexes.counts() == {"topics": 2, "documents": 3, "topic_documents": 3,
                                 "topic_vectors": 2, "document_vectors": 2}
     hits = indexes.search(SPACE, "documents", query, 10)
-    assert {hit.evidence.doc_id for hit in hits} == set(expected["document_order"])
+    assert [hit.evidence.doc_id for hit in hits] == expected["document_order"]
     assert len(hits) == 3
     assert [hit.evidence.doc_id for hit in indexes.search(SPACE, "documents", query, 1)] == ["A"]
     for topic in ("T1", "T2"):
@@ -61,3 +61,16 @@ def test_empty_and_invalid_joins():
     with pytest.raises(ValueError, match="space"):
         indexes.search(EmbeddingSpace(**{**vars(SPACE), "model_revision": "elsewhere"}),
                        "topics", vector([1, 0]), 2)
+
+
+def test_topic_ties_at_k_and_different_sources_sharing_one_coordinate():
+    topics = [(TopicRef("Z"), vector([0.6, -0.8])), (TopicRef("A"), vector([0.6, 0.8]))]
+    docs = [
+        (DocumentRef("mock", source, key, "r1", digest(key), digest(vector([1, 0]))), vector([1, 0]))
+        for source, key in (("x", "xdoc"), ("y", "ydoc"))
+    ]
+    indexes = build_indexes(SPACE, topics, docs, [("A", *docs[0][0].revision_key), ("A", *docs[1][0].revision_key)])
+    assert indexes.counts()["document_vectors"] == 1
+    assert [hit.evidence.key for hit in indexes.search(SPACE, "topics", vector([1, 0]), 1)] == ["A"]
+    assert [hit.evidence.doc_id for hit in indexes.search(
+        SPACE, "documents", vector([1, 0]), 2, sources=frozenset({"y"}), topic_id="A")] == ["ydoc"]
