@@ -30,7 +30,7 @@ G01과 I01의 컬럼과 값은 각 원본 계약을 따른다. JSON의 숫자, �
 
 `v1/<dataset>/<active|pit|backfill>/<g01_settings_id>/generations/<generation>/` 아래에 논리 테이블별 JSONL과 Manifest를 저장한다. 같은 경로 범위의 `current.json`에 현재와 이전 세대 및 입력 Freshness 비교용 기준을 기록한다. 세대 ID는 공통 입력 참조, 선택 기능의 정확한 참조와 상태 및 테이블 증거의 결정적 SHA-256이다. 게시 시각은 세대 ID의 입력에서 제외한다.
 
-공통 입력 바인딩은 G01 Generation, capture 해시, 설정, Catalog, Topic Input, Silver 배치, Coverage, 고정 Rights, Topic Policy, Embedding Space, 분석 모드 및 두 기준 시각을 포함한다. I01은 정확한 Generation, 프로필과 검증된 자산 캡처에 연결한다. F01은 논리 세대 및 실제 물리 게시물, 물리 Manifest가 가리키는 원본 스냅샷과 해당 Parquet 검증 증거에 연결한다. FAISS 파일과 벡터는 원본에 둔다. 동일 논리 인덱스가 재사용되더라도 증거는 그 물리 게시물의 원본이어야 한다. 스냅샷 이동 시 전용 형제 경로 `.topic-search-snapshots/verified-parquet/`의 정확한 증거와 입력을 함께 보존한다. 로컬 작성자와 파일 권한을 신뢰한다.
+공통 입력 바인딩은 G01 Generation, Manifest와 capture 해시, 설정, Catalog, Topic Input, Silver 배치, Coverage, 고정 Rights, Topic Policy, Embedding Space, 분석 모드 및 두 기준 시각을 포함한다. I01은 정확한 Generation, 프로필과 검증된 자산 캡처에 연결한다. F01은 논리 세대 및 실제 물리 게시물, 물리 Manifest가 가리키는 원본 스냅샷과 해당 Parquet 검증 증거에 연결한다. FAISS 파일과 벡터는 원본에 둔다. 동일 논리 인덱스가 재사용되더라도 증거는 그 물리 게시물의 원본이어야 한다. 스냅샷 이동 시 전용 형제 경로 `.topic-search-snapshots/verified-parquet/`의 정확한 증거와 입력을 함께 보존한다. 로컬 작성자와 파일 권한을 신뢰한다.
 
 Spark는 고정 입력에서 기대 행의 키와 내용에 대한 증거를 만들고 Staging의 JSONL을 다시 읽어 비교한다. 유일성 및 참조를 검증한다. 파일 체크섬과 행 수는 이 비교에 추가로 기록한다. 게시 직전 G01, 상위 입력 권리 및 선택 바인딩을 재검증한다. 단일 작성자가 비공개 Staging을 동기화한 후 불변 디렉터리와 포인터를 차례대로 게시한다.
 
@@ -43,5 +43,7 @@ Spark는 고정 입력에서 기대 행의 키와 내용에 대한 증거를 만
 ## A01 전달
 
 내부 읽기 뷰는 Serving 세대, Dataset, 모드, 두 기준 시각, 선택 및 복구 상태, 정확한 상위 세대와 기능별 제한 상태를 제공한다. 활성 요청은 시작에서 뷰를 고정하고 반환 직전 현재 적격성을 다시 확인한다. 요청 도중 G01이 바뀌면 실패한다. 같은 G01의 다른 Serving 게시가 끼어들어도 기존 요청은 같은 뷰를 유지한다. 시계열·그래프·검색 인덱스는 지연 적재한다. 검색 결과는 F01의 순위와 점수를 유지하고 표시 허용 필드만 붙인다.
+
+I01의 근거 문서 식별자는 현재 표시 허용을 확인하고 내부 임베딩 및 판정 참조는 비공개로 둔다.
 
 A01에서 HTTP, 세대 기반 페이지네이션 및 텍스트 임베딩을 연결한다. [G01](../gold/topic_trends_v1.md), [I01](../industry/topic_mapping_v1.md), [F01](../search/topic_faiss_v1.md), [Rights v1](../input/source_rights_v1.md).

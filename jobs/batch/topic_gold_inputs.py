@@ -310,6 +310,8 @@ def current_rights(
                                  if serving_read else inputs.current_input(now))
         rights = inputs.source.rights.load()
         _, pinned = inputs.source._read(snapshot["topic_input_generation"])
+        if serving_read:
+            now = datetime.now(UTC)
         historical = RightsSnapshot.parse(snapshot["rights"])
         scope = scoring_settings(snapshot["profile"]).time_basis
         refs = {member_ref(row) for row in current}
@@ -328,6 +330,11 @@ def current_rights(
         if exact_head and stale:
             raise ValueError("Topic Gold active inputs changed before publication")
         yield stale
+        if serving_read:
+            finished = datetime.now(UTC)
+            if any(now < instant(policy[key]) <= finished for policy in rights.policies
+                   for key in ("effective_from", "expires_at") if policy[key] is not None):
+                raise PermissionError("A rights boundary was crossed during the Serving request")
 
 
 def generation_identity(snapshot: dict, mode: str, active: bool) -> dict:

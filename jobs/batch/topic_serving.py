@@ -6,6 +6,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from time import perf_counter
 
+from pyspark.errors import PySparkException
 from pyspark.sql import SparkSession, Window, functions as F
 
 from analysis.events import digest
@@ -14,7 +15,7 @@ from analysis.topic_serving_inputs import (
     Authority, IndustryLocation, SearchLocation, display_allowed, document_key,
     feature_state, validate_search_rights,
 )
-from analysis.topic_serving_store import INDUSTRY_KEYS, KEYS, REVISION_KEY, publish, stage_table
+from analysis.topic_serving_store import INDUSTRY_KEYS, INVALID, KEYS, REVISION_KEY, binding, publish, stage_table
 from jobs.batch import topic_gold_publication as gold, topic_industry_publication as industry
 from jobs.batch.topic_gold_inputs import instant, member_ref
 from jobs.batch.topic_search_inputs import add_scope_arguments, catalog_members, scope_from_arguments
@@ -24,6 +25,12 @@ DOCUMENT_FIELDS = (*REVISION_KEY, "embedding_key", "vector_sha256")
 PRESENTATION = ("title", "canonical_url")
 SPARK_JSON = {"ignoreNullFields": "false", "timeZone": "UTC", "timestampFormat": "yyyy-MM-dd'T'HH:mm:ss.SSSSSSXXX"}
 
+
+
+class OptionalFeatureChanged(ValueError):
+    def __init__(self, name: str, state: str) -> None:
+        self.name, self.state = name, state
+        super().__init__(f"{name} became {state} during Topic Serving publication")
 
 def relations(spark, authority, parent, batches, members, catalog, rights):
     snapshot = parent["input_capture"]
@@ -75,7 +82,7 @@ def local_rows(stage, table):
         yield from (json.loads(line) for line in stream)
 
 
-def validate_relationships(stage, generation, catalog, industry_generation):
+def validate_core(stage, generation, catalog):
     topics = {row["topic_id"]: (row["status"], row["catalog_document_count"])
               for row in local_rows(stage, "topics")}
     if topics != {row["topic_id"]: (row["status"], row["eligible_count"]) for row in catalog["topics"]}:
@@ -93,14 +100,16 @@ def validate_relationships(stage, generation, catalog, industry_generation):
     for name in gold.TABLES:
         if any(row["generation_id"] != generation or row["dataset"] != "mock" for row in local_rows(stage, name)):
             raise ValueError("G01 table row belongs to another generation")
-    if industry_generation is None:
-        return
+    return set(topics)
+
+
+def validate_industry(stage, generation, topic_ids, industry_generation):
     for name in INDUSTRY_KEYS:
         if any(row["topic_gold_generation"] != generation or row["generation_id"] != industry_generation
                or row["dataset"] != "mock" for row in local_rows(stage, name)):
             raise ValueError("I01 table row belongs to another generation")
 
-    if {row["topic_id"] for row in local_rows(stage, "topic_industry_status")} != topics.keys():
+    if {row["topic_id"] for row in local_rows(stage, "topic_industry_status")} != topic_ids:
         raise ValueError("I01 does not cover the same Topics as G01")
     memberships = {(row["topic_id"], *document_key(row)) for row in local_rows(stage, "topic_documents")}
     mapped = {(row["topic_id"], row["industry_code"]) for row in local_rows(stage, "topic_industries")}
@@ -136,19 +145,27 @@ def project(spark, authority, stage, generation, parent, industry_source, rights
                                      .where("_ordinal = 1").drop("_ordinal"))
     frames = {**gold_frames, **extra}
     counts.update({name: meta["row_count"] for name, meta in gold_meta.items()})
-    if industry_source is not None:
-        manifest = industry.read_generation(industry_source.parent.parent, industry_source.name)
-        frames.update({name: spark.read.parquet(str(industry_source / name)) for name in INDUSTRY_KEYS})
-        counts.update({name: meta["row_count"] for name, meta in manifest["tables"].items()})
     planning_seconds = perf_counter() - started
     started = perf_counter()
     result = {name: stage_table(stage, name, spark_rows(frame, name)) for name, frame in frames.items()}
-    serialization_seconds = perf_counter() - started
     if any(result[name]["count"] != count for name, count in counts.items()):
         raise ValueError("Serving projection is incomplete for the pinned population")
-    validate_relationships(stage, generation, catalog, industry_source.name if industry_source else None)
+    topic_ids = validate_core(stage, generation, catalog)
+    if industry_source is not None:
+        try:
+            manifest = industry.read_generation(industry_source.parent.parent, industry_source.name)
+            for name in INDUSTRY_KEYS:
+                frame = spark.read.parquet(str(industry_source / name))
+                result[name] = stage_table(stage, name, spark_rows(frame, name))
+                if result[name]["count"] != manifest["tables"][name]["row_count"]:
+                    raise ValueError("I01 projection is incomplete")
+            validate_industry(stage, generation, topic_ids, industry_source.name)
+        except PermissionError as error:
+            raise OptionalFeatureChanged("industry", "unavailable") from error
+        except (*INVALID, PySparkException) as error:
+            raise OptionalFeatureChanged("industry", "corrupt") from error
     return result, {"spark_planning_seconds": planning_seconds,
-                    "spark_stream_and_jsonl_seconds": serialization_seconds}
+                    "spark_stream_and_jsonl_seconds": perf_counter() - started}
 
 
 def publish_read_model(spark, authority, root: Path, generation: str, *,
@@ -163,60 +180,70 @@ def publish_read_model(spark, authority, root: Path, generation: str, *,
            for path in protected):
         raise ValueError("Topic Serving needs a separate publication root")
     parent, common = authority.parent(generation)
-    pinned = authority.scope(generation).pinned(parent)
+    pinned = authority.pinned(parent)
 
-    def search_source(rights, exact):
-        found = authority.search(generation, parent, exact)
+    def search_source(rights, exact, *, verify_population=False):
+        found = authority.search(generation, parent, exact, verify_population=verify_population)
         if found is not None:
             validate_search_rights(found[1], parent, rights, pinned[1])
         return found
 
-    industry_state, industry_source = feature_state(lambda: authority.industry(generation, parent, industry_generation))
-    with authority.guard(generation, parent, active=authority.active) as rights:
-        initial_rights = rights
-    search_state, _ = feature_state(lambda: search_source(initial_rights, search_publication))
+    industry_state, _ = feature_state(lambda: authority.industry(generation, parent, industry_generation))
+    with authority.guard(generation, parent, active=authority.active) as initial_rights:
+        pass
+    search_state, _ = feature_state(lambda: search_source(initial_rights, search_publication, verify_population=True))
     features = {"industry": industry_state, "search": search_state}
     measurements = {}
+    projected_display = []
 
-    def write(stage):
-        tables, metrics = project(spark, authority, stage, generation, parent,
-                                  industry_source[1] if industry_source else None, initial_rights, pinned)
+    def prepare(stage):
+        selected = features["industry"]["reference"]
+        industry_source = (authority.industry_location.profile / "generations" / selected["generation"]
+                           if selected else None)
+        tables, metrics = project(spark, authority, stage, generation, parent, industry_source, initial_rights, pinned)
         measurements.update(metrics)
+        projected_display[:] = [
+            row for row in local_rows(stage, "documents") if any(row[field] is not None for field in PRESENTATION)
+        ]
         return tables
+
+    def verify_feature(name, action):
+        selected = features[name]["reference"]
+        if selected is None:
+            return
+        state, _ = feature_state(action)
+        if state["state"] != "ready":
+            raise OptionalFeatureChanged(name, "corrupt" if state["state"] == "not_ready" else state["state"])
+        if digest(selected) != digest(state["reference"]):
+            raise OptionalFeatureChanged(name, "corrupt")
 
     @contextmanager
     def guard(identity):
         restored, candidate = authority.parent(generation)
         if digest(candidate) != digest(identity["parent"]):
             raise ValueError("G01 binding changed during Serving projection")
-        authority.scope(generation).pinned(restored)
+        authority.pinned(restored)
         with authority.guard(generation, restored, active=authority.active) as current:
-            if current.generation != initial_rights.generation:
-                raise PermissionError("Rights changed during Serving projection; retry with current rights")
             now = datetime.now(UTC)
-            for row in local_rows_for_commit:
+            for row in projected_display:
                 if any(row[field] is not None and not display_allowed(current, row, field, now)
                        for field in PRESENTATION):
                     raise PermissionError("Serving display eligibility expired during projection")
-            if industry_source and digest(authority.industry(generation, restored, industry_source[0]["generation"])[0]) != digest(industry_source[0]):
-                raise ValueError("I01 changed during Serving projection")
-            if search_state["reference"]:
-                expected = search_state["reference"]
-                if digest(search_source(current, expected["publication"])[0]) != digest(expected):
-                    raise ValueError("F01 changed during Serving projection")
+            verify_feature("industry", lambda: authority.industry(
+                generation, restored, features["industry"]["reference"]["generation"],
+            ))
+            verify_feature("search", lambda: search_source(current, features["search"]["reference"]["publication"]))
             yield
 
-    local_rows_for_commit = []
-
-    def prepare(stage):
-        result = write(stage)
-        local_rows_for_commit.extend(
-            row for row in local_rows(stage, "documents") if any(row[field] is not None for field in PRESENTATION)
-        )
-        return result
-
-    result = publish(authority.directory(root), common, features, prepare, guard)
-    return {**result, **measurements, "features": {key: item["state"] for key, item in features.items()}}
+    while True:
+        try:
+            result = publish(authority.directory(root), common, features, prepare, guard)
+            return {**result, **measurements, "features": {key: item["state"] for key, item in features.items()}}
+        except OptionalFeatureChanged as error:
+            # Each retry removes one independent optional source; a core failure still propagates.
+            if features[error.name]["state"] != "ready":
+                raise
+            features[error.name] = binding(error.state)
 
 
 def main():

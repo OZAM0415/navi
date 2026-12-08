@@ -13,7 +13,10 @@ from analysis.topic_serving_store import INVALID, REVISION_KEY, binding, hash_id
 from jobs.batch import topic_gold_publication as gold
 from jobs.batch import topic_industry_publication as industry
 from jobs.batch.topic_gold_inputs import Inputs, current_rights, generation_identity, instant, member_ref
-from jobs.batch.topic_search_inputs import Scope, parquet_proof_location, read_snapshot, search_allowed
+from jobs.batch.topic_search_inputs import (
+    LINK_FIELDS, TABLES as SEARCH_TABLES, Scope, logical_key, parquet_proof_location, parquet_verification,
+    read_snapshot, search_allowed,
+)
 
 
 class StaleParent(ValueError):
@@ -111,6 +114,16 @@ class Authority:
             "input_as_of": parent["input_as_of"], **{key: capture[key] for key in common},
         }
 
+    def pinned(self, parent: dict):
+        scope = self.scope(digest(parent))
+        snapshot = parent["input_capture"]
+        catalog = read_object(self.inputs.catalog.path(snapshot["topic_catalog_generation"]))
+        artifact_version(catalog)
+        result = scope.pinned(parent)
+        if digest(catalog) != digest(result[2]):
+            raise ValueError("Pinned Catalog changed during verification")
+        return result
+
     @contextmanager
     def guard(self, generation: str, parent: dict, *, active: bool):
         # A serving reader opens only writer-created locks. The order matches G01, I01 and F01.
@@ -126,8 +139,10 @@ class Authority:
             locks.enter_context(current_rights(self.inputs, parent, exact_head=active, serving_read=True))
             current_catalog = catalog.pointers()["current"]
             local(catalog.path(current_catalog))
-            current = catalog.read(current_catalog)
+            current = read_object(catalog.path(current_catalog))
             artifact_version(current)
+            if digest(current) != digest(catalog.read(current_catalog)):
+                raise ValueError("Current Catalog changed during verification")
             yield source.rights.load()
 
     def industry(self, generation: str, parent: dict, exact: str | None = None) -> tuple[dict, Path] | None:
@@ -139,8 +154,14 @@ class Authority:
         candidate = checked_head(location.profile) if exact is None else exact
         if candidate is None:
             return None
+        if not hash_id(candidate):
+            raise ValueError("Invalid I01 generation ID")
+        manifest_path = location.profile / "generations" / candidate / "manifest.json"
+        declared = read_object(manifest_path)
+        artifact_version(declared)
         manifest = industry.read_manifest(location.profile, candidate)
-        artifact_version(manifest)
+        if digest(manifest) != digest(declared):
+            raise ValueError("I01 Manifest changed during verification")
         identity = manifest["identity"]
         if identity["topic_gold_generation"] != generation:
             raise StaleParent("I01 has another G01")
@@ -164,7 +185,8 @@ class Authority:
             "available_at": capture["available_at"], "assets": capture["industry_inputs"],
         }, location.profile / "generations" / candidate
 
-    def search(self, generation: str, parent: dict, exact: str | None = None) -> tuple[dict, Path, dict] | None:
+    def search(self, generation: str, parent: dict, exact: str | None = None, *,
+               verify_population: bool = False) -> tuple[dict, Path, dict] | None:
         location = self.search_location
         if location is None:
             return None
@@ -209,6 +231,11 @@ class Authority:
                         or digest({key: proof[key] for key in identity}) != digest(identity)):
                     raise ValueError("F01 Parquet verification does not bind this snapshot")
                 search.check_payloads(folder, manifest)
+                if verify_population:
+                    expected = exchange_signatures(snapshot, source)
+                    if digest(proof) != digest(parquet_verification(snapshot, source, expected)[1]):
+                        raise ValueError("F01 proof differs from the population of its original exchange")
+                    verify_physical_mapping(folder, expected)
                 return {
                     "generation": manifest["generation"], "publication": exact, "profile": profile.name,
                     "manifest_sha256": digest(manifest), "snapshot_sha256": digest(source),
@@ -219,6 +246,43 @@ class Authority:
                 continue
         raise ValueError("Missing or damaged evidence for the original F01 physical publication")
 
+
+
+def exchange_signatures(snapshot: Path, source: dict) -> dict:
+    """Check the certified original population without materializing all vectors."""
+    signatures = {name: {} for name in SEARCH_TABLES}
+    for name, table in signatures.items():
+        prefix = f"exchange/{name}/part-"
+        for file in sorted(path for path in source["files"] if path.startswith(prefix) and path.endswith(".json")):
+            with local(snapshot / file).open("rb") as stream:
+                for line in stream:
+                    row = json.loads(line, object_pairs_hook=unique_fields)
+                    key = logical_key(name, row)
+                    if key in table:
+                        raise ValueError("Duplicate F01 original exchange key")
+                    if name == "documents" and digest(row.pop("vector")) != row["vector_sha256"]:
+                        raise ValueError("F01 original exchange document vector differs from its digest")
+                    table[key] = digest(row)
+        if len(table) != source["rows"][name]:
+            raise ValueError("F01 original exchange count differs")
+    return signatures
+
+
+def verify_physical_mapping(folder: Path, expected: dict) -> None:
+    """Prevent another valid snapshot of the same G01 from certifying different postings."""
+    for name, signatures in expected.items():
+        seen = set()
+        with local(folder / f"{name}.jsonl").open("rb") as stream:
+            for line in stream:
+                value = json.loads(line, object_pairs_hook=unique_fields)
+                rows = [dict(zip(LINK_FIELDS, value, strict=True))] if name == "topic_documents" else value
+                for row in rows:
+                    key = logical_key(name, row)
+                    if key not in signatures or key in seen or (name != "topics" and digest(row) != signatures[key]):
+                        raise ValueError("F01 physical mapping differs from its certified Spark exchange")
+                    seen.add(key)
+        if seen != signatures.keys():
+            raise ValueError("F01 physical mapping omits certified logical rows")
 
 def validate_search_rights(folder: Path, parent: dict, rights: RightsSnapshot, members: list[dict]) -> None:
     """Check every indexed revision, including all contributors of every indexed Topic."""

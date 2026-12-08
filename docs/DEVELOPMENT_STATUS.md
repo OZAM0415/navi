@@ -729,3 +729,28 @@ Git 확인은 `git switch main`, `git merge --ff-only docs/handoff-integration`,
 - Collector·Spark 211, AI 25, FAISS 54, Backend 18, Vue 9개 통과입니다. Mac Local과 Linux ARM64 Standalone에서 Active·PIT·Backfill 전체를 합성 검증했습니다. 기준 main과 같은 기존 Event 재구축 논리 세대 `f2fd7613…` 및 문서·Event 검색 결과, 사전 후보 구성의 9,900개 비교 결과가 일치했습니다. 기존 PySpark·Backend 경고 각 1건입니다. Mermaid 렌더링은 기존 환경에서 미검증입니다.
 - 5문서 CPU 빌드·게시를 동일 입력으로 9회 교대 측정한 중앙값은 12.094→14.744 ms, 별도 모집단·증거 확인은 4.001 ms였습니다. 두 최대 RSS 범위가 겹칩니다. 기존 10만 합성 문서 필터 결과(18.211→1.208 ms)와 다른 실험입니다. [비용과 재현](TOPIC_SEARCH.md#최종-검토-수정-비용)
 - 기존 P0, 실제 자료 이용 제한과 운영 AMD64·실제 품질 미검증 상태를 유지합니다. S01은 정확한 논리·물리 게시물과 상위 세대 및 현재 검색 적격성 검증을 함께 사용합니다.
+
+
+## S01 · 하나의 G01을 기준으로 제공하는 Topic 읽기 모델
+
+기준 `00c5ae254feebe78e46f6a4a8347eecbdaf74484`, 로컬 `feat/topic-serving`. S01-D01~D05 승인. [계약](../contracts/serving/topic_v1.md) · [ADR](adr/0008-topic-serving.md) · [재현과 성능](TOPIC_SERVING.md)
+
+| 단계 | 구현 및 검증 |
+| --- | --- |
+| S01a | `7e9e166`. G01 7개, 전체 고정 문서, Catalog 소속·Event 연결, I01 선택 6개, F01 증거 참조를 계약에 기록했다. 최신 창은 원본 행을 투영한다. [합성 Fixture](../tests/fixtures/topic_serving/README.md) |
+| S01b | `9eb15c6`. Spark가 검증된 입력으로 JSONL과 기대 행을 생성한다. 행 유일성·참조·내용·체크섬을 대조한 뒤 단일 작성자가 불변 세대와 포인터를 게시한다. [Spark 진입점](../jobs/batch/topic_serving.py) · [파일 게시](../analysis/topic_serving_store.py) |
+| S01c | `feat(serving): isolate topic reads and verify current eligibility`. 현재 G01을 고정하고 정확·보관·활성 복구 경로를 분리했다. 코어 권리 확인 실패를 전체에 적용하고 I01/F01 실패를 기능 범위에 격리한다. Backend의 읽기 전용 공유 잠금, 초기 선택·지연 적재와 반환 직전 검증을 확인했다. [저장소와 읽기 뷰](../api/topic_serving.py) · [입력 검증](../analysis/topic_serving_inputs.py) |
+| 수정 사례 | Spark 투영에서 미확인 Publisher null 및 Catalog 참조의 Dataset 표현 차이를 확인했다. 독립 검토 뒤 공통 G01 고정 입력 확인, I01 근거 표시 권리, F01 원본 모집단/물리 매핑 대조, Staging 재검증과 권리 시각 경계를 보완했다. |
+| 회귀 | Mac ARM64 Spark·Collector·S01 226개, AI 25개, FAISS 54개, 기존 Backend HTTP 18개, Python 합계 323개. Vue 9개. 실패·skip 없음. 기존 PySpark UDF 타입 추론 및 OpenTelemetry 경고 각 1개. 기존 코드 경로와 계약의 회귀를 수행했다. 신규 집중 S01 pytest 15개. |
+| 합성 종단간 | Mac ARM64와 Linux ARM64 Spark Standalone에서 Active·PIT·Backfill의 최초 게시와 동일 ID 재사용, 코어만·산업만 추가·검색만 추가·둘 다 추가를 확인했다. Linux Backend는 기존 패키지 계층과 같은 소스 COPY를 사용해 `aarch64`, UID/GID 10001, 읽기 전용 마운트, PySpark 미설치를 확인했다. Mermaid 연결과 앵커는 정적 확인, 렌더링 미실행. |
+| 성능 | 활성 18개 파일·2,459,769 B. Mac warm 내부 검색 18.506/26.590 ms p50/p95, FAISS 단독 0.033/0.045 ms. 32 Topic 합성 규모에서 전체 적재 811.08 ms/702.3 MiB, 초기 우선 0.32 ms/325.2 MiB, 지연 경로 첫 적재 698.17 ms. 각각의 측정 범위는 재현 문서와 스크립트에 기록했다. [벤치마크](../benchmarks/topic_serving.py) |
+| 한계·후속 | 기존 P0-01~10 판정을 유지한다. 실제 권리·기준선·품질·AMD64 운영 수용, 운영 UID 및 절대 Silver 경로 마운트 검증, S01 기본 이미지의 무캐시 재빌드, Mermaid 실제 렌더링 및 A01·A02는 남아 있다. 상세 JSONL 첫 로드와 고정 Input·권리 재검증 I/O는 규모 증가 시 다시 계측한다. |
+
+재현 명령은 [합성 실행](TOPIC_SERVING.md#합성-재현)과 아래를 사용한다. Backend와 AI 환경의 pytest는 기존 Spark 환경의 site-packages 경로를 사용한다. 현재 단계의 공개 제공 범위는 기존 Event MVP다.
+
+```bash
+"$PYSPARK_PYTHON" -B -m pytest -q -rs -p no:cacheprovider --tb=short collectors/tests tests
+PYTHONPATH="$PWD:$nabi_runtime/spark-dev/.venv/lib/python3.12/site-packages" "$nabi_runtime/backend-dev/.venv/bin/python" -B -m pytest -q -p no:cacheprovider api/tests analysis/tests
+PYTHONPATH="$PWD:$nabi_runtime/spark-dev/.venv/lib/python3.12/site-packages" "$nabi_runtime/ai-dev/.venv/bin/python" -B -m pytest -q -p no:cacheprovider ai/tests
+npm --prefix web test
+```

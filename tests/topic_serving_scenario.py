@@ -1,7 +1,7 @@
 """Local synthetic pipeline with separate Spark and Backend/FAISS processes."""
 import argparse
 import json
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from pathlib import Path
 
 from analysis.events import EmbeddingSpace, canonical
@@ -87,6 +87,41 @@ def index(root):
     (root / "search-publications.json").write_bytes(canonical(results))
 
 
+def verify_relationship_projection(spark, authority, generation):
+    from jobs.batch.topic_serving import relations
+
+    parent = authority.parent(generation)[0]
+    batches, members, catalog = authority.pinned(parent)
+    basis = catalog["members"][0]
+    second = "s01-synthetic-second-topic"
+    event = "f" * 64
+    linked = {
+        **catalog, "topics": [*catalog["topics"], {
+            **catalog["topics"][0], "topic_id": second, "eligible_count": 1,
+        }],
+        "members": [*catalog["members"], {**basis, "topic_id": second}],
+        "event_generation": event, "topic_events": [
+            {"topic_id": second, "event_generation": event, "event_id": "fixture-event",
+             "evidence": [basis["document"]]},
+        ],
+    }
+    with authority.guard(generation, parent, active=True) as rights:
+        pass
+    frames, counts = relations(spark, authority, parent, batches, members, linked, rights)
+    assert counts == {"documents": 5, "topic_documents": 4, "topic_events": 1}
+    links = frames["topic_documents"].where(frames["topic_documents"].doc_id == basis["document"]["doc_id"])
+    assert {row.topic_id for row in links.collect()} == {basis["topic_id"], second}
+    evidence = frames["topic_events"].first()
+    assert evidence.event_generation == event and evidence.evidence[0].revision_id == basis["document"]["revision_id"]
+    linked["topic_events"][0]["evidence"] = [{**basis["document"], "revision_id": "wrong"}]
+    try:
+        relations(spark, authority, parent, batches, members, linked, rights)
+    except KeyError:
+        pass
+    else:
+        raise AssertionError("A different revision was accepted as fixed Event evidence")
+
+
 def project(root):
     from pyspark.sql import SparkSession
     from jobs.batch.topic_serving import publish_read_model
@@ -100,6 +135,19 @@ def project(root):
                                         industry_generation=row["industry_generation"], search_publication=search[namespace])
             assert result["features"] == {"industry": "ready", "search": "ready"}, result
             results[namespace] = result
+            if row["active"]:
+                verify_relationship_projection(spark, authority, row["generation"])
+                for name, partial in {
+                    "core": replace(authority, industry_location=None, search_location=None),
+                    "industry": replace(authority, search_location=None),
+                    "search": replace(authority, industry_location=None),
+                }.items():
+                    additional = publish_read_model(spark, partial, root / f"partial-{name}", row["generation"],
+                                                    industry_generation=row["industry_generation"],
+                                                    search_publication=search[namespace])
+                    assert additional["features"] == {
+                        feature: "ready" if feature == name else "not_ready" for feature in ("industry", "search")
+                    }, additional
         (root / "serving-publications.json").write_bytes(canonical(results))
         print(json.dumps(results, sort_keys=True))
     finally:

@@ -33,7 +33,7 @@ READ_INVALID = (*INVALID, RecursionError)
 
 
 def verify_availability(parent: dict, capture: dict) -> None:
-    if parent["analysis_mode"] == "pit" and datetime.fromisoformat(capture["available_at"]) > datetime.fromisoformat(parent["input_as_of"]):
+    if parent["analysis_mode"] == "pit" and utc(capture["available_at"]) > utc(parent["input_as_of"]):
         raise ValueError("Industry PIT evidence was unavailable at the pinned G01 input cutoff")
 
 

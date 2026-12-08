@@ -66,6 +66,6 @@ Collector 환경 복구 뒤 `collectors/`에서 `.venv/bin/python -m pytest -q -
 ## 실제 운영 전환 후속 순서
 
 1. [출처 권리, 수집 Coverage와 Topic 입력 v1](RIGHTS_INPUT_V1.md)을 합성 입력으로 구현하고 검증한다. 실제 출처 범위와 운영 반영은 별도로 승인한다.
-2. [Topic Catalog·탐지](TOPIC_DETECTION.md)의 고정 세대 코사인 할당과 Batch Complete-link 신규 발견을 합성 Standalone에서 검증했다. [Topic Gold](TOPIC_GOLD.md)에서 합성 집계·권리·세대 게시를 검증한다. [Topic 산업 매핑 I01](TOPIC_INDUSTRY.md)은 고정 G01 기반 의미 매핑·공식 거래 경로·세대 게시를 합성 입력으로 검증한다. [F01 Topic FAISS](TOPIC_SEARCH.md)는 정확한 상위 세대와 검색 권리를 검증하는 두 인덱스와 보관 조회를 합성으로 검증했다. 다음 S01 Serving은 고정 검색·산업·Gold 참조와 현재 권리를 연결한다. 기존 Event API·화면과 병행하고 품질 승인 이후 메인 화면을 전환한다. [기술 선정](TOPIC_CLUSTERING_DESIGN.md) · [영역별 구현 및 롤백](TOPIC_IMPLEMENTATION_PLAN.md)
+2. [Topic Catalog·탐지](TOPIC_DETECTION.md)의 고정 세대 코사인 할당과 Batch Complete-link 신규 발견을 합성 Standalone에서 검증했다. [Topic Gold](TOPIC_GOLD.md)에서 합성 집계·권리·세대 게시를 검증한다. [Topic 산업 매핑 I01](TOPIC_INDUSTRY.md)은 고정 G01 기반 의미 매핑·공식 거래 경로·세대 게시를 합성 입력으로 검증한다. [F01 Topic FAISS](TOPIC_SEARCH.md)는 정확한 상위 세대와 검색 권리를 검증하는 두 인덱스와 보관 조회를 합성으로 검증했다. [S01 Serving](TOPIC_SERVING.md)은 하나의 G01, 선택 산업·검색 및 현재 권리의 합성 조회를 검증했다. 다음은 A01 Topic API와 A02 Vue 전환이다. 기존 Event API·화면과 병행하고 품질 승인 이후 메인 화면을 전환한다. [기술 선정](TOPIC_CLUSTERING_DESIGN.md) · [영역별 구현 및 롤백](TOPIC_IMPLEMENTATION_PLAN.md)
 3. 실제 데이터 처리 안정화 후 현행 CLI와 Compose를 기반으로 자동화를 구현한다. 작업 순서·재시도·재부팅·세대 갱신을 [운영 자동화 수용 기준](01_PRD.md#운영-자동화-수용-기준)으로 검증한다.
 4. 권한 수정과 실제 데이터 기능을 통합 릴리스로 승인받아 개발자가 AMD64 운영 VM에서 검증한다. 기존 CUDA 결과, Silver, 체크포인트와 카탈로그를 보존한다.

@@ -1,0 +1,72 @@
+# S01 Topic Serving 재현과 검증
+
+## 실행 경계
+
+Spark 게시기 `jobs.batch.topic_serving`은 G01·I01 Parquet의 정렬된 행을 스트리밍해 검증 가능한 JSONL로 투영한다. G01은 Catalog 및 전체 고정 Topic Input을 함께 사용한다. F01은 원본 물리 게시물과 Spark 증거를 연결한다. 최초 연결에만 원본 교환본의 키·행·벡터 다이제스트를 읽어 Parquet 증거의 논리 모집단 해시를 대조한다. 조회 시에는 정확한 증거의 신원, 파일 무결성, 현재 분석·검색 권리를 검증한다.
+
+`TopicServingRepository.open_active(allow_fallback=True)`는 현 G01에서만 이전 후보를 확인한다. `open_exact()`와 `open_archive()`가 보관 결과를 읽으며 포인터는 이동하지 않는다. 뷰의 `overview()`, `read()`, `search()`는 반환 직전에도 같은 뷰의 적격성을 확인한다. A01은 여러 액션을 조합할 때 하나의 뷰를 사용하고 최종 반환 전에 `validate_current(feature=...)`를 호출할 수 있다. Topic HTTP·텍스트 검색과 Vue 화면 전환은 A01·A02 범위다.
+
+Linux 읽기 시험의 파일은 작성자와 같은 UID 10001이 소유하고 Backend 검증도 UID/GID 10001에서 수행했다. 기존 Event Compose 서비스의 기본 UID 1000은 0700 Topic 디렉터리를 읽을 수 없다. 실제 운영에서는 제한된 읽기 권한과 정확한 입력 마운트 경로를 별도 검증해야 한다. Silver 생성 시 사용한 절대 경로가 스냅샷 해시에 포함되며 Backend와 Spark는 그 경로를 동일하게 봐야 한다. 기존 Event Compose 설정을 유지한다. 새 잠금은 게시 단계에서 생성하고 Backend는 읽기 전용으로 연다. 스냅샷을 옮길 때 실제 F01 Manifest의 원본 스냅샷과 형제 `.topic-search-snapshots/verified-parquet/`의 정확한 증거를 함께 보존한다.
+
+## 합성 재현
+
+현재 작업 디렉터리는 NABI 소스 루트다. 기존 Spark·FAISS·Backend 런타임과 등록된 로컬 한국은행 XLSX를 사용한다. 각 run에는 새로운 전용 디렉터리를 지정한다.
+
+```bash
+nabi_runtime=/absolute/path/to/navi/.data
+nabi_run="$(mktemp -d /tmp/nabi-topic-serving.XXXXXX)"
+export JAVA_HOME="$nabi_runtime/spark-dev/jdk/jdk-17.0.21.1+2/Contents/Home"
+export PYSPARK_PYTHON="$nabi_runtime/spark-dev/.venv/bin/python" SPARK_LOCAL_IP=127.0.0.1
+export PYTHONPATH="$PWD:$PWD/collectors"
+export PYSPARK_SUBMIT_ARGS='--master local[2] --conf spark.ui.enabled=false --conf spark.sql.shuffle.partitions=2 pyspark-shell'
+"$PYSPARK_PYTHON" -B -m tests.topic_serving_scenario prepare "$nabi_run/run" --workbook <registered-local-xlsx>
+"$nabi_runtime/faiss-dev/.venv/bin/python" -B -m tests.topic_serving_scenario index "$nabi_run/run"
+"$PYSPARK_PYTHON" -B -m tests.topic_serving_scenario project "$nabi_run/run"
+"$nabi_runtime/backend-dev/.venv/bin/python" -B -m tests.topic_serving_scenario verify "$nabi_run/run"
+```
+
+기존 ARM64 [Spark Standalone](../infra/spark/README.md#compose-standalone-검증) 재현 시 Spark Driver 및 Worker에 같은 `/nabi/data`를 마운트한다. `prepare`와 `project`는 Driver의 `--properties-file /opt/nabi/spark-defaults.conf`를 사용한다. 별도 `nabi-search:1.14.3`에서 `index`를 실행한 뒤 Backend에서 동일한 절대 경로를 읽기 전용으로 마운트하고 `verify --read-only`를 실행한다. 기존 Backend 이미지의 패키지 계층 위에 `infra/backend/Dockerfile`의 소스 COPY만 다시 빌드해 새 설치 없이 확인했다. 실제 입력을 쓰는 배치의 플래그는 `python -B -m jobs.batch.topic_serving --help`에서 조회한다.
+
+Mac과 Linux에서 각각 Active·PIT·Backfill의 G01 7개 테이블, 문서 5개, Topic 1개·소속 3개, I01의 간선 1,024개·경로 3,932개 및 F01 검색 결과를 대조했다. G01 문서 분모는 4로 유지했다. 네 가지 선택 기능 게시 조합을 시험했다. Mac에서 표시 철회, Centroid 기여자의 검색 철회, 공통 권리 철회, 손상된 상위 포인터·Silver·I01 Manifest·F01 FAISS 및 Parquet 증거를 각각 주입하고 복구했다. Linux에서는 실제 ARM64·읽기 전용 마운트·UID/GID 10001 및 PySpark 없는 프로세스를 검사했다. 전체 회귀는 Python 323개와 Vue 9개가 통과했다. README의 Mermaid 연결과 문서 앵커는 정적으로 확인했다. 로컬 Mermaid 렌더러가 없어 렌더링 검증은 수행하지 않았다.
+
+## 실측
+
+Mac ARM64 Python 3.12, Spark 4.1.4, 단일 요청에서 측정했다. 각 실행의 Spark 준비, Spark 정렬 스트리밍과 JSONL 쓰기는 분리해 기록한다. 스트리밍과 JSONL 쓰기는 생산자·소비자가 함께 진행되므로 해당 경과 시간을 하나의 값으로 기록했다.
+
+| 작은 합성 입력 | Mac 활성 재실행 | Linux ARM64 활성 최초 |
+| --- | ---: | ---: |
+| Spark 입력 및 계획 | 1.935 s | 2.184 s |
+| Spark 스트리밍 및 JSONL | 3.784 s | 6.765 s |
+| 행·체크섬 검증 | 45.3 ms | 43.9 ms |
+| 최종 참조 확인과 게시 | 15.0 ms | 50.3 ms |
+| 초기 코어 선택 | 9.57 ms | 25.72 ms |
+| 간선 첫 조회 | 24.60 ms | 59.37 ms |
+| 첫 FAISS 문서 질의 전체 | 64.65 ms | 73.41 ms |
+
+Manifest 포함 활성 결과는 18개 파일, 2,459,769 B다. 같은 활성 입력에 warm-up 한 번과 20회 순차 요청으로 측정한 Mac p50/p95는 현재 권리 2.197/2.423 ms, 고정 입력 읽기 1.670/2.443 ms, 내부 목록 22.735/23.297 ms, 내부 검색 18.506/26.590 ms, FAISS 단독 0.033/0.045 ms, 목록 JSON 직렬화 0.015/0.017 ms다. Mac 프로세스 최대 RSS는 54.4 MiB였다. 현재 권리 시간에는 Topic Input 벡터 JSON 열기·파싱·해시 대조도 들어가며 벡터 단독 시간은 분리 계측하지 않았다. 측정 구간은 겹칠 수 있어 단순 합산하지 않는다. Linux 최초 조회 값과 Mac 재실행 값은 다른 실행 조건이다.
+
+다음 규모에서는 실제 산업 경로를 복제한 새 Fixture의 JSONL 읽기만 비교했다. 샘플은 4번, 캐시는 새 객체로 시작했고 파일시스템 캐시는 초기화하지 않았다. 최대 RSS는 첫 뷰가 상세 경로를 읽은 상태에서 다음 뷰의 초기 적재까지 포함한다. 외부 권리 파일 재검증과 API 네트워크는 이 비교에 포함하지 않았다.
+
+| Topic / 경로 행 | 저장 바이트 | 전체 적재 p50 / 최대 RSS | 초기 우선 p50 / 최대 RSS | 지연 경로 첫 적재 |
+| --- | ---: | ---: | ---: | ---: |
+| 1 / 3,932 | 2,462,985 | 17.30 ms / 61.9 MiB | 0.06 ms / 48.2 MiB | 13.65 ms |
+| 16 / 62,912 | 39,376,815 | 343.42 ms / 364.2 MiB | 0.18 ms / 180.3 MiB | 308.02 ms |
+| 32 / 125,824 | 78,799,615 | 811.08 ms / 702.3 MiB | 0.32 ms / 325.2 MiB | 698.17 ms |
+
+보관 Manifest 탐색만 분리한 20회 p50은 8세대 0.845 ms, 64세대 6.730 ms, 128세대 13.104 ms였다. 전체 검증 비용은 각 후보의 파일과 권리에 따라 달라진다. 현 구조의 상세 첫 로드는 논리 테이블 전체를 파싱한다. 상세 그래프의 저장 규모와 첫 조회가 추가 분할을 검토할 지점이다.
+
+```bash
+"$nabi_runtime/backend-dev/.venv/bin/python" -B -m benchmarks.topic_serving "$nabi_run/run"
+"$nabi_runtime/backend-dev/.venv/bin/python" -B -m benchmarks.topic_serving "$nabi_run/run" --topics 32 --strategy eager
+"$nabi_runtime/backend-dev/.venv/bin/python" -B -m benchmarks.topic_serving "$nabi_run/run" --topics 32 --strategy lazy
+"$nabi_runtime/backend-dev/.venv/bin/python" -B -m benchmarks.topic_serving "$nabi_run/run" --archives 128
+```
+
+## 실제 실패와 수정
+
+- Spark 검증 첫 실행에서 미확인 발행기관의 null 키를 일반 필수 문자열 키로 판단했다. G01 계약에 맞춰 발행기관 집계 키에만 null을 허용했다.
+- Catalog의 문서 참조는 Dataset을 내포하고 Serving의 리비전 키는 Dataset을 명시한다. 교차 관계를 검증할 때 양쪽을 같은 문서 형태로 비교하도록, 검증된 Serving Bridge의 정확한 리비전을 사용했다.
+- 독립 검토에서 코어 반환 경로의 고정 입력 손상 검사, I01 근거 표시 권리, F01 모집단 증거의 최초 대조가 빠진 사례를 확인했다. 공통 판정에 고정 입력 검증을 옮기고, 근거를 현재 표시 권리로 판정하며, 최초 F01 연결에 원본 JSON 교환본을 대조했다. Staging 해시는 동일 읽기에서 계산하고 최종 잠금 경계에서 파일을 다시 확인한다.
+- 로컬 Docker 네트워크 주소 풀과 Backend 빌드 소스 허용 목록에서 재현 문제가 있었다. 기존 격리 네트워크를 재사용하고 읽기 경계에 필요한 소스만 Docker 빌드 허용 목록에 추가했다. 새 Python 의존성 설치 없이 기존 Backend 패키지를 재사용했다.
+
+상세 [데이터 계약](../contracts/serving/topic_v1.md) · [ADR 0008](adr/0008-topic-serving.md) · [개발 장부](DEVELOPMENT_STATUS.md).

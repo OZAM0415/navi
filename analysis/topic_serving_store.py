@@ -111,11 +111,17 @@ def stage_table(stage: Path, name: str, expected: Iterable[dict]) -> dict:
 
 def verify_table(folder: Path, name: str, expected: dict) -> dict:
     path = local(folder / f"{name}.jsonl")
+    content = hashlib.sha256()
     with path.open("rb") as stream:
-        actual = signature(name, (object_json(line) for line in stream))
-    if actual != expected:
+        def rows():
+            for line in stream:
+                content.update(line)
+                yield object_json(line)
+
+        actual = signature(name, rows())
+    if actual != expected or content.hexdigest() != expected["logical_sha256"]:
         raise ValueError(f"Staged Topic Serving logical rows differ from pinned inputs: {name}")
-    return {**actual, "file_sha256": checksum(path)}
+    return {**actual, "file_sha256": content.hexdigest()}
 
 
 def read_table(folder: Path, manifest: dict, name: str) -> list[dict]:
@@ -128,7 +134,8 @@ def read_table(folder: Path, manifest: dict, name: str) -> list[dict]:
             content.update(line)
             rows.append(object_json(line))
     key_count = len({table_key(name, row) for row in rows})
-    if (content.hexdigest() != expected["file_sha256"] or key_count != len(rows)
+    if (content.hexdigest() != expected["file_sha256"]
+            or content.hexdigest() != expected["logical_sha256"] or key_count != len(rows)
             or len(rows) != expected["count"]):
         raise ValueError(f"Topic Serving table checksum or row mismatch: {name}")
     return rows
@@ -246,10 +253,11 @@ def publish(root: Path, parent: dict, features: dict, write, guard) -> dict:
                 folder, manifest = read_manifest(root, generation)
                 check_files(folder, manifest, names)
             else:
-                atomic_json(stage / "manifest.json", {
+                staged_manifest = {
                     "schema_version": VERSION, "generation": generation, "identity": identity,
                     "published_at": datetime.now(UTC).isoformat(),
-                })
+                }
+                atomic_json(stage / "manifest.json", staged_manifest)
                 fsync_directory(stage)
             parent_id = parent["topic_gold_generation"]
             previous = preserved_previous(root, head, parent_id, generation)
@@ -257,6 +265,9 @@ def publish(root: Path, parent: dict, features: dict, write, guard) -> dict:
             started = perf_counter()
             with guard(identity):
                 if not reused:
+                    check_files(stage, {"identity": identity}, names)
+                    if digest(read_object(stage / "manifest.json")) != digest(staged_manifest):
+                        raise ValueError("Staged Topic Serving Manifest changed before publication")
                     os.rename(stage, final)
                     fsync_directory(generations)
                     fsync_directory(stage.parent)

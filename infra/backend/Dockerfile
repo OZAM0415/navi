@@ -8,6 +8,11 @@ RUN python -m pip install --no-cache-dir --only-binary=:all: -r /tmp/backend-req
 COPY api/*.py api/
 COPY ai/contract.py ai/consumer.py ai/
 COPY analysis/__init__.py analysis/event_catalog.py analysis/events.py analysis/search_contract.py analysis/search_query.py analysis/search_store.py analysis/vector_search.py analysis/
+COPY analysis/source_rights.py analysis/topic_catalog.py analysis/topic_inputs.py analysis/topics.py analysis/
+COPY analysis/topic_search.py analysis/topic_search_artifacts.py analysis/topic_search_store.py analysis/topic_serving_inputs.py analysis/topic_serving_store.py analysis/
+COPY jobs/silver_snapshot.py jobs/
+COPY jobs/batch/collection_coverage.py jobs/batch/scoring.py jobs/batch/topic_gold_inputs.py jobs/batch/topic_gold_publication.py jobs/batch/topic_industry_publication.py jobs/batch/topic_input.py jobs/batch/topic_search_inputs.py jobs/batch/
+COPY collectors/nabi_collector/__init__.py collectors/nabi_collector/collection_runs.py collectors/nabi_collector/models.py collectors/nabi_collector/storage.py collectors/nabi_collector/
 
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1
 USER 1000:1000

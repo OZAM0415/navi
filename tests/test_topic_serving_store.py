@@ -70,3 +70,48 @@ def test_unknown_publisher_is_a_distinct_logical_bucket(tmp_path):
     rows = [{"window_start": "2026-01-01T00:00:00Z", "publisher_id": None, "count": 0},
             {"window_start": "2026-01-01T00:00:00Z", "publisher_id": "known", "count": None}]
     assert stage_table(tmp_path, "corpus_window_publishers", iter(rows))["count"] == 2
+
+
+def test_staging_mutation_at_guard_cannot_publish(tmp_path):
+    from contextlib import contextmanager
+
+    previous = put(tmp_path)
+
+    @contextmanager
+    def mutate(_):
+        stage = next((tmp_path / ".staging").iterdir())
+        (stage / "topics.jsonl").write_bytes(b'{"topic_id":"forged","count":0,"score":null}\n')
+        yield
+
+    with pytest.raises(ValueError, match="checksum"):
+        put(tmp_path, "new", guard=mutate)
+    import json
+    assert json.loads((tmp_path / "current.json").read_bytes())["current"] == previous["generation"]
+
+
+def test_conflicting_writer_does_not_start_projection(tmp_path):
+    import fcntl
+
+    with (tmp_path / ".writer.lock").open("a") as writer:
+        fcntl.flock(writer.fileno(), fcntl.LOCK_EX)
+        with pytest.raises(BlockingIOError):
+            put(tmp_path)
+    assert not (tmp_path / "current.json").exists()
+
+
+def test_duplicate_logical_key_is_rejected_even_if_content_matches(tmp_path):
+    with pytest.raises(ValueError, match="Duplicate"):
+        stage_table(tmp_path, "topics", iter(payload()["topics"] * 2))
+
+
+def test_different_same_parent_population_cannot_certify_physical_postings(tmp_path):
+    from analysis.events import canonical, digest
+    from analysis.topic_serving_inputs import verify_physical_mapping
+
+    document = {"dataset": "mock", "source": "mock", "doc_id": "doc", "revision_id": "rev-1"}
+    file = tmp_path / "documents.jsonl"
+    file.write_bytes(canonical([document]) + b"\n")
+    key = ("mock", "mock", "doc")
+    verify_physical_mapping(tmp_path, {"documents": {key: digest(document)}})
+    with pytest.raises(ValueError, match="certified Spark exchange"):
+        verify_physical_mapping(tmp_path, {"documents": {key: digest({**document, "revision_id": "rev-2"})}})
