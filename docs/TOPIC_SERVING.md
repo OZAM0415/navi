@@ -87,3 +87,14 @@ checked = view.finalize_response(parts)
 `checked["status"]`가 `unavailable`이면 응답 조각이 없다. `ready`이면 `checked["parts"]`에 남은 조각을 사용한다. 선택 기능이 부적격하면 해당 조각이 빠지고 `checked["features"]`에 상태가 남는다. 정상 빈 결과는 빈 목록을 제공한다. 검색을 포함하는 요청은 같은 뷰의 `search_part()`에서 얻은 조각을 전달한다. [A01 내부 계약](../contracts/serving/topic_v1.md#최종-응답-검증-경계)
 
 회귀는 임시 Serving 게시물의 정확한 리비전과 합성 `RightsSnapshot`을 사용한다. 첫 읽기와 최종 검증 사이에 제목, URL, 근거 식별자, 산업 또는 검색의 적격 여부를 각각 바꾼다. 기존 Mac 합성 게시물은 정책 읽기만 메모리에서 대체해 실제 I01과 F01 결과를 확인했다. [집중 회귀](../tests/test_topic_serving_response.py)
+
+## 게시 확정 경계 실습
+
+S01 게시 가드는 기존 작성자와 상위 입력 잠금을 유지하고, 저장소가 실제 교체 직전에 호출할 권리 검사 함수를 제공한다. 저장소는 먼저 비공개 포인터 파일을 동기화한다. 새 세대 공개 직전에 권리를 확인하고 완성 디렉터리를 이동한다. 활성화할 경우 세대 디렉터리를 동기화한 뒤 권리를 다시 확인하고 포인터를 교체한다. 조회 가드는 읽기 종료 시점에도 권리 경계를 확인한다. [게시 계약](../contracts/serving/topic_v1.md#게시와-검증)
+
+```bash
+"$nabi_runtime/spark-dev/.venv/bin/python" -B -m pytest -q -p no:cacheprovider \
+  tests/test_topic_serving_store.py -k 'publication_rights_expiry or serving_read_still_checks_expiry'
+```
+
+이 합성 시험은 포인터 준비 중, 새 세대 디렉터리 동기화 중, 포인터 교체 뒤, 보관 세대 공개 뒤에 가상 시계를 만료 시각으로 옮긴다. 만료로 활성화가 중단됐을 때 이전 포인터의 바이트를 대조하고, 이미 공개된 세대의 정확 조회 차단과 권리 갱신 후 같은 세대의 재사용도 확인한다. 포인터 교체 후 동기화까지 기존 여섯 잠금이 유지되고, 교체 이후의 만료에도 최종 반환값은 게시 성공이다. [확정 경계 회귀](../tests/test_topic_serving_store.py)

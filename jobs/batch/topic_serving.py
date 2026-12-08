@@ -223,7 +223,7 @@ def publish_read_model(spark, authority, root: Path, generation: str, *,
         if digest(candidate) != digest(identity["parent"]):
             raise ValueError("G01 binding changed during Serving projection")
         authority.pinned(restored)
-        with authority.guard(generation, restored, active=authority.active) as current:
+        with authority.publication_guard(generation, restored, active=authority.active) as (current, check_time):
             now = datetime.now(UTC)
             for row in projected_display:
                 if any(row[field] is not None and not display_allowed(current, row, field, now)
@@ -233,7 +233,7 @@ def publish_read_model(spark, authority, root: Path, generation: str, *,
                 generation, restored, features["industry"]["reference"]["generation"],
             ))
             verify_feature("search", lambda: search_source(current, features["search"]["reference"]["publication"]))
-            yield
+            yield check_time
 
     while True:
         try:

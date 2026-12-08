@@ -4,12 +4,13 @@ import hashlib
 import json
 import os
 import shutil
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
+from contextlib import AbstractContextManager, nullcontext
 from datetime import UTC, datetime
 from pathlib import Path
 from time import perf_counter
 
-from analysis.event_catalog import atomic_json
+from analysis.event_catalog import atomic_json, stage_json
 from analysis.events import canonical, digest, utc
 from analysis.search_contract import HASH, checksum, fsync_directory, private_publication_stage
 from analysis.source_rights import unique_fields
@@ -228,7 +229,8 @@ def preserved_previous(root: Path, head: dict | None, parent: str, generation: s
     return None
 
 
-def publish(root: Path, parent: dict, features: dict, write, guard) -> dict:
+def publish(root: Path, parent: dict, features: dict, write,
+            guard: Callable[[dict], AbstractContextManager[Callable[[], None] | None]]) -> dict:
     names = tables_for(features)
     private_directory(root)
     generations = root / "generations"
@@ -261,26 +263,38 @@ def publish(root: Path, parent: dict, features: dict, write, guard) -> dict:
                 fsync_directory(stage)
             parent_id = parent["topic_gold_generation"]
             previous = preserved_previous(root, head, parent_id, generation)
+            promote = head is None or (
+                head["current"] != generation
+                and (head["parent"] == parent_id or as_of(parent) >= as_of(head))
+            )
             verification_seconds = perf_counter() - started
             started = perf_counter()
-            with guard(identity):
-                if not reused:
-                    check_files(stage, {"identity": identity}, names)
-                    if digest(read_object(stage / "manifest.json")) != digest(staged_manifest):
-                        raise ValueError("Staged Topic Serving Manifest changed before publication")
-                    os.rename(stage, final)
-                    fsync_directory(generations)
-                    fsync_directory(stage.parent)
-                promote = head is None or (
-                    head["current"] != generation
-                    and (head["parent"] == parent_id or as_of(parent) >= as_of(head))
-                )
+            pointer_path = root / "current.json"
+            pointer_stage = nullcontext()
+            if promote:
+                analysis, captured = as_of(parent)
+                pointer_stage = stage_json(pointer_path, {
+                    "current": generation, "previous": previous, "parent": parent_id,
+                    "analysis_as_of": analysis, "input_as_of": captured,
+                })
+            with guard(identity) as check_time:
+                with pointer_stage as staged_pointer:
+                    if not reused:
+                        check_files(stage, {"identity": identity}, names)
+                        if digest(read_object(stage / "manifest.json")) != digest(staged_manifest):
+                            raise ValueError("Staged Topic Serving Manifest changed before publication")
+                        if check_time is not None:
+                            check_time()
+                        os.rename(stage, final)
+                        fsync_directory(generations)
+                        fsync_directory(stage.parent)
+                    if staged_pointer is not None:
+                        if check_time is not None:
+                            check_time()
+                        os.replace(staged_pointer, pointer_path)
+                    elif reused and check_time is not None:
+                        check_time()
                 if promote:
-                    analysis, captured = as_of(parent)
-                    atomic_json(root / "current.json", {
-                        "current": generation, "previous": previous, "parent": parent_id,
-                        "analysis_as_of": analysis, "input_as_of": captured,
-                    })
                     fsync_directory(root)
             return {"generation": generation, "reused": reused, "promoted": promote,
                     "projection_seconds": projection_seconds, "verification_seconds": verification_seconds,

@@ -4,9 +4,10 @@ import json
 import os
 import re
 import tempfile
+from contextlib import contextmanager
 from dataclasses import asdict
 from pathlib import Path
-from typing import Iterable
+from typing import Iterable, Iterator
 
 from analysis.events import (
     ALGORITHM, Catalog, Document, EmbeddingSpace, Event, Member, Policy, assign_existing, canonical,
@@ -16,7 +17,9 @@ from analysis.events import (
 GENERATION_ID = re.compile(r"[a-f0-9]{64}")
 
 
-def atomic_json(path: Path, value: object, *, mode: int = 0o600) -> None:
+@contextmanager
+def stage_json(path: Path, value: object, *, mode: int = 0o600) -> Iterator[Path]:
+    """Prepare a synced private JSON file on the destination filesystem."""
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=path.parent, prefix=".tmp-") as directory:
         staged = Path(directory) / path.name
@@ -25,6 +28,11 @@ def atomic_json(path: Path, value: object, *, mode: int = 0o600) -> None:
             file.flush()
             os.fchmod(file.fileno(), mode)
             os.fsync(file.fileno())
+        yield staged
+
+
+def atomic_json(path: Path, value: object, *, mode: int = 0o600) -> None:
+    with stage_json(path, value, mode=mode) as staged:
         os.replace(staged, path)
 
 

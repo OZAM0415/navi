@@ -1,6 +1,7 @@
 """Pin synthetic Topic Gold inputs and reconcile coverage against Silver evidence."""
 import fcntl
 import json
+from collections.abc import Callable, Iterator
 from contextlib import ExitStack, contextmanager
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
@@ -300,9 +301,9 @@ def member_ref(row: dict) -> tuple[str, ...]:
 
 
 @contextmanager
-def current_rights(
+def _locked_current_rights(
     inputs: Inputs, identity: dict, *, exact_head: bool = False, serving_read: bool = False,
-):
+) -> Iterator[tuple[bool, RightsSnapshot, Callable[[], None]]]:
     snapshot = identity["input_capture"]
     with inputs.stable_heads(read_only=True) if serving_read else inputs.stable_heads():
         now = datetime.now(UTC)
@@ -329,12 +330,39 @@ def current_rights(
                  or inputs.catalog.pointers().get("current") != snapshot["topic_catalog_generation"])
         if exact_head and stale:
             raise ValueError("Topic Gold active inputs changed before publication")
+
+        boundary = None
+        if serving_read:
+            times = (instant(policy[key]) for policy in rights.policies
+                     for key in ("effective_from", "expires_at") if policy[key] is not None)
+            boundary = min((value for value in times if value > now), default=None)
+
+        def check_time() -> None:
+            if boundary is not None and datetime.now(UTC) >= boundary:
+                raise PermissionError("A rights boundary was crossed during Serving validation")
+
+        yield stale, rights, check_time
+
+
+@contextmanager
+def current_rights(
+    inputs: Inputs, identity: dict, *, exact_head: bool = False, serving_read: bool = False,
+) -> Iterator[bool]:
+    with _locked_current_rights(inputs, identity, exact_head=exact_head, serving_read=serving_read) as checked:
+        stale, _, check_time = checked
         yield stale
         if serving_read:
-            finished = datetime.now(UTC)
-            if any(now < instant(policy[key]) <= finished for policy in rights.policies
-                   for key in ("effective_from", "expires_at") if policy[key] is not None):
-                raise PermissionError("A rights boundary was crossed during the Serving request")
+            check_time()
+
+
+@contextmanager
+def serving_rights(inputs: Inputs, identity: dict, *, exact_head: bool) -> Iterator[
+    tuple[RightsSnapshot, Callable[[], None]]
+]:
+    """Keep the Serving snapshot locked while the caller checks its time boundary."""
+    with _locked_current_rights(inputs, identity, exact_head=exact_head, serving_read=True) as checked:
+        _, rights, check_time = checked
+        yield rights, check_time
 
 
 def generation_identity(snapshot: dict, mode: str, active: bool) -> dict:

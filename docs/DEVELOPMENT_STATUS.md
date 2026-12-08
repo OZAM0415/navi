@@ -785,3 +785,10 @@ nabi_runtime=/absolute/path/to/navi/.data
   tests/test_rights_input.py tests/test_topic_search_pointers.py tests/test_topic_serving_read.py \
   tests/test_topic_serving_store.py tests/test_topic_serving_response.py
 ```
+
+## S01 · 게시 확정 지점과 권리 만료
+
+- `feat/topic-serving`의 기준은 `1a8e80c`다. S01 게시 중에는 잠금 안에서 명시적인 권리 시각 검사를 호출한다. 포인터 파일을 비공개로 먼저 동기화하고, 새 불변 세대 디렉터리의 이동과 `current.json` 교체 직전에 각각 확인한다. 보관 세대 공개는 디렉터리 이동에서, 활성화는 포인터 교체에서 확정된다. 조회 가드는 종료 시각의 검사도 수행한다. [게시 계약](../contracts/serving/topic_v1.md#게시와-검증)
+- 기존 Mac 합성 Fixture의 G01과 Serving JSONL을 읽고 임시 출력에 게시했다. 가상 시계를 새 세대 디렉터리 동기화 직후 또는 포인터 교체 후로 옮기면 기준판 `1a8e80c`는 두 경우 모두 만료 예외를 냈지만 포인터가 이미 바뀌었다. 수정판은 교체 전 만료 시 예외와 이전 포인터, 교체 후 만료 시 게시 성공과 새 포인터를 확인했다. 만료된 권리로는 두 경우 모두 조회가 차단됐다. 포인터 교체 전 남은 불변 세대는 권리 갱신 뒤 재검증해 재사용했다. [재현](TOPIC_SERVING.md#게시-확정-경계-실습)
+- Mac ARM64에서 신규 5개를 포함한 집중 회귀 125개가 통과했다. 전체 Python은 Collector·Spark·S01 265개, FAISS 54개, 기존 Backend HTTP 18개, AI 25개로 362개가 통과했다. Vue 9개도 통과했다. 최종 실패와 skip은 0건이다. PySpark UDF 및 OpenTelemetry의 기존 경고 각 1건을 확인했다. 기존 Mac Active·PIT·Backfill 읽기 전용 검증을 통과했고, 새 임시 출력에서 실제 Spark 투영과 I01·F01 적격성 검사를 거쳐 세 모드 모두 기존 Serving과 같은 ID를 최초 게시한 뒤 재사용했다. [확정 경계 회귀](../tests/test_topic_serving_store.py)
+- 커밋 메시지는 `fix(serving): preserve publication commit semantics`다. F01 물리 벡터와 원본 증거 연결, 손상된 선택 파일의 재게시 복구는 후속으로 남는다. `main` 병합 보류와 기존 P0 판정을 유지한다.

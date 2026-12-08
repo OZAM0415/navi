@@ -12,7 +12,7 @@ from analysis import topic_search_artifacts as search
 from analysis.topic_serving_store import INVALID, REVISION_KEY, binding, hash_id, local, read_object
 from jobs.batch import topic_gold_publication as gold
 from jobs.batch import topic_industry_publication as industry
-from jobs.batch.topic_gold_inputs import Inputs, current_rights, generation_identity, instant, member_ref
+from jobs.batch.topic_gold_inputs import Inputs, generation_identity, instant, member_ref, serving_rights
 from jobs.batch.topic_search_inputs import (
     LINK_FIELDS, TABLES as SEARCH_TABLES, Scope, logical_key, parquet_proof_location, parquet_verification,
     read_snapshot, search_allowed,
@@ -126,7 +126,13 @@ class Authority:
 
     @contextmanager
     def guard(self, generation: str, parent: dict, *, active: bool):
-        # A serving reader opens only writer-created locks. The order matches G01, I01 and F01.
+        with self.publication_guard(generation, parent, active=active) as (rights, check_time):
+            yield rights
+            check_time()
+
+    @contextmanager
+    def publication_guard(self, generation: str, parent: dict, *, active: bool):
+        """Hold writer-created locks and supply a check for the publication boundary."""
         with ExitStack() as locks:
             if active:
                 handle = locks.enter_context(local(self.gold_dir / ".writer.lock").open("rb"))
@@ -136,14 +142,14 @@ class Authority:
             source, catalog = self.inputs.source, self.inputs.catalog
             local(source.pointer)
             local(catalog.pointer)
-            locks.enter_context(current_rights(self.inputs, parent, exact_head=active, serving_read=True))
+            checked = locks.enter_context(serving_rights(self.inputs, parent, exact_head=active))
             current_catalog = catalog.pointers()["current"]
             local(catalog.path(current_catalog))
             current = read_object(catalog.path(current_catalog))
             artifact_version(current)
             if digest(current) != digest(catalog.read(current_catalog)):
                 raise ValueError("Current Catalog changed during verification")
-            yield source.rights.load()
+            yield checked
 
     def industry(self, generation: str, parent: dict, exact: str | None = None) -> tuple[dict, Path] | None:
         location = self.industry_location

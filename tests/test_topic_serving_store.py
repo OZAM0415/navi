@@ -1,4 +1,6 @@
 from contextlib import nullcontext
+from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 
 import pytest
 
@@ -115,3 +117,146 @@ def test_different_same_parent_population_cannot_certify_physical_postings(tmp_p
     verify_physical_mapping(tmp_path, {"documents": {key: digest(document)}})
     with pytest.raises(ValueError, match="certified Spark exchange"):
         verify_physical_mapping(tmp_path, {"documents": {key: digest({**document, "revision_id": "rev-2"})}})
+
+
+@pytest.fixture
+def publication_clock(tmp_path, monkeypatch):
+    from analysis.event_catalog import atomic_json
+    from analysis.source_rights import RightsStore
+    from analysis.topic_serving_inputs import Authority
+    from jobs.batch import topic_gold_inputs, topic_serving
+    from tests.test_rights_input import policy, row, rule
+
+    class Clock(datetime):
+        now_at = datetime.now(UTC)
+        expiry = now_at + timedelta(minutes=1)
+
+        @classmethod
+        def now(cls, tz=None):
+            return cls.now_at.astimezone(tz)
+
+    # Keep the real Serving and Rights guards and their locks. Only the upstream
+    # manifests and the Spark projection are replaced with small synthetic inputs.
+    member = row(vector_sha256="fixture-vector-hash")
+    rights = RightsStore(tmp_path / "rights.json")
+    rules = policy(rule(expires_at=Clock.expiry.isoformat()))
+    rights.replace(rules)
+    source_root, silver, catalog_root, gold = (tmp_path / name for name in ("input", "silver", "catalog", "gold"))
+    for folder in (source_root, silver, catalog_root, gold):
+        folder.mkdir()
+        (folder / (".batch.lock" if folder == catalog_root else ".writer.lock")).touch()
+    input_pointer = source_root / "current.json"
+    catalog_pointer = catalog_root / "current.json"
+    for path in (input_pointer, catalog_pointer):
+        path.touch()
+    catalog_manifest = {"schema_version": 1}
+    catalog_path = catalog_root / "manifest.json"
+    atomic_json(catalog_path, catalog_manifest)
+    atomic_json(gold / "current.json", {"current": "a" * 64, "previous": None})
+    source = SimpleNamespace(root=source_root, pointer=input_pointer, rights=rights, _read=lambda _: ({}, [member]))
+    catalog = SimpleNamespace(root=catalog_root, pointer=catalog_pointer, pointers=lambda: {"current": "catalog"},
+                              path=lambda _: catalog_path, read=lambda _: catalog_manifest)
+    inputs = topic_gold_inputs.Inputs(silver, tmp_path / "collections", source, catalog)
+    capture = {"rights": rules, "input_as_of": Clock.now_at.isoformat(), "topic_input_generation": "input",
+               "topic_catalog_generation": "catalog", "profile": {
+                   "scoring": {"sources": ["mock"], "window_seconds": 3600, "report_windows": 1,
+                               "baseline_windows": 1, "min_baseline_windows": 1, "min_baseline_documents": 1,
+                               "persistence_windows": 1, "allowed_lateness_seconds": 0, "volume_cap": 100,
+                               "growth_prior": 4}, "collections": {"mock": {"scope": "fixture", "mode": "live"}},
+               }}
+    common = identity()
+
+    class FixtureAuthority(Authority):
+        def directory(self, root):
+            return root
+
+        def parent(self, generation):
+            return {"input_capture": capture}, {**common, "topic_gold_generation": generation}
+
+        def pinned(self, parent):
+            return [], [member], catalog_manifest
+
+    monkeypatch.setattr(topic_gold_inputs, "datetime", Clock)
+    monkeypatch.setattr(topic_gold_inputs.Inputs, "current_input", lambda *args, **kwargs: ({"generation": "input"}, [member], []))
+    monkeypatch.setattr(topic_serving, "project", lambda _, __, stage, *args: (write(stage, payload("new")), {}))
+    authority = FixtureAuthority(inputs, gold, "pit", True)
+    return Clock, authority, common, rights.load().generation
+
+
+@pytest.mark.parametrize("boundary", ["pointer-preparation", "generation-sync", "pointer-sync", "archive-sync"])
+def test_publication_rights_expiry_respects_commit_point(tmp_path, monkeypatch, publication_clock, boundary):
+    import fcntl
+
+    from analysis import event_catalog, topic_serving_store as store
+    from api.topic_serving import TopicServingRepository
+    from jobs.batch.topic_serving import publish_read_model
+
+    clock, authority, common, rights_generation = publication_clock
+    root = tmp_path / "serving"
+    if boundary == "archive-sync":
+        common["analysis_as_of"] = "2025-12-31T00:00:00+00:00"
+        common["input_as_of"] = common["analysis_as_of"]
+    previous = put(root, "old", parent="d" if boundary == "archive-sync" else "a")
+    before = (root / "current.json").read_bytes()
+    real_sync = store.fsync_directory
+    real_canonical = event_catalog.canonical
+
+    def sync(path):
+        real_sync(path)
+        if boundary == "pointer-sync" and path == root:
+            inputs = authority.inputs
+            for lock in (root / ".writer.lock", authority.gold_dir / ".writer.lock", inputs.silver / ".writer.lock",
+                         inputs.catalog.root / ".batch.lock", inputs.source.root / ".writer.lock",
+                         inputs.source.rights.path.with_name(".rights.json.lock")):
+                with lock.open("rb") as handle, pytest.raises(BlockingIOError):
+                    fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        if ((boundary in ("generation-sync", "archive-sync") and path == root / "generations")
+                or (boundary == "pointer-sync" and path == root)):
+            clock.now_at = clock.expiry
+
+    def canonical(value):
+        if boundary == "pointer-preparation" and {"current", "analysis_as_of"} <= value.keys():
+            clock.now_at = clock.expiry
+        return real_canonical(value)
+
+    monkeypatch.setattr(store, "fsync_directory", sync)
+    monkeypatch.setattr(event_catalog, "canonical", canonical)
+
+    if boundary in ("pointer-preparation", "generation-sync"):
+        with pytest.raises(PermissionError, match="rights boundary"):
+            publish_read_model(None, authority, root, "a" * 64)
+        assert (root / "current.json").read_bytes() == before
+        if boundary == "pointer-preparation":
+            assert {path.name for path in (root / "generations").iterdir()} == {previous["generation"]}
+        else:
+            installed, = {path.name for path in (root / "generations").iterdir()} - {previous["generation"]}
+            assert TopicServingRepository(root, authority).open_exact(installed) is None
+    else:
+        result = publish_read_model(None, authority, root, "a" * 64)
+        assert not result["reused"]
+        assert result["promoted"] == (boundary == "pointer-sync")
+        if result["promoted"]:
+            assert store.pointer(root)["current"] == result["generation"]
+            assert store.pointer(root)["previous"] == previous["generation"]
+        else:
+            assert (root / "current.json").read_bytes() == before
+        assert read_manifest(root, result["generation"])
+        assert TopicServingRepository(root, authority).open_exact(result["generation"]) is None
+    assert authority.inputs.source.rights.load().generation == rights_generation
+    if boundary == "generation-sync":
+        rights = authority.inputs.source.rights
+        renewed = [{**rule, "expires_at": None} for rule in rights.load().policies]
+        rights.replace({"schema_version": 1, "policies": renewed})
+        result = publish_read_model(None, authority, root, "a" * 64)
+        assert result["generation"] == installed and result["reused"] and result["promoted"]
+        assert store.pointer(root)["current"] == installed
+
+
+def test_serving_read_still_checks_expiry_on_guard_exit(publication_clock):
+    clock, authority, common, rights_generation = publication_clock
+    generation = common["topic_gold_generation"]
+    parent, _ = authority.parent(generation)
+    with pytest.raises(PermissionError, match="rights boundary"):
+        with authority.guard(generation, parent, active=True) as rights:
+            assert rights.generation == rights_generation
+            clock.now_at = clock.expiry
