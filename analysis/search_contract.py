@@ -27,8 +27,10 @@ class References:
 
 def read_topic_pointer(path: Path) -> dict:
     """Read the Topic Input and Catalog writer's shared current/previous envelope."""
+    from analysis.source_rights import unique_fields
+
     try:
-        value = json.loads(path.read_bytes())
+        value = json.loads(path.read_bytes(), object_pairs_hook=unique_fields)
     except FileNotFoundError:
         return {}  # A writer can bootstrap without a pointer.
     if not isinstance(value, dict) or not {"current", "previous", "previous_safe"} <= value.keys():

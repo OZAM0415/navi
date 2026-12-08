@@ -9,7 +9,6 @@ import pytest
 from analysis.events import digest
 from analysis.source_rights import RightsStore
 from analysis.topic_catalog import TopicCatalog
-from analysis.topic_search_store import INVALID
 from analysis.topics import load_policy
 from jobs.batch.topic_input import TopicInputs
 
@@ -38,6 +37,7 @@ def stores(tmp_path):
 @pytest.mark.parametrize("stage", ["input", "catalog"])
 @pytest.mark.parametrize("raw", [
     b"{", b"[]", b"null", b'"str"', b"12", b"{}",
+    (f'{{"current":"bad","current":"{CURRENT}","previous":null,"previous_safe":false}}').encode(),
     json.dumps({"current": []}).encode(),
     json.dumps({"current": "not-a-generation"}).encode(),
     json.dumps({"current": CURRENT, "previous": True, "previous_safe": False}).encode(),
@@ -64,7 +64,7 @@ def test_wrong_catalog_head_is_rejected(stores, monkeypatch, mode, active):
     monkeypatch.setattr(topic_search_inputs, "current_rights", _validated_input)
     monkeypatch.setattr(RightsStore, "load", lambda _: None)
     # The pointer is well formed, but does not identify an existing catalog generation.
-    with pytest.raises(INVALID):
+    with pytest.raises(FileNotFoundError):
         with scope.guard({}, require_head=active):
             pass
 
