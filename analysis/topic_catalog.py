@@ -10,7 +10,7 @@ from pathlib import Path
 
 from analysis.event_catalog import atomic_json
 from analysis.events import EmbeddingSpace, digest
-from analysis.search_contract import HASH, fsync_directory
+from analysis.search_contract import HASH, fsync_directory, read_topic_pointer
 from analysis.source_rights import RightsSnapshot
 from analysis.topic_inputs import TopicInput
 from analysis.topics import ALGORITHM, TopicPolicy, supports
@@ -30,10 +30,7 @@ class TopicCatalog:
         return self.root / "generations" / f"{generation}.json"
 
     def pointers(self) -> dict:
-        try:
-            return json.loads(self.pointer.read_bytes())
-        except FileNotFoundError:
-            return {}
+        return read_topic_pointer(self.pointer)
 
     def read(self, generation: str) -> dict:
         data = json.loads(self.path(generation).read_bytes())

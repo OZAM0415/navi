@@ -1,6 +1,7 @@
 """Generation references shared by the Spark exporter and FAISS reader."""
 
 import hashlib
+import json
 import os
 import re
 import tempfile
@@ -22,6 +23,22 @@ class References:
     def __post_init__(self) -> None:
         if not all(isinstance(value, str) and HASH.fullmatch(value) for value in vars(self).values()):
             raise ValueError("Expected committed Silver, Gold and catalog references")
+
+
+def read_topic_pointer(path: Path) -> dict:
+    """Read the Topic Input and Catalog writer's shared current/previous envelope."""
+    try:
+        value = json.loads(path.read_bytes())
+    except FileNotFoundError:
+        return {}  # A writer can bootstrap without a pointer.
+    if not isinstance(value, dict) or not {"current", "previous", "previous_safe"} <= value.keys():
+        raise ValueError("Invalid Topic generation pointer fields")
+    current, previous = value["current"], value["previous"]
+    if (not isinstance(current, str) or not HASH.fullmatch(current)
+            or (previous is not None and (not isinstance(previous, str) or not HASH.fullmatch(previous)))
+            or type(value["previous_safe"]) is not bool):
+        raise ValueError("Invalid Topic generation pointer reference")
+    return value
 
 
 def checksum(path: Path) -> str:

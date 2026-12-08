@@ -145,6 +145,10 @@ class Scope:
                 if gold.pointer(self.parent_dir)[0] != self.parent_generation:
                     raise ValueError("Active G01 changed")
             locks.enter_context(current_rights(self.inputs, parent, exact_head=require_head))
+            catalog = self.inputs.catalog
+            current_catalog = catalog.pointers().get("current")
+            check_local(catalog.path(current_catalog))
+            catalog.read(current_catalog)
             yield self.inputs.source.rights.load()
 
     def pinned(self, parent: dict):

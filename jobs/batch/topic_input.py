@@ -14,7 +14,7 @@ from pathlib import Path
 from ai.contract import DIMENSION, vector_norm
 from analysis.event_catalog import atomic_json
 from analysis.events import EmbeddingSpace, canonical, digest, utc
-from analysis.search_contract import HASH, checksum, fsync_directory, private_publication_stage
+from analysis.search_contract import HASH, checksum, fsync_directory, private_publication_stage, read_topic_pointer
 from analysis.source_rights import RightsSnapshot, RightsStore, nonempty
 
 PURPOSES = ("persist_vector", "analyze")
@@ -120,10 +120,7 @@ class TopicInputs:
         self.pointer = self.root / "current.json"
 
     def _pointer(self) -> dict:
-        try:
-            return json.loads(self.pointer.read_bytes())
-        except FileNotFoundError:
-            return {}
+        return read_topic_pointer(self.pointer)
 
     def _read(self, generation: str) -> tuple[dict, list[dict]]:
         if not isinstance(generation, str) or not HASH.fullmatch(generation):
