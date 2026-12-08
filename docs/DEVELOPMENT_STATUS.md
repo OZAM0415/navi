@@ -792,3 +792,11 @@ nabi_runtime=/absolute/path/to/navi/.data
 - 기존 Mac 합성 Fixture의 G01과 Serving JSONL을 읽고 임시 출력에 게시했다. 가상 시계를 새 세대 디렉터리 동기화 직후 또는 포인터 교체 후로 옮기면 기준판 `1a8e80c`는 두 경우 모두 만료 예외를 냈지만 포인터가 이미 바뀌었다. 수정판은 교체 전 만료 시 예외와 이전 포인터, 교체 후 만료 시 게시 성공과 새 포인터를 확인했다. 만료된 권리로는 두 경우 모두 조회가 차단됐다. 포인터 교체 전 남은 불변 세대는 권리 갱신 뒤 재검증해 재사용했다. [재현](TOPIC_SERVING.md#게시-확정-경계-실습)
 - Mac ARM64에서 신규 5개를 포함한 집중 회귀 125개가 통과했다. 전체 Python은 Collector·Spark·S01 265개, FAISS 54개, 기존 Backend HTTP 18개, AI 25개로 362개가 통과했다. Vue 9개도 통과했다. 최종 실패와 skip은 0건이다. PySpark UDF 및 OpenTelemetry의 기존 경고 각 1건을 확인했다. 기존 Mac Active·PIT·Backfill 읽기 전용 검증을 통과했고, 새 임시 출력에서 실제 Spark 투영과 I01·F01 적격성 검사를 거쳐 세 모드 모두 기존 Serving과 같은 ID를 최초 게시한 뒤 재사용했다. [확정 경계 회귀](../tests/test_topic_serving_store.py)
 - 커밋 메시지는 `fix(serving): preserve publication commit semantics`다. F01 물리 벡터와 원본 증거 연결, 손상된 선택 파일의 재게시 복구는 후속으로 남는다. `main` 병합 보류와 기존 P0 판정을 유지한다.
+
+## S01 · F01의 실제 FAISS 좌표 검증
+
+- `feat/topic-serving` 기준은 `1919b97`이다. Backend가 검색 기능을 최초로 확인할 때 원본 교환본에서 기대한 벡터를 F01의 L2·float32 규칙으로 변환하고, 해당 물리 위치의 실제 벡터 바이트와 대조한다. 공유 위치의 모든 논리 키를 확인한다. 정상 결과와 증거에 결부된 확정 불일치는 물리 게시물 Manifest·원본 스냅샷·증거를 함께 키로 삼아 캐시한다. 기존 파일·참조·현재 권리 검사는 유지한다. [읽기 계약](../contracts/serving/topic_v1.md#읽기-및-복구)
+- 수정 전에는 별도 합성 Topic·문서 벡터 불일치와 검색 `ready` 사례가 모두 실패했다. 수정 후 검색은 `corrupt`를 반환하면서 코어와 산업은 `ready`를 유지했다. 정상 파일의 공유 좌표, L2·float32 변환과 순위·점수, 정상·실패 캐시, I/O 재시도 및 캐시 적중 시 현재 권리를 검증했다. 원래 Mac 게시물의 Active·PIT·Backfill에서 모드당 검색·필터 응답 6개의 해시가 일치했고 읽기 전용 시나리오가 통과했다. [신규 회귀](../analysis/tests/test_topic_serving_vectors.py)
+- Mac ARM64 전체 회귀는 Collector·Spark·S01 265개, Backend와 분석·FAISS 78개, AI 25개로 Python 368개가 통과했다. Vue 9개도 통과했다. 최종 실패와 skip은 0건이다. 기존 PySpark UDF 및 OpenTelemetry 경고는 각 1건이다. FAISS·NumPy가 없는 기존 Spark 환경에서도 S01 게시 모듈을 불러올 수 있었다.
+- 소형 합성 Fixture를 새 프로세스 7쌍으로 교대 측정했다. 첫 FAISS 적재·증거 검증 중앙값 21.219→22.040 ms, 캐시 적중 내부 검색 p50/p95 17.920/18.478→18.147/18.640 ms, 프로세스 최대 RSS 중앙값 53.469→54.594 MiB였다. 범위와 포함 비용을 실행 문서에 기록했다. [성능 실측](TOPIC_SERVING.md#f01-물리-벡터-검증)
+- Spark 게시기는 기존 환경에서 논리 모집단과 연결을 검증한다. 실제 FAISS 좌표 검증은 기존 Backend에서 검색을 제공하기 전에 수행하며 Spark 런타임과 F01의 논리·물리 세대, 증거 형식을 보존한다. 커밋 메시지는 `fix(serving): validate physical FAISS vector consistency`다. 손상된 선택 파일의 재게시 복구, `main` 병합 보류 및 기존 P0 판정은 계속 적용된다.

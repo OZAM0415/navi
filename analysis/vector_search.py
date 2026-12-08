@@ -74,6 +74,10 @@ def unit_float32(value: ArrayLike) -> NDArray[np.float32]:
     return result
 
 
+def vector_signature(vector: NDArray[np.float32]) -> bytes:
+    return hashlib.sha256(vector.astype("<f4", copy=False).tobytes()).digest()
+
+
 @dataclass(frozen=True)
 class ExactIndex:
     index: faiss.IndexFlatIP
@@ -153,7 +157,7 @@ def pack_index(
     positions: dict[bytes, int] = {}
     for metadata, value in sorted(rows, key=lambda row: row[0].key):
         vector = unit_float32(value)
-        signature = hashlib.sha256(vector.astype("<f4", copy=False).tobytes()).digest()
+        signature = vector_signature(vector)
         if metadata.key in keys:
             if keys[metadata.key] != (metadata, signature):
                 raise ValueError("Conflicting evidence or revisions for the same search key")

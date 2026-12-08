@@ -9,7 +9,10 @@ from weakref import WeakValueDictionary
 
 from analysis.events import EmbeddingSpace, digest
 from analysis.source_rights import RightsSnapshot
-from analysis.topic_serving_inputs import Authority, display_allowed, document_key, feature_state, validate_search_rights
+from analysis.topic_serving_inputs import (
+    Authority, PhysicalVectorMismatch, SearchSource, display_allowed, document_key, feature_state,
+    validate_search_rights, verify_physical_vectors,
+)
 from analysis.topic_serving_store import (
     CORE_KEYS, INDUSTRY_KEYS, INVALID, as_of, binding, candidates, check_files, hash_id,
     pointer, read_manifest, read_table,
@@ -19,6 +22,7 @@ READ_INVALID = (*INVALID, RuntimeError)  # FAISS reports unreadable or invalid i
 DISPLAY_FIELDS = ("title", "canonical_url")
 EVIDENCE_FIELDS = ("source", "doc_id", "revision_id")
 PRIVATE_EVIDENCE = ("embedding_key", "vector_sha256", "analysis_decision_id")
+SearchCacheKey = tuple[Path, str, str, str]
 REASONS = {"ready": None, "not_ready": "not_published", "corrupt": "artifact_verification_failed",
            "stale_parent": "parent_generation_mismatch", "unavailable": "eligibility_unverified"}
 
@@ -30,6 +34,8 @@ class LoadedGeneration:
     lock: RLock = field(default_factory=RLock)
     tables: dict = field(default_factory=dict)
     search_index: object | None = None
+    _search_source: SearchCacheKey | None = None
+    _rejected_search: tuple[SearchCacheKey, str] | None = None
     document_index: dict | None = None
 
     def rows(self, table):
@@ -45,12 +51,23 @@ class LoadedGeneration:
                                        for row in self.rows("documents")}
             return self.document_index
 
-    def indexes(self, source):
+    def indexes(self, source: SearchSource):
         from analysis.topic_search_store import read_payloads
 
+        key = (source.folder, source.reference["manifest_sha256"], source.reference["snapshot_sha256"],
+               source.reference["proof_sha256"])
         with self.lock:
-            if self.search_index is None:
-                _, self.search_index = read_payloads(source[1], source[2])
+            if self._rejected_search is not None and self._rejected_search[0] == key:
+                raise PhysicalVectorMismatch(self._rejected_search[1])
+            if self._search_source != key:
+                _, indexes = read_payloads(source.folder, source.manifest)
+                try:
+                    verify_physical_vectors(source, indexes)
+                except PhysicalVectorMismatch as error:
+                    self._rejected_search = key, str(error)
+                    raise
+                self.search_index = indexes
+                self._search_source = key
             return self.search_index
 
 
@@ -220,9 +237,17 @@ class TopicServingView:
             with self.authority.guard(self._parent_id, parent, active=self.active):
                 pass
             initial = {feature: self._feature(feature, parent) for feature in features}
-            if initial.get("search", (None, None))[1] is not None:
+            search_source = initial.get("search", (None, None))[1]
+            if search_source is not None:
                 with self.authority.guard(self._parent_id, parent, active=self.active) as rights:
-                    status = self._search_rights(parent, rights, initial["search"][1], members)
+                    status = self._search_rights(parent, rights, search_source, members)
+                if status["state"] == "ready":
+                    try:
+                        self._loaded.indexes(search_source)
+                    except PermissionError:
+                        status = binding("unavailable")
+                    except READ_INVALID:
+                        status = binding("corrupt")
                 if status["state"] != "ready":
                     initial["search"] = status, None
             try:

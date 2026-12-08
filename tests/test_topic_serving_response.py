@@ -75,6 +75,7 @@ def repository(tmp_path, monkeypatch):
             raise PermissionError("Search contributor is ineligible")
 
     monkeypatch.setattr(serving.TopicServingView, "search", search)
+    monkeypatch.setattr(serving.LoadedGeneration, "indexes", lambda *_: None)
     monkeypatch.setattr(serving, "validate_search_rights", validate_search)
     return serving.TopicServingRepository(tmp_path, authority)
 

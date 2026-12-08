@@ -1,10 +1,12 @@
 """Serving's read-only checks of G01 and the independent I01 and F01 publications."""
 import fcntl
 import json
+from collections.abc import Callable
 from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import TYPE_CHECKING, NamedTuple
 
 from analysis.events import digest
 from analysis.source_rights import RightsSnapshot, unique_fields
@@ -18,9 +20,16 @@ from jobs.batch.topic_search_inputs import (
     read_snapshot, search_allowed,
 )
 
+if TYPE_CHECKING:
+    from analysis.topic_search import TopicIndexes
+
 
 class StaleParent(ValueError):
     """An independently published feature points to another G01."""
+
+
+class PhysicalVectorMismatch(ValueError):
+    """Verified immutable inputs disagree about a physical FAISS vector."""
 
 
 @dataclass(frozen=True)
@@ -33,6 +42,15 @@ class IndustryLocation:
 class SearchLocation:
     root: Path
     snapshots: tuple[Path, ...]
+
+
+class SearchSource(NamedTuple):
+    reference: dict
+    folder: Path
+    manifest: dict
+    snapshot: Path
+    exchange: dict
+    proof: dict
 
 
 def artifact_version(manifest: dict) -> None:
@@ -192,7 +210,7 @@ class Authority:
         }, location.profile / "generations" / candidate
 
     def search(self, generation: str, parent: dict, exact: str | None = None, *,
-               verify_population: bool = False) -> tuple[dict, Path, dict] | None:
+               verify_population: bool = False) -> SearchSource | None:
         location = self.search_location
         if location is None:
             return None
@@ -242,19 +260,21 @@ class Authority:
                     if digest(proof) != digest(parquet_verification(snapshot, source, expected)[1]):
                         raise ValueError("F01 proof differs from the population of its original exchange")
                     verify_physical_mapping(folder, expected)
-                return {
+                reference = {
                     "generation": manifest["generation"], "publication": exact, "profile": profile.name,
                     "manifest_sha256": digest(manifest), "snapshot_sha256": digest(source),
                     "proof_sha256": digest(proof), "population_sha256": proof["logical_population_sha256"],
                     "available_at": bindings["search_available_at"],
-                }, folder, manifest
+                }
+                return SearchSource(reference, folder, manifest, snapshot, source, proof)
             except INVALID:
                 continue
         raise ValueError("Missing or damaged evidence for the original F01 physical publication")
 
 
 
-def exchange_signatures(snapshot: Path, source: dict) -> dict:
+def exchange_signatures(snapshot: Path, source: dict, *,
+                        check_vector: Callable[[str, tuple[str, ...], list], None] | None = None) -> dict:
     """Check the certified original population without materializing all vectors."""
     signatures = {name: {} for name in SEARCH_TABLES}
     for name, table in signatures.items():
@@ -266,8 +286,14 @@ def exchange_signatures(snapshot: Path, source: dict) -> dict:
                     key = logical_key(name, row)
                     if key in table:
                         raise ValueError("Duplicate F01 original exchange key")
-                    if name == "documents" and digest(row.pop("vector")) != row["vector_sha256"]:
-                        raise ValueError("F01 original exchange document vector differs from its digest")
+                    if name != "topic_documents":
+                        vector = row["vector"]
+                        if name == "documents":
+                            del row["vector"]
+                            if digest(vector) != row["vector_sha256"]:
+                                raise ValueError("F01 original exchange document vector differs from its digest")
+                        if check_vector is not None:
+                            check_vector(name, key, vector)
                     table[key] = digest(row)
         if len(table) != source["rows"][name]:
             raise ValueError("F01 original exchange count differs")
@@ -289,6 +315,41 @@ def verify_physical_mapping(folder: Path, expected: dict) -> None:
                     seen.add(key)
         if seen != signatures.keys():
             raise ValueError("F01 physical mapping omits certified logical rows")
+
+
+def verify_physical_vectors(source: SearchSource, indexes: "TopicIndexes") -> None:
+    """Match each original exchange vector to the actual float32 bytes of its posting."""
+    from analysis.vector_search import unit_float32, vector_signature
+
+    physical = {name: {} for name in ("topics", "documents")}
+    for name, index, groups in (("topics", indexes.topic_index, indexes.topics),
+                                ("documents", indexes.document_index, indexes.documents)):
+        positions = set()
+        for position, group in enumerate(groups):
+            signature = vector_signature(index.reconstruct(position))
+            if signature in positions:
+                raise PhysicalVectorMismatch("F01 physical vector is duplicated across positions")
+            positions.add(signature)
+            for ref in group:
+                physical[name][logical_key(name, vars(ref))] = signature
+
+    mismatch = None
+
+    def check(name: str, key: tuple[str, ...], vector: list) -> None:
+        nonlocal mismatch
+        if mismatch is None and physical[name].pop(key, None) != vector_signature(unit_float32(vector)):
+            mismatch = name
+
+    expected = exchange_signatures(source.snapshot, source.exchange, check_vector=check)
+    if digest(source.proof) != digest(parquet_verification(source.snapshot, source.exchange, expected)[1]):
+        raise ValueError("F01 proof differs from the population of its original exchange")
+    # Only a mismatch against the confirmed proof can be cached as permanent for this binding.
+    if mismatch is not None:
+        raise PhysicalVectorMismatch(f"F01 physical vector differs from its certified Spark exchange in {mismatch}")
+    if any(physical.values()):
+        raise PhysicalVectorMismatch("F01 physical vectors include keys outside the certified Spark exchange")
+    verify_physical_mapping(source.folder, expected)
+
 
 def validate_search_rights(folder: Path, parent: dict, rights: RightsSnapshot, members: list[dict]) -> None:
     """Check every indexed revision, including all contributors of every indexed Topic."""
