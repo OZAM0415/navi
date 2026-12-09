@@ -864,3 +864,9 @@ nabi_runtime=/absolute/path/to/navi/.data
 Mac·Linux ARM64에서 각 18개 손상 행 조합을 검증했다. 신규 활성·보관·정확 조회는 `None`, 고정 뷰의 재검증과 `finalize_response()`는 기존 세대·게시물 ID로 `unavailable`이었다. 추가 전용 이전 입력은 현재 권리가 허용될 때 제공됐고, 리비전이 교체된 경우에는 이전 입력이 차단됐다. Topic Input의 적격 이전 세대 선택과 Serving의 동일 G01 정확 참조는 각각 기존 범위에서 검증했다. A01은 같은 뷰의 캡처 조각으로 응답을 마무리하며, 공통 검증 실패와 선택 기능 실패의 처리 경계를 유지한다. [실행 결과](TOPIC_SERVING.md#63610ca-최종-수용-검증) · [Serving 계약](../contracts/serving/topic_v1.md)
 
 비차단 개선 사항은 불변 Topic Input의 파일을 체크섬 검증·디코딩·후속 읽기 과정에서 다시 여는 I/O 비용이다. 규모별 비용을 확인한 뒤 검증된 디코딩 결과를 재사용할지 별도로 판단할 수 있다. 운영 AMD64·실제 승인 데이터, 전원 차단, 완전 무캐시 이미지, 대규모 보관 및 동시 요청에는 별도 검증이 필요하다.
+
+## A01a · Topic HTTP 계약과 Fixture
+
+`feat/topic-api`의 기준은 `194360a`다. 승인된 A01-D01~D05를 [ADR 0010](adr/0010-topic-http-api.md)과 [Topic HTTP 계약](../contracts/api/topic_v1.md)에 기록했다. 기존 응답 구조와 별도로 공개 Topic DTO를 정의하고, 저장 형식을 사용하는 합성 Fixture로 요청·표시 필드 및 페이지 참조를 검증한다. A01b는 6개 읽기 경로, A01c는 검색, A01d는 합본 응답과 환경별 검증을 담당한다. 기존 P0 판정을 유지한다.
+
+공개 DTO 및 요청 모델의 Mac 검증 27개가 통과했다. 기준 전체 회귀는 Python 408개와 Vue 9개다. 합성 Fixture는 S01 v1·v2 포인터, null·0 관측, 다중 소속, 정확한 Event 연결과 I01 참조를 사용한다. 로컬 커밋 메시지는 `docs(api): define topic HTTP contract and fixtures`다.

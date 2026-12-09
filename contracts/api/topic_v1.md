@@ -1,0 +1,54 @@
+# Topic HTTP API v1
+
+A01-D01~D05에서 승인한 합성 `mock` 활성 프로필의 읽기 계약이다. 기존 [Event HTTP v1](backend_v1.md)과 같은 FastAPI 앱에서 제공하며 Event 상태, HTTP 스키마 및 Vue 계약을 유지한다. /health, /ready, /api/v1/status의 의미는 그대로다. 보관 프로필과 파일 경로는 공개 요청에서 선택할 수 없다.
+
+## 경로와 입력
+
+| Method | Path | 입력 및 `data` |
+| --- | --- | --- |
+| GET | `/api/v1/topics` | `sort`, `source`, `industry_code`, 페이지. Topic 개요 목록 |
+| GET | `/api/v1/topics/{topic_id}` | 기대 게시물 참조. 개요, Event 연결 상태, 산업 매핑 상태 또는 null |
+| GET | `/api/v1/topics/{topic_id}/timeline` | `start`, `end`, `source`, 페이지. UTC 분석 창과 출처·발행기관 분해 |
+| GET | `/api/v1/topics/{topic_id}/documents` | `source`, 페이지. 정확한 리비전을 가진 소속 문서 |
+| GET | `/api/v1/topics/{topic_id}/events` | 페이지. 정확한 Event Catalog 세대와 ID, 표시 적격 근거 |
+| GET | `/api/v1/topics/{topic_id}/industries` | 기대 게시물 참조, `max_hops`, `node_limit`, `edge_limit`, `path_limit`. 산업 매핑과 거래 그래프 |
+| POST | `/api/v1/topics/search` | JSON의 `query`, `target`, `top_k`, `sources`, `topic_id` 및 선택적 기대 참조. 순위와 코사인 점수 |
+
+하나의 S01 `open_active(allow_fallback=True)`로 선택한 뷰에서 필요한 코어·선택 조각을 캡처한다. HTTP 데이터는 같은 뷰의 `finalize_response()`가 반환한 조각으로 조인·정렬·필터·페이지를 적용해 만든다. 응답은 v2의 정확한 물리 사본에 고정된다. G01 전환 또는 공통 입력 재검증 실패 시 503을 반환한다. 현재 권리를 각 요청에서 확인하며, 중간 권리 변경은 캡처 범위 안에서 반영한다. 이전 페이지의 권리 판정을 보존하거나 복원하지 않는다.
+
+## 공통 응답과 페이지
+
+성공 응답은 `dataset: "mock"`, `serving_generation`, `serving_publication`(v1은 null), `topic_gold_generation`, `topic_catalog_generation`, `topic_input_generation`, `silver_snapshot`, `analysis_as_of`, `input_as_of`, `published_at`, `stale`, `features`, `data`로 구성된다. 시각은 UTC다. `stale`은 S01 동일 G01 이전 사본을 선택할 때만 true다. 평가한 I01/F01의 상태는 `features.industry`/`features.search`에 담는다. 상태가 `ready`면 검증한 `generation` 및 F01 `publication`을 포함한다. 미평가 기능은 생략한다. 응답은 `Cache-Control: no-store`다.
+
+페이지는 `items, limit, offset, total`을 가진다. `limit`은 1~100(기본 20), `offset`은 0 이상(기본 0)이다. total은 현재 적격 결과에 필터를 적용한 뒤 페이지 제한 전에 센다. 페이지 외 경로에도 선택적으로 기대 참조를 전달할 수 있다. `serving_generation`은 64자리 소문자 16진수, `serving_publication`은 `<serving_generation>-<32자리 소문자 16진수>`다. offset이 0보다 크면 논리 ID가 필수다. 물리 ID만 전달하거나 형식/접두어가 맞지 않으면 422다. 논리 ID만 지정한 요청은 v1을 가리킨다. 적격 뷰의 논리·물리 조합이 기대와 다르면 409다. 같은 논리 세대의 새 물리 사본도 포함한다. 이후 첫 페이지부터 재시작한다.
+
+목록은 기본 최근 순으로 최신 창의 `last_mention_at` 내림차순, `trend`는 최신 창의 `trend_score` 내림차순, `documents`는 `catalog_document_count` 내림차순이다. 두 창 값의 null은 마지막이며 모든 동점은 Topic ID 오름차순이다. source는 고정 소속 문서가 해당 출처에 하나 이상 있는지를 뜻한다. industry_code는 I01에서 실제 매핑된 코드다. 이 필터를 사용한 요청은 I01이 필수다.
+
+시계열 창은 `window_start`와 창 ID 순으로 반환한다. 타임존을 가진 start/end는 `window_start` 기준 UTC `[start,end)` 범위이며 start가 end 이상이면 422다. source는 창의 출처 분해 행만 제한한다. 창 전체 값과 발행기관 분해는 유지한다. 분석값 null, 관측 0, 미확인 발행기관의 null은 보존한다. 창이 없는 Topic도 목록에 있으며 최신 창은 null이다.
+
+문서는 `(dataset, source, doc_id, revision_id)`로 소속과 조인한 뒤 `(source,doc_id,revision_id)`로 정렬한다. 표시 허용 범위의 `title`과 `canonical_url`을 제공하며 제한된 필드는 null이다. Topic 대표 제목과 문서 날짜는 제공하지 않는다. Event 연결은 `(event_generation,event_id)`로 정렬한다. 근거는 표시 적격인 `source, doc_id, revision_id`를 포함한다. 연결에 근거가 하나도 남지 않아도 연결은 유지된다.
+
+## 산업 그래프
+
+I01이 준비됐지만 해당 Topic이 `inactive`, `no_match`, `insufficient_evidence`이면 해당 상태와 빈 그래프를 담아 200으로 응답한다. `mapped`이면 매핑 점수, 순위, 권리 검증을 통과한 근거와 공식 거래 그래프를 반환한다. 한도 기본/최대는 노드 40/100, 간선 150/500, 경로 100/500이다. 홉 범위는 1~2이며 기본은 2다. 그래프의 간선 ID는 원본 표의 해시와 셀을 결합하며 공급→사용 방향, 부호 있는 백만원, 경로 내 순서를 보존한다. total은 홉 필터 적용 후 제한 전 개수다. 반환 간선은 반환 노드만 참조한다. 반환 경로는 보존된 간선만 순서대로 참조한다. 한도로 하나라도 빠지면 `truncated: true`다. 거래 관계와 산업 의미 관련성을 별개의 지표로 제공한다.
+
+## 텍스트 의미 검색
+
+기본 `target`은 `documents`, 다른 값은 `topics`다. 공백 제거 후 질의 1~2,000자, 본문 32 KiB, 정수 top_k 1~50(기본 10), sources 최대 10개, 내부 임베딩 512토큰 및 기본 5초 제한을 적용한다. 문서 검색은 sources와 topic_id의 교집합을 F01 후보 선택 단계에 적용한다. sources가 비었거나 생략되면 전체 출처를 대상으로 한다. Topic 검색에서 문서 필터를 사용하는 요청과 모든 검색의 industry_code는 422다.
+
+고정 뷰와 일치하는 임베딩 공간의 설정을 검증하고 기존 내부 임베딩 클라이언트로 한 번 호출한다. 문서 리비전과 F01의 float32 코사인 점수·동점 규칙, 필터 이후 최대 top_k와 순서를 보존한다. Event와 Topic 검색은 한 프로세스의 기존 4개 실행 슬롯을 공유한다. 검색 장애·포화 상태에서도 일반 조회 경로를 제공한다. A01 검증은 Mock AI를 사용한다.
+
+## 오류와 부분 제공
+
+| HTTP | 코드와 처리 |
+| --- | --- |
+| 200 | 정상 결과 또는 준비된 기능의 빈 결과. 상세의 산업이 부적격하면 `industry: null`과 평가 상태를 제공한다. |
+| 404 | `topic_not_found`. 최종 검증을 통과한 코어에 경로의 Topic이 없다. |
+| 409 | `topic_snapshot_changed`. 유효한 활성 뷰와 기대 참조 불일치. |
+| 413 | `search_body_too_large`. 본문 제한 초과. |
+| 422 | `invalid_request`, `invalid_time_range`, `invalid_search_query`. 요청 또는 토큰 제한 위반. |
+| 503 | `topic_serving_not_ready`(공통), `industry_not_ready`(필수 I01), `search_index_not_ready`(필수 F01), `embedding_unavailable`, `search_busy`. |
+
+오류는 Event와 동일한 `{"error":{"code":"..."}}`를 사용한다. 응답 DTO는 공개 필드만 포함한다. 내부 경로, 인증값, 원시 Manifest, 임베딩 키·벡터·벡터 해시, 권리 판정 참조는 노출하지 않는다. Event 연결로 이동하는 클라이언트는 Event 응답의 Catalog 세대가 연결의 `event_generation`과 일치하는지 확인한다.
+
+A02는 화면 묶음에 정확한 Serving 조합을 넘기고 409에서 묶음 전체를 폐기한다. 필터나 정렬을 바꾸면 offset을 0으로 초기화한다. 200 빈 결과, null 수치, 관측 0, 기능 불가, stale 및 그래프 잘림을 각각 표시한다. `event_links_status`는 Event 연결 존재 여부이고 근거 표시 여부와 독립적이다.
