@@ -4,6 +4,9 @@ from pathlib import Path
 
 from analysis.events import digest, utc
 
+PROCESSING_VERSION = "bronze-to-silver-v1"
+BATCH_TABLES = ("documents", "quarantine", "lineage", "embedding_pending")
+
 
 def batch_directories(target: Path) -> list[Path]:
     return sorted(

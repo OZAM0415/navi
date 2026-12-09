@@ -10,12 +10,11 @@ from pathlib import Path
 
 from pyspark.sql import Column, DataFrame, SparkSession, Window, functions as F
 
-from jobs.silver_snapshot import batch_directories
+from jobs.silver_snapshot import BATCH_TABLES, PROCESSING_VERSION, batch_directories
 from jobs.streaming.bronze_decode import DECODED_SCHEMA, decode_bronze
 
 VERSION = 1
-PROCESSING_VERSION = "bronze-to-silver-v1"
-BATCH_MEMBERS = ("documents", "quarantine", "lineage", "embedding_pending", "metrics.json")
+BATCH_MEMBERS = (*BATCH_TABLES, "metrics.json")
 CONTENT_FIELDS = (
     "record_type", "title", "canonical_url", "publisher", "license_code", "approve_date_raw",
     "ministry_code", "language", "target_region", "event_region", "event_time", "published_at",
