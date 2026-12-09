@@ -64,7 +64,7 @@ flowchart LR
 | Spark | Master RPC `7077`은 Compose 내부 이름을 사용한다. Master UI 기본 `127.0.0.1:18088`, Worker 등록과 Master `/json/`을 확인한다. 잔존 작업이 있는 경우 재제출 대신 대기한다. Master 복구 메타데이터는 `/nabi/data/spark-master-recovery`, Worker 작업은 `/nabi/data/worker`에 둔다. |
 | API·Vue | 호스트 기본 루프백 포트는 FastAPI 18092→8000, Vue 18093→8080이다. `/health`·`/healthz`와 데이터의 실제 Topic 응답을 각각 확인한다. Vue는 내부 `http://backend:8000`으로 전달한다. |
 | GPU | 기본 18091→8000. `/ready`로 CUDA 모델 공간이 준비됐는지 확인한다. 연결·추론 준비 지연이 수집과 Silver를 막지 않는다. |
-| 종료·재기동 | Compose init이 종료 신호를 전달하면 Cron이 신규 실행을 닫고 기동·정기 Job에 같은 단조 시계 마감을 전달한다. 실행기와 자식 그룹은 최대 24초 동안 정리·회수·원장 작성을 진행한다. Cron 전체의 대기 한도는 30초이고 Compose 유예 시간은 45초다. 확인된 정상 정리는 Cron 코드 `0`으로 끝나며, 실제 실행이 중단된 경우 Job 원장에 `interrupted / 143`이 남는다. 제한을 넘겨 강제 종료하면 `124`를 반환한다. 실행기가 멈춘 경우에는 같은 세션의 등록된 자식 그룹을 정리하고, 정리 중 하위 비정상 종료도 실패로 남긴다. 다음 기동은 실행 기록과 실제 산출물을 대조한다. `restart: unless-stopped`을 적용하며 Health Check로 서비스 상태를 확인한다. |
+| 종료·재기동 | Compose init의 종료 신호 시각을 기준으로 Cron은 30초 마감을 계산하고, 실행기와 자식 그룹에는 24초 마감을 전달한다. Compose 유예 시간은 45초다. Cron이 실행한 설정 검사도 같은 30초 예산에서 종료 신호, 대기, 필요 시 강제 종료의 대상이 된다. 래퍼는 소유한 세션의 살아 있는 구성원을 확인하고, Linux에서는 pidfd로 소속을 재검증한 프로세스에만 신호를 보낸다. 작업 그룹 리더를 이미 회수했거나 실행기가 멈춰도 소유 세션의 자식을 정리할 수 있다. 정상 정리가 확인되면 Cron은 `0`을 반환하며, 실제 실행이 중단된 Job의 원장은 `interrupted / 143`을 기록한다. 제한 초과나 강제 종료는 `124`를 반환한다. 다음 기동은 같은 실행 ID의 원장과 산출물을 대조한다. `restart: unless-stopped`을 적용하며 Health Check는 스케줄러 리더의 생존을 확인한다. |
 
 유지보수 점검은 동일 설정과 영속 Job 잠금을 사용한다. 아래 예에서 `data_compose`는 사용자가 선택한 기존 프로젝트, 설정 파일, Compose 파일을 보유한 Bash 배열이다. `entrypoint.py exec`는 명령을 실행하기 전에 `/nabi/data` 마운트와 볼륨 식별자를 검증한다.
 

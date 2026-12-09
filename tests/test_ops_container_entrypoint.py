@@ -14,7 +14,6 @@ import pytest
 
 from infra.ops import entrypoint
 from infra.ops.entrypoint import cron_line, require_data_volume
-from jobs.operations_shutdown import stop_worker_group, worker_group_file
 
 
 def test_volume_requires_mount_and_matching_marker(tmp_path):
@@ -112,6 +111,8 @@ while True:
     ("boot", "reservation", 0, 0),
     ("boot", "schedule_test", 0, 0),
     ("boot", "frozen_runner", 0, 124),
+    ("scheduled", "scheduler_disappears", 0, 7),
+    ("boot", "completed_leader_with_descendant", 0, 0),
 ])
 def test_cron_shutdown_through_runner(tmp_path, monkeypatch, lane_role, case, cleanup_seconds, expected):
     repository = Path(__file__).resolve().parents[1]
@@ -127,6 +128,7 @@ def test_cron_shutdown_through_runner(tmp_path, monkeypatch, lane_role, case, cl
     monkeypatch.setenv("FIXTURE_CLEANUP_SECONDS", str(cleanup_seconds))
     monkeypatch.setenv("PYTHONPATH", str(repository))
     command = [sys.executable, "-B", str(fixture), "cron"]
+    inputs = tmp_path / "ledger/v1/real/process/fixture/inputs"
 
     def await_file(file, wrapper):
         deadline = monotonic() + 6
@@ -137,21 +139,32 @@ def test_cron_shutdown_through_runner(tmp_path, monkeypatch, lane_role, case, cl
     with subprocess.Popen(command) as wrapper:
         try:
             await_file(tmp_path / "worker-ready", wrapper)
+            if case == "completed_leader_with_descendant":
+                await_file(tmp_path / "worker-returning", wrapper)
+                sleep(0.3)
+                assert json.loads((inputs / "fixed-input.json").read_bytes())["status"] == "running"
             if case == "frozen_runner":
                 os.kill(int((tmp_path / "runner-pid").read_text()), signal.SIGSTOP)
-            wrapper.send_signal(signal.SIGTERM)
+            if case != "scheduler_disappears":
+                wrapper.send_signal(signal.SIGTERM)
             if case == "reservation":
                 await_file(tmp_path / "shutdown-gate-reached", wrapper)
                 (tmp_path / "release").touch()
             elif case == "schedule_test":
                 await_file(tmp_path / "stop-observed", wrapper)
                 (tmp_path / "release").touch()
-            assert wrapper.wait(timeout=16) == expected
+            assert wrapper.wait(timeout=4 if case == "scheduler_disappears" else 16) == expected
         finally:
             if wrapper.poll() is None:
-                wrapper.kill()
+                if case in {"scheduler_disappears", "completed_leader_with_descendant"}:
+                    wrapper.send_signal(signal.SIGTERM)
+                    try:
+                        wrapper.wait(timeout=4)
+                    except subprocess.TimeoutExpired:
+                        wrapper.kill()
+                else:
+                    wrapper.kill()
 
-    inputs = tmp_path / "ledger/v1/real/process/fixture/inputs"
     assert not (tmp_path / "pid").exists()
     if case in {"preflight", "reservation", "schedule_test"}:
         assert not list(inputs.glob("*.json"))
@@ -163,7 +176,8 @@ def test_cron_shutdown_through_runner(tmp_path, monkeypatch, lane_role, case, cl
             assert not (tmp_path / "scheduler-started").exists()
         return
 
-    for role in ("worker", "descendant"):
+    roles = ("descendant",) if case == "completed_leader_with_descendant" else ("worker", "descendant")
+    for role in roles:
         if case != "frozen_runner":
             assert (tmp_path / f"{role}-term").is_file()
         assert (tmp_path / f"{role}-cleaned").is_file() is (case not in {"forced", "frozen_runner"})
@@ -210,16 +224,6 @@ def test_once_does_not_spawn_after_shutdown_marker(tmp_path, monkeypatch):
     assert entrypoint.run_once("process") == 0
 
 
-def test_forced_stop_does_not_signal_a_registered_group_in_another_session(tmp_path, monkeypatch):
-    marker = tmp_path / "stop"
-    runner_pid, other_group = 1000, 2000
-    worker_group_file(marker, runner_pid).write_text(str(other_group))
-    monkeypatch.setattr(os, "getsid", lambda _pid: 3000)
-    monkeypatch.setattr(os, "getpgid", lambda _pid: other_group)
-    monkeypatch.setattr(os, "killpg", lambda *_args: pytest.fail("An unrelated process group was signaled"))
-    stop_worker_group(marker, runner_pid)
-
-
 def test_forced_stop_reports_timeout_and_signals_the_process_group(tmp_path):
     import os
     import signal
@@ -248,7 +252,7 @@ time.sleep(10)
             sleep(0.02)
         assert heartbeat.exists() and ready.is_file()
         try:
-            assert entrypoint.wait_child(job, seconds=0.1) == 124
+            assert entrypoint.wait_children([job], monotonic() + 0.2) == [124]
             assert job.poll() == -signal.SIGKILL
             last_mtime = heartbeat.stat().st_mtime_ns
             sleep(0.12)

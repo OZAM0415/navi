@@ -22,7 +22,9 @@ from uuid import uuid4
 from analysis.event_catalog import atomic_json, stage_json
 from analysis.search_contract import HASH, fsync_directory
 from analysis.source_rights import unique_fields
-from jobs.operations_shutdown import STOP_FILE_ENV, LaunchGateTimeout, launch_gate, stop_deadline, worker_group_file
+from jobs.operations_shutdown import (
+    STOP_FILE_ENV, LaunchGateTimeout, group_alive, launch_gate, session_alive, signal_group, signal_session, stop_deadline,
+)
 
 IDENTIFIER = re.compile(r"[a-z0-9][a-z0-9_-]{0,127}")
 PUBLICATION_ID = re.compile(r"[0-9a-f]{64}-(?:[0-9a-f]{32}|[a-z0-9_]{8})")
@@ -117,33 +119,49 @@ def _metrics(*reports: dict | None) -> dict:
     return metrics
 
 
-def _signal_group(process: subprocess.Popen, signum: int) -> bool:
-    try:
-        os.killpg(process.pid, signum)
-        return True
-    except ProcessLookupError:
-        return False
+def _worker_exit(process: subprocess.Popen, session: int) -> int | None:
+    if session == process.pid:
+        # A standalone worker holds the session ID until it is reaped.
+        if process.returncode is not None:
+            return process.returncode
+        return None if session_alive(session) else process.poll()
+    code = process.poll()
+    return None if code is not None and group_alive(session, process.pid) else code
 
 
-def _terminate(process: subprocess.Popen, deadline: float | None = None) -> tuple[int, bool]:
+def _signal_worker(process: subprocess.Popen, session: int, signum: int) -> None:
+    if session == process.pid:
+        if process.returncode is None:
+            signal_session(session, signum)
+    else:
+        signal_group(session, process.pid, signum)
+
+
+def _terminate(process: subprocess.Popen, session: int, deadline: float | None = None) -> tuple[int, bool]:
     # Reserve time for the runner to reap its child and commit the attempt record
     # before the once wrapper must terminate the runner itself.
     until = deadline - 2 * REAP_GRACE if deadline is not None else time.monotonic() + JOB_TERMINATION_GRACE
-    _signal_group(process, signal.SIGTERM)
+    _signal_worker(process, session, signal.SIGTERM)
     while True:
-        code = process.poll()
-        if code is not None and not _signal_group(process, 0):
+        code = _worker_exit(process, session)
+        if code is not None:
             return code, False
         remaining = until - time.monotonic()
         if remaining <= 0:
             break
         time.sleep(min(0.05, remaining))
-    _signal_group(process, signal.SIGKILL)
-    try:
-        reap = REAP_GRACE if deadline is None else max(0, min(REAP_GRACE, deadline - time.monotonic()))
-        return process.wait(timeout=reap), True
-    except subprocess.TimeoutExpired:
-        return EXIT_TIMEOUT, True
+    reap_until = time.monotonic() + REAP_GRACE
+    if deadline is not None:
+        reap_until = min(reap_until, deadline - REAP_GRACE)
+    while True:
+        _signal_worker(process, session, signal.SIGKILL)
+        code = _worker_exit(process, session)
+        if code is not None:
+            return code, True
+        remaining = reap_until - time.monotonic()
+        if remaining <= 0:
+            return EXIT_TIMEOUT, True
+        time.sleep(min(0.025, remaining))
 
 
 def _last_object(output: bytearray) -> dict | None:
@@ -289,12 +307,8 @@ class Runner:
     def _invoke(self, job: Job, started: dict) -> tuple[int, str, dict | None]:
         deadline = time.monotonic() + job.timeout
         output = bytearray()
-        worker_group = None
-        if self.stop_file is None:
-            gate = nullcontext()
-        else:
-            gate = launch_gate(self.stop_file)
-            worker_group = worker_group_file(self.stop_file, os.getpid())
+        gate = launch_gate(self.stop_file) if self.stop_file is not None else nullcontext()
+        managed = self.stop_file is not None
         try:
             with gate:
                 if self._stopping():
@@ -308,22 +322,14 @@ class Runner:
                 try:
                     child = subprocess.Popen(
                         job.command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                        start_new_session=worker_group is None, process_group=0 if worker_group is not None else None,
+                        start_new_session=not managed, process_group=0 if managed else None,
                         pass_fds=(self._lock.fileno(),),
                     )
                 except OSError:
                     return EXIT_BLOCKED, "cannot_start", None
-                if worker_group is not None:
-                    try:
-                        staged = worker_group.with_suffix(".tmp")
-                        staged.write_text(str(child.pid))
-                        staged.replace(worker_group)
-                    except OSError:
-                        _terminate(child)
-                        child.stdout.close()
-                        return EXIT_BLOCKED, "cannot_track_process_group", None
         except LaunchGateTimeout:
             return EXIT_TEMPORARY, "shutdown" if self._stopping() else "launch_gate_busy", None
+        session = os.getsid(0) if managed else child.pid
         cleaned = False
         try:
             with child.stdout, selectors.DefaultSelector() as reader:
@@ -332,7 +338,7 @@ class Runner:
                     stopping = self._stopping()
                     if stopping or time.monotonic() >= deadline:
                         coordinated = stop_deadline(self.stop_file) if stopping and self.stop_file is not None else None
-                        code, forced = _terminate(child, coordinated)
+                        code, forced = _terminate(child, session, coordinated)
                         cleaned = True
                         if stopping:
                             if forced:
@@ -351,18 +357,16 @@ class Runner:
                                 output.extend(part)
                                 del output[:-RESULT_TAIL_BYTES]
                     else:
-                        try:
-                            code = child.wait(timeout=wait)
-                        except subprocess.TimeoutExpired:
+                        code = _worker_exit(child, session)
+                        if code is None:
+                            time.sleep(wait)
                             continue
                         if self._stopping():
                             continue
                         return code, "child_exit", _last_object(output) if code == 0 else None
         finally:
-            if not cleaned and child.poll() is None:
-                _terminate(child)
-            if worker_group is not None and child.poll() is not None:
-                worker_group.unlink(missing_ok=True)
+            if not cleaned and _worker_exit(child, session) is None:
+                _terminate(child, session)
 
     def execute(self, job: Job) -> dict:
         if self._lock is None:

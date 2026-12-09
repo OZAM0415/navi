@@ -38,6 +38,11 @@ def scheduler():
 
     signal.signal(signal.SIGTERM, stop)
     child = subprocess.Popen(command("once", "process", "scheduled")) if ROLE == "scheduled" else None
+    if CASE == "scheduler_disappears":
+        until = monotonic() + 4
+        while not (ROOT / "worker-ready").exists() and monotonic() < until:
+            sleep(0.02)
+        return 7
     while not stopping:
         sleep(0.02)
     if child is not None:
@@ -63,6 +68,28 @@ def runner_main():
     sys.argv.pop(1)
     (ROOT / "runner-pid").write_text(str(os.getpid()))
     operations_pipeline.load = lambda _: SimpleNamespace(state_root=ROOT / "ledger", dataset="real")
+
+    if CASE == "frozen_after_leader_exit":
+        poll = subprocess.Popen.poll
+
+        def stop_after_reaping_leader(process):
+            code = poll(process)
+            if code is not None and (ROOT / "worker-term").exists():
+                (ROOT / "reaped-worker-leader").write_text(str(process.pid))
+                os.kill(os.getpid(), signal.SIGSTOP)
+            return code
+
+        subprocess.Popen.poll = stop_after_reaping_leader
+    elif CASE == "frozen_at_spawn":
+        spawn = subprocess.Popen
+
+        def stop_before_parent_tracks_child(*args, **kwargs):
+            child = spawn(*args, **kwargs)
+            (ROOT / "untracked-worker-leader").write_text(str(child.pid))
+            os.kill(os.getpid(), signal.SIGSTOP)
+            return child
+
+        subprocess.Popen = stop_before_parent_tracks_child
 
     def plan(_config, _lane, runner, _only):
         def preflight():
@@ -100,9 +127,14 @@ def worker(role):
         return 0
 
     child = None
+    (ROOT / f"{role}-pid").write_text(str(os.getpid()))
 
     def stop(*_):
         (ROOT / f"{role}-term").touch()
+        if CASE == "frozen_after_leader_exit":
+            if role == "worker":
+                raise SystemExit(0)
+            return
         if CASE == "forced":
             return
         if role == "worker":
@@ -115,12 +147,16 @@ def worker(role):
 
     signal.signal(signal.SIGTERM, stop)
     if role == "worker":
-        child = subprocess.Popen(command("descendant"))
+        separate_output = CASE == "completed_leader_with_descendant"
+        child = subprocess.Popen(command("descendant"), stdout=subprocess.DEVNULL if separate_output else None)
         for _ in range(100):
             if (ROOT / "descendant-ready").exists():
                 break
             sleep(0.02)
     (ROOT / f"{role}-ready").touch()
+    if role == "worker" and CASE == "completed_leader_with_descendant":
+        (ROOT / "worker-returning").touch()
+        return 0
     until = monotonic() + 20
     while monotonic() < until:
         (ROOT / f"{role}-heartbeat").touch()
@@ -130,7 +166,7 @@ def worker(role):
 
 if __name__ == "__main__":
     entrypoint.volume = lambda: None
-    if CASE in {"forced", "frozen_runner"}:
+    if CASE in {"forced", "frozen_runner", "frozen_at_spawn", "frozen_after_leader_exit"}:
         # Exercise the same shared deadline with a shorter local budget.
         entrypoint.JOB_STOP_SECONDS = 2
         entrypoint.CRON_STOP_SECONDS = 4
@@ -143,9 +179,9 @@ if __name__ == "__main__":
             gate = entrypoint.launch_gate
 
             @contextmanager
-            def observe_shutdown_gate(marker):
+            def observe_shutdown_gate(marker, **kwargs):
                 (ROOT / "shutdown-gate-reached").touch()
-                with gate(marker):
+                with gate(marker, **kwargs):
                     yield
 
             entrypoint.launch_gate = observe_shutdown_gate
@@ -160,7 +196,7 @@ if __name__ == "__main__":
         raise SystemExit(entrypoint.cron("process"))
     if action == "scheduler":
         if "-test" not in sys.argv:
-            scheduler()
+            raise SystemExit(scheduler())
         elif CASE == "schedule_test":
             (ROOT / "worker-ready").touch()
             wait_for_release()

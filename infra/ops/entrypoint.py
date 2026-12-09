@@ -10,10 +10,13 @@ import subprocess
 import sys
 import tempfile
 from collections.abc import Callable
+from contextlib import suppress
 from pathlib import Path
-from time import monotonic
+from time import monotonic, sleep
 
-from jobs.operations_shutdown import STOP_FILE_ENV, LaunchGateTimeout, launch_gate, stop_deadline, stop_worker_group
+from jobs.operations_shutdown import (
+    STOP_FILE_ENV, LaunchGateTimeout, launch_gate, session_alive, session_leader_alive, signal_session, stop_deadline,
+)
 
 DATA = Path("/nabi/data")
 MOUNTINFO = Path("/proc/self/mountinfo")
@@ -24,6 +27,8 @@ SCHEDULES = {"collect": "*/30 * * * *", "process": "*/10 * * * *", "index": "*/1
 JOB_STOP_SECONDS = 24
 CRON_STOP_SECONDS = 30
 EXIT_TIMEOUT = 124
+POLL_SECONDS = 0.05
+REAP_SECONDS = 0.1
 
 
 class VolumeError(ValueError):
@@ -71,27 +76,50 @@ class Stop:
             if self.on_request is not None:
                 self.on_request(self.requested_at)
 
+    def deadline(self, seconds: float) -> float:
+        started = self.requested_at if self.requested_at is not None else monotonic()
+        return started + seconds
 
-def wait_child(child: subprocess.Popen, *, seconds: float, on_timeout: Callable[[], None] | None = None) -> int:
-    try:
-        return child.wait(timeout=max(0, seconds))
-    except subprocess.TimeoutExpired:
-        if on_timeout is not None:
-            on_timeout()
-        try:
-            os.killpg(child.pid, signal.SIGKILL)
-        except ProcessLookupError:
-            pass
-        try:
-            child.wait(timeout=1)
-        except subprocess.TimeoutExpired:
-            pass
-        return EXIT_TIMEOUT
+
+def settled(child: subprocess.Popen) -> bool:
+    # Retain the owned session leader until all its live members are gone.
+    return child.returncode is not None or (not session_alive(child.pid) and child.poll() is not None)
+
+
+def wait_for_stop_or_child(child: subprocess.Popen, halted: Callable[[], bool]) -> None:
+    while not halted() and not settled(child):
+        sleep(POLL_SECONDS)
+
+
+def terminate_leader(child: subprocess.Popen) -> None:
+    # Popen.terminate() polls and can reap the leader before session cleanup.
+    if child.returncode is None:
+        with suppress(ProcessLookupError):
+            os.kill(child.pid, signal.SIGTERM)
+
+
+def wait_until(children: list[subprocess.Popen], deadline: float, *, force: bool = False) -> list[subprocess.Popen]:
+    while children := [child for child in children if not settled(child)]:
+        if force:
+            for child in children:
+                signal_session(child.pid, signal.SIGKILL)
+        remaining = deadline - monotonic()
+        if remaining <= 0:
+            break
+        sleep(min(POLL_SECONDS, remaining))
+    return children
+
+
+def wait_children(children: list[subprocess.Popen], deadline: float) -> list[int]:
+    # All children share the cutoff and the small allowance for reaping after SIGKILL.
+    forced = wait_until(children, deadline - REAP_SECONDS)
+    wait_until(forced, deadline, force=True)
+    return [EXIT_TIMEOUT if child in forced or child.returncode is None else child.returncode for child in children]
 
 
 def run_once(lane: str) -> int:
-    volume()
     stop = Stop()
+    volume()
     control = os.environ.get(STOP_FILE_ENV)
     marker = Path(control) if control else None
 
@@ -109,22 +137,19 @@ def run_once(lane: str) -> int:
             if halted():
                 return 0
             job = subprocess.Popen(command, start_new_session=True)
-    while job.poll() is None and not halted():
-        try:
-            job.wait(timeout=0.25)
-        except subprocess.TimeoutExpired:
-            pass
-    if not halted():
+    while not halted() and session_leader_alive(job.pid):
+        sleep(POLL_SECONDS)
+    if not halted() and settled(job):
         return job.returncode
-    deadline = stop_deadline(marker) if marker is not None else None
+    coordinated = stop_deadline(marker) if marker is not None else None
+    deadline = coordinated if coordinated is not None else stop.deadline(JOB_STOP_SECONDS)
     # Managed runners observe the same deadline and signal their own worker
-    # groups. Sending a second signal here can interrupt a runner already exiting.
-    if deadline is None and job.poll() is None:
-        job.terminate()
-    code = wait_child(
-        job, seconds=deadline - monotonic() if deadline is not None else JOB_STOP_SECONDS,
-        on_timeout=(lambda: stop_worker_group(marker, job.pid)) if marker is not None else None,
-    )
+    # groups. If the leader has exited, notify any surviving members ourselves.
+    if job.returncode is None and not session_leader_alive(job.pid):
+        signal_session(job.pid, signal.SIGTERM)
+    elif coordinated is None:
+        terminate_leader(job)
+    code, = wait_children([job], deadline)
     if code != 0 and marker is not None:
         marker.with_name("shutdown-timeout" if code == EXIT_TIMEOUT else "shutdown-failed").touch()
     return code
@@ -136,13 +161,22 @@ def publish_stop(marker: Path, deadline: float, staging_name: str) -> None:
     staged.replace(marker)
 
 
+def shutdown_status(cleanup: list[int], marker: Path, lane: str) -> int:
+    if EXIT_TIMEOUT in cleanup or marker.with_name("shutdown-timeout").exists():
+        event, code = "ops_cron_shutdown_incomplete", EXIT_TIMEOUT
+    elif any(cleanup) or marker.with_name("shutdown-failed").exists():
+        event, code = "ops_cron_shutdown_failed", 1
+    else:
+        return 0
+    print(json.dumps({"event": event, "lane": lane}), file=sys.stderr, flush=True)
+    return code
+
+
 def cron(lane: str) -> int:
-    volume()
     with tempfile.TemporaryDirectory(prefix="nabi-cron-") as control:
         directory = Path(control)
         crontab = directory / "crontab"
         schedule = os.environ.get(f"NABI_CRON_{lane.upper()}_SCHEDULE", SCHEDULES[lane])
-        crontab.write_text(cron_line(schedule, lane))
         flags = [CRON, "-no-reap", "-json", "-debug", "-passthrough-logs"]
         marker = directory / "stop"
 
@@ -150,11 +184,22 @@ def cron(lane: str) -> int:
             publish_stop(marker, started + JOB_STOP_SECONDS, "signal-deadline")
 
         stop = Stop(announce_shutdown)
+        volume()
+        crontab.write_text(cron_line(schedule, lane))
+        if stop.requested:
+            code = EXIT_TIMEOUT if monotonic() >= stop.deadline(CRON_STOP_SECONDS) else 0
+            return shutdown_status([code], marker, lane)
         environment = {**os.environ, "TZ": "UTC", STOP_FILE_ENV: str(marker)}
         environment.pop("SENTRY_DSN", None)
-        subprocess.run([*flags, "-test", str(crontab)], env=environment, check=True)
+        validation = subprocess.Popen([*flags, "-test", str(crontab)], env=environment, start_new_session=True)
+        wait_for_stop_or_child(validation, lambda: stop.requested)
         if stop.requested:
-            return 0
+            if validation.returncode is None:
+                signal_session(validation.pid, signal.SIGTERM)
+            code, = wait_children([validation], stop.deadline(CRON_STOP_SECONDS))
+            return shutdown_status([0 if code == -signal.SIGTERM else code], marker, lane)
+        if validation.returncode != 0:
+            raise subprocess.CalledProcessError(validation.returncode, validation.args)
         service = subprocess.Popen([*flags, str(crontab)], env=environment, start_new_session=True)
         boot = None
         cleanup = []
@@ -163,39 +208,25 @@ def cron(lane: str) -> int:
             if not stop.requested:
                 boot = subprocess.Popen([sys.executable, "-B", str(BOOT), "once", lane], env=environment,
                                         start_new_session=True)
-            while service.poll() is None and not stop.requested:
-                if boot is not None and boot.poll() is not None:
+            while not stop.requested and session_leader_alive(service.pid):
+                if boot is not None and settled(boot):
                     boot = None
-                try:
-                    service.wait(timeout=0.25)
-                except subprocess.TimeoutExpired:
-                    pass
+                sleep(POLL_SECONDS)
         finally:
-            started = stop.requested_at if stop.requested_at is not None else monotonic()
-            deadline = started + CRON_STOP_SECONDS
+            deadline = stop.deadline(CRON_STOP_SECONDS)
             # Publish before waiting for an in-flight launch reservation to resolve.
             if not marker.exists():
-                publish_stop(marker, started + JOB_STOP_SECONDS, "deadline")
+                publish_stop(marker, deadline - CRON_STOP_SECONDS + JOB_STOP_SECONDS, "deadline")
+            terminate_leader(service)
             try:
-                with launch_gate(marker):
+                with launch_gate(marker, deadline=deadline - REAP_SECONDS):
                     pass
             except LaunchGateTimeout:
                 cleanup.append(EXIT_TIMEOUT)
-            if service.poll() is None:
-                service.terminate()
-            cleanup.append(wait_child(service, seconds=deadline - monotonic()))
-            if boot is not None:
-                cleanup.append(wait_child(boot, seconds=deadline - monotonic()))
+            cleanup.extend(wait_children([service] if boot is None else [service, boot], deadline))
             PID.unlink(missing_ok=True)
-        if EXIT_TIMEOUT in cleanup or marker.with_name("shutdown-timeout").exists():
-            print(json.dumps({"event": "ops_cron_shutdown_incomplete", "lane": lane}), file=sys.stderr, flush=True)
-            return EXIT_TIMEOUT
-        if stop.requested:
-            if any(cleanup) or marker.with_name("shutdown-failed").exists():
-                print(json.dumps({"event": "ops_cron_shutdown_failed", "lane": lane}), file=sys.stderr, flush=True)
-                return 1
-            return 0
-        return service.returncode or 1
+        code = shutdown_status(cleanup, marker, lane)
+        return code if stop.requested or code == EXIT_TIMEOUT else service.returncode or 1
 
 
 def main() -> int:
@@ -214,9 +245,8 @@ def main() -> int:
         volume()
         if args.action == "health":
             pid = int(PID.read_text())
-            if pid <= 1:
+            if not session_leader_alive(pid):
                 raise ValueError("Cron PID is unavailable")
-            os.kill(pid, 0)
             return 0
         if not args.command:
             raise ValueError("Expected a service command")
