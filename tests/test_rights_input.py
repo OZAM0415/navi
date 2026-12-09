@@ -3,7 +3,8 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from analysis.events import EmbeddingSpace, digest
+from analysis.events import EmbeddingSpace, canonical, digest
+from analysis.search_contract import checksum
 from analysis.source_rights import RightsSnapshot, RightsStore
 from jobs.batch import topic_input
 
@@ -81,6 +82,13 @@ class TopicInputsFixture:
     def rows(self, manifest, kind):
         file = self.store.root / "generations" / manifest["generation"] / f"{kind}.jsonl"
         return [json.loads(line) for line in file.read_bytes().splitlines()]
+
+    def replace_rows(self, manifest, table, rows):
+        folder = self.store.root / "generations" / manifest["generation"]
+        path = folder / f"{table}.jsonl"
+        path.write_bytes(b"".join(canonical(row) + b"\n" for row in rows))
+        files = {**manifest["files"], table: checksum(path)}
+        (folder / "manifest.json").write_bytes(canonical({**manifest, "files": files}))
 
 
 def test_replay_revision_and_revocation(input_store):
@@ -164,6 +172,80 @@ def test_fallback_cannot_resurrect_previous_revision(input_store):
     second = input_store.publish("silver-2", row(revision="rev-2"))
     (input_store.store.root / "generations" / second["generation"] / "vectors.jsonl").write_text("broken")
     assert input_store.store.read_current() is None
+
+
+@pytest.mark.parametrize("table", ["members", "vectors", "changes"])
+@pytest.mark.parametrize("value", [None, [], "row", 1], ids=["null", "array", "string", "number"])
+def test_topic_input_jsonl_requires_object_rows(input_store, table, value):
+    manifest = input_store.publish("silver", row())
+    rows = input_store.rows(manifest, table)
+    input_store.replace_rows(manifest, table, [*rows, value])
+
+    with pytest.raises(ValueError, match=rf"{table}\.jsonl row 2 must be an object"):
+        input_store.store._read(manifest["generation"])
+    assert input_store.store.read_current() is None
+
+
+@pytest.mark.parametrize(("table", "field"), [
+    ("members", "decisions"), ("vectors", "vector"), ("changes", "change_id"), ("changes", "previous_revision_id"),
+    ("changes", "reason"), ("changes", "decision_id"),
+])
+def test_topic_input_jsonl_requires_fields(input_store, table, field):
+    manifest = input_store.publish("silver-1", row())
+    if field in {"reason", "decision_id"}:
+        manifest = input_store.publish("silver-2")
+    original, = input_store.rows(manifest, table)
+    input_store.replace_rows(manifest, table, [{key: value for key, value in original.items() if key != field}])
+
+    with pytest.raises(ValueError, match=rf"{table}\.jsonl row 1 is missing required fields: {field}"):
+        input_store.store._read(manifest["generation"])
+
+
+@pytest.mark.parametrize("add_only", [True, False], ids=["safe-previous", "replaced-revision"])
+def test_invalid_topic_input_jsonl_keeps_existing_fallback_rules(input_store, add_only):
+    first = input_store.publish("silver-1", row())
+    rows = [row(), row("new")] if add_only else [row(revision="rev-2")]
+    second = input_store.publish("silver-2", *rows)
+    store = input_store.store
+    pointer = store.pointer.read_bytes()
+    assert store._read(second["generation"]) == (second, input_store.rows(second, "members"))
+
+    input_store.replace_rows(second, "changes", [None])
+
+    assert store.read_current() == (first if add_only else None)
+    assert store._read(first["generation"])[0] == first
+    assert store.pointer.read_bytes() == pointer
+    store.rights.replace(policy(rule(revoked=True)))
+    assert store.read_current() is None
+
+
+def test_serving_rejects_malformed_topic_input_for_new_and_pinned_views(input_store, tmp_path):
+    from api.topic_serving import TopicServingRepository
+    from tests.test_topic_serving_store import identity, put
+    from tests.topic_serving_verify import FixtureAuthority
+
+    source = input_store.store
+    manifest = input_store.publish("silver", row())
+
+    class TopicInputAuthority(FixtureAuthority):
+        def pinned(self, parent):
+            _, members = source._read(manifest["generation"])
+            return [], members, {}
+
+    serving = put(tmp_path)
+    repo = TopicServingRepository(tmp_path, TopicInputAuthority(tmp_path, identity()))
+    view = repo.open_active()
+    assert view.overview()["status"] == "ready"
+    pointer = (tmp_path / "current.json").read_bytes()
+    input_store.replace_rows(manifest, "changes", [None])
+
+    assert repo.open_active(allow_fallback=True) is None
+    assert repo.open_exact(serving["generation"], publication=serving["publication"]) is None
+    assert view.overview() == {
+        "status": "unavailable", "serving_generation": serving["generation"],
+        "serving_publication": serving["publication"],
+    }
+    assert (tmp_path / "current.json").read_bytes() == pointer
 
 
 @pytest.mark.parametrize("add_only", [True, False], ids=["safe-previous", "replaced-revision"])

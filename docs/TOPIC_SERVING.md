@@ -197,3 +197,17 @@ OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1 \
 - Linux Backend는 기존 패키지 이미지에서 UID/GID 10001, 읽기 전용 루트·소스·합성 입력·출력 마운트와 PySpark 미탑재를 확인했다. 구형 Reader `8176366`은 v1 정확 참조를 열고 v2 포인터는 거부했다. 새 Reader가 v1을 읽을 수 있어 Reader-first 전환이 가능하다. v2 활성화 후 구형 Reader로의 롤백은 적격 v1 사본과 포인터가 필요하다. [저장 계약](../contracts/serving/topic_v1.md#물리-게시물-및-포인터-v2)
 - Python 387개, Vue 9개, S01 집중 144개가 통과했다. 기존 Event HTTP 회귀를 포함하며 Mermaid 11.12.0과 Chrome에서 README의 두 도식을 각각 SVG로 렌더링했다. 실행 예제의 검색 p50/p95 20.108/21.984 ms와 정상 재사용 p50 80.705–81.415 ms는 새 합성 실행 1회의 결과다. 위의 교대 측정과 재시도 동기화 비용은 각 조건의 기록을 유지한다.
 - 완전 무캐시 이미지는 기존 환경에 정확한 Python 베이스 이미지와 오프라인 설치 재료가 없어 미검증이다. 실제 전원 장애, 새 프로필의 상위 경로 전체의 내구성, 운영 AMD64, 대규모 물리 사본 보관 및 동시 요청은 이번 검토 범위에서 검증되지 않았다.
+
+## Topic Input JSONL 행 검증
+
+위 수용 검토에서 기록한 행 구조 결함을 수정했다. `TopicInputs._read()`는 `members`, `vectors`, `changes` 각 JSONL에서 물리 체크섬을 확인한 뒤, 필드에 접근하기 전에 행이 객체인지와 필수 키가 있는지 확인한다. 오류는 세대를 거부하는 `ValueError`로 전달한다. 정상 게시 형식, 변경 ID, 논리 세대 계산과 권리 검증은 기존 계약을 따른다. [Topic Input 계약](../contracts/input/topic_input_v1.md) · [Serving 실패 상태](../contracts/serving/topic_v1.md#읽기-및-복구)
+
+```bash
+: "${nabi_runtime:?기존 런타임이 있는 .data의 절대 경로를 지정하세요}"
+"$nabi_runtime/spark-dev/.venv/bin/python" -B -m pytest -q -p no:cacheprovider \
+  tests/test_rights_input.py -k 'topic_input_jsonl or malformed_topic_input'
+```
+
+기준 `a7139f0`에서는 이 회귀 21개가 실패했다. 수정 후 모두 통과했다. 독립 점검에서 체크섬과 논리 다이제스트가 일치하는 합성 사본도 대조했다. 기준판이 허용했던 `members`의 `null`, `vectors`의 배열 행, `changes`의 `doc_id` 누락 행은 수정 후 거부됐다.
+
+Mac의 기존 v1·v2 합성 Fixture에서 Topic Input 임시 사본만 바꿔 Active·PIT·Backfill 세 모드를 확인했다. 세 JSONL의 비객체 행을 적용한 18개 조합에서 신규 조회는 `None`, 고정 뷰의 재검증 및 응답 조합은 기존 세대·게시물 참조를 담은 `unavailable`이었다. 정상 바이트를 복원한 뒤 Manifest, 멤버, 세대 ID, 게시물 ID, 응답을 다시 대조했다. 추가 전용 적격 이전 세대 선택, 권리 철회 및 리비전 교체 시 제공 차단도 확인했다. 원본 합성 파일과 포인터는 보존했다.

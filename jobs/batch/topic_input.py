@@ -19,7 +19,12 @@ from analysis.source_rights import RightsSnapshot, RightsStore, nonempty, unique
 
 PURPOSES = ("persist_vector", "analyze")
 DOCUMENT_FIELDS = ("doc_id", "revision_id", "source", "source_record_id", "collection_id", "bronze_sha256")
-TABLES = ("members", "vectors", "changes")
+ROW_FIELDS = {
+    "members": {*DOCUMENT_FIELDS, "dataset", "observed_at", "embedding_key", "vector_sha256", "decisions"},
+    "vectors": {"embedding_key", "vector"},
+    "changes": {"change_id", "dataset", "source", "doc_id", "kind", "previous_revision_id", "revision_id"},
+}
+TABLES = tuple(ROW_FIELDS)
 
 
 def decisions(snapshot: RightsSnapshot, member: dict, at: datetime) -> dict | None:
@@ -77,6 +82,26 @@ def write_rows(file: Path, rows: list[dict]) -> str:
         os.fsync(stream.fileno())
     file.chmod(0o600)
     return checksum(file)
+
+
+def _read_rows(folder: Path, table: str) -> list[dict]:
+    filename = f"{table}.jsonl"
+    rows = []
+    for number, line in enumerate((folder / filename).read_bytes().splitlines(), start=1):
+        try:
+            row = json.loads(line)
+        except (ValueError, RecursionError) as error:
+            raise ValueError(f"Invalid Topic input {filename} row {number} JSON") from error
+        if not isinstance(row, dict):
+            raise ValueError(f"Topic input {filename} row {number} must be an object")
+        missing = ROW_FIELDS[table] - row.keys()
+        if table == "changes" and row.get("kind") == "removed":
+            missing |= {"reason", "decision_id"} - row.keys()
+        if missing:
+            fields = ", ".join(sorted(missing))
+            raise ValueError(f"Topic input {filename} row {number} is missing required fields: {fields}")
+        rows.append(row)
+    return rows
 
 
 def changes(
@@ -161,14 +186,12 @@ class TopicInputs:
         for table, expected in files.items():
             if checksum(folder / f"{table}.jsonl") != expected:
                 raise ValueError("Topic input checksum mismatch")
-        members = [json.loads(line) for line in (folder / "members.jsonl").read_bytes().splitlines()]
-        vectors = [json.loads(line) for line in (folder / "vectors.jsonl").read_bytes().splitlines()]
-        delta = []
-        for line in (folder / "changes.jsonl").read_bytes().splitlines():
-            change = json.loads(line)
+        members = _read_rows(folder, "members")
+        vectors = _read_rows(folder, "vectors")
+        delta = _read_rows(folder, "changes")
+        for change in delta:
             if change.pop("change_id") != digest([generation, change]):
                 raise ValueError("Topic input change ID mismatch")
-            delta.append(change)
         if (digest(members) != identity["members_sha256"] or digest(vectors) != identity["vectors_sha256"]
                 or digest(delta) != identity["changes_sha256"]):
             raise ValueError("Topic input rows do not match identity")

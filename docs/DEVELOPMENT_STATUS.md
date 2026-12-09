@@ -839,3 +839,12 @@ nabi_runtime=/absolute/path/to/navi/.data
 **P2 가용성 결함으로 수용과 병합을 보류한다.** 정상 Mac 합성 Fixture의 Topic Input만 임시 복사했다. `changes.jsonl`의 JSON 객체 행을 `null`로 바꾸고 Manifest의 물리 체크섬만 일치시켰다. 기존 논리 ID와 다이제스트는 유지했다. `TopicInputs._read()`가 논리 다이제스트 비교 전에 `change.pop()`을 호출해 `AttributeError`를 전파했다. 기본 체크섬 불일치에서는 신규 조회가 `None`, 고정 뷰가 `unavailable`을 반환했다. 물리 체크섬이 맞는 사례에서는 신규 `open_active()`와 기존 고정 뷰의 `overview()`에서 모두 예외가 재현됐다. 데이터는 반환되지 않았으며 공통 입력 실패를 전달하는 구조화된 응답 계약에 어긋난다. 원본 Fixture는 보존했다. [Topic Input 읽기](../jobs/batch/topic_input.py#L164) · [Serving 계약](../contracts/serving/topic_v1.md#읽기-및-복구)
 
 동일 G01의 fallback과 요청별 물리 사본 고정, 공통 권리와 I01·F01 부분 제공 및 A01의 같은 뷰 `finalize_response()` 호출 계약을 확인했다. 새 CLI·HTTP 기능은 이번 검토 범위에 없다. Mac ARM64 전체 Python 387개, Vue 9개, 집중 회귀 144개가 통과했고 기존 Event HTTP와 P0 판정은 유지된다. Linux ARM64의 UID/GID 10001 읽기 전용 Backend, PySpark 비의존성, 구형·신형 Reader 및 Mermaid 재검증을 기록했다. [환경별 실행 결과](TOPIC_SERVING.md#최신-s01-수용-재검토)
+
+## S01 · Topic Input JSONL 행 검증 보완
+
+기준은 `feat/topic-serving`의 `a7139f0`이다. `TopicInputs._read()`는 세 JSONL의 객체 형식과 필수 키를 확인한 뒤 기존 변경 ID와 논리 다이제스트를 검증한다. 잘못된 행은 해당 세대의 `ValueError`로 전달한다. Writer의 저장 형식과 해시 계산, 정확 참조, 적격 이전 세대 선택 및 현재 권리 검증을 보존했다. [Topic Input 계약](../contracts/input/topic_input_v1.md) · [Serving 계약](../contracts/serving/topic_v1.md#읽기-및-복구)
+
+- 기준에서 신규 회귀 21개가 실패했고 수정 후 모두 통과했다. 원래의 `changes` 객체 접근 예외와 함께 논리 해시가 맞는 `members`·`vectors`의 비객체 행과 `changes` 필수 키 누락을 확인했다. 수정판은 모두 구조 검증에서 거부한다. [독립 재현과 실행 명령](TOPIC_SERVING.md#topic-input-jsonl-행-검증)
+- Mac 기존 합성 게시물의 Active·PIT·Backfill과 v1·v2를 사용해 18개 손상 조합을 확인했다. 신규 조회는 `None`을 반환했고 고정 뷰의 재검증·응답 조합은 기존 식별자를 담은 `unavailable`이었다. 정상 게시물의 Manifest·멤버·세대 ID·게시물 ID·응답이 일치했으며 원본 Fixture와 포인터는 보존했다.
+- 집중 회귀 165개, Python 408개, Vue 9개가 통과했다. Python은 Collector·Spark·S01 305개, 기존 Event HTTP를 포함한 Backend·분석·FAISS 78개, AI 25개다. 실패 및 skip은 없었다. 기존 P0 판정은 유지한다.
+- 로컬 커밋 메시지는 `fix(input): validate topic input JSONL row structure`다. 앞 절의 P2를 이번 변경에서 해소했다. 갱신 후보의 S01 수용·통합 판정은 별도다.
