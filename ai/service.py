@@ -11,7 +11,8 @@ from pathlib import PurePath
 from traceback import walk_tb
 
 from ai.contract import (
-    DIMENSION, MAX_BODY, ContractError, Item, Model, model_for, parse_request, utc_now, vector_norm,
+    DIMENSION, MAX_BODY, REAL_PREVIEW_SOURCE, REAL_PROFILE_SOURCE, REAL_QUERY_SOURCE,
+    ContractError, Item, Model, model_for, parse_request, utc_now, vector_norm,
 )
 from ai.model import Encode, EncoderInitializationError, ModelUnavailable, load_encoder
 
@@ -47,11 +48,21 @@ def safe_traceback(error: BaseException) -> list[dict[str, object]]:
 class EmbeddingService:
     def __init__(
         self, model: Model, token: str, timeout: float = 20, loader: Callable[[Model], Encode] = load_encoder,
+        *, real_preview_token: str | None = None, real_query_token: str | None = None,
+        real_profile_token: str | None = None,
     ) -> None:
         if not token or not token.isascii() or any(character.isspace() for character in token):
             raise ValueError("NABI_AI_TOKEN must contain a nonempty ASCII bearer token")
         if not 0 < timeout <= 300:
             raise ValueError("NABI_AI_TIMEOUT_SECONDS must be greater than 0 and at most 300")
+        self.real_tokens = {source: value for source, value in (
+            (REAL_PREVIEW_SOURCE, real_preview_token), (REAL_QUERY_SOURCE, real_query_token),
+            (REAL_PROFILE_SOURCE, real_profile_token),
+        ) if value is not None}
+        if self.real_tokens and (model != model_for("cuda")
+                or len(set(self.real_tokens.values()) | {token}) != len(self.real_tokens) + 1
+                or any(not v or not v.isascii() or any(c.isspace() for c in v) for v in self.real_tokens.values())):
+            raise ValueError("Real embedding capabilities require pinned CUDA and distinct ASCII bearer tokens")
         self.model, self.token, self.timeout, self.loader = model, token, timeout, loader
         self.encoder: Encode | None = None
         self.startup_error = "loading"
@@ -78,9 +89,15 @@ class EmbeddingService:
     def log(self, event: str, *, level: int = logging.INFO, **fields: object) -> None:
         LOGGER.log(level, json.dumps({"event": event, "inference_mode": self.model.inference_mode, **fields}))
 
-    def authorize(self, authorization: str) -> None:
-        if not authorization.isascii() or not hmac.compare_digest(authorization, f"Bearer {self.token}"):
-            raise ContractError(401, "unauthorized")
+    def authorize(self, authorization: str) -> bool | str:
+        """Resolve the capability from credentials before parsing request content."""
+        if authorization.isascii():
+            if hmac.compare_digest(authorization, f"Bearer {self.token}"):
+                return False
+            for source, token in self.real_tokens.items():
+                if hmac.compare_digest(authorization, f"Bearer {token}"):
+                    return source
+        raise ContractError(401, "unauthorized")
 
     def readiness(self) -> dict:
         return {
@@ -119,8 +136,10 @@ class EmbeddingService:
             "dimension": DIMENSION, "inference_ms": elapsed, "results": results,
         }
 
-    async def embed(self, body: bytes) -> dict:
-        dataset, items = parse_request(self.model, body)
+    async def embed(self, body: bytes, *, real_preview: bool | str = False) -> dict:
+        source = REAL_PREVIEW_SOURCE if real_preview is True else real_preview
+        enabled = source if source in self.real_tokens else False
+        dataset, items = parse_request(self.model, body, real_preview=enabled)
         if self.encoder is None:
             raise ContractError(503, self.startup_error)
         if self.active is not None and not self.active.done():
@@ -140,9 +159,17 @@ def create_app(service: EmbeddingService | None = None):
     from starlette.responses import JSONResponse
 
     if service is None:
+        def capability(name: str) -> str | None:
+            if os.getenv(f"NABI_AI_ENABLE_REAL_{name}") != "1":
+                return None
+            token = os.getenv(f"NABI_AI_REAL_{name}_TOKEN")
+            if not token:
+                raise ValueError(f"NABI_AI_REAL_{name}_TOKEN is required for this capability")
+            return token
         service = EmbeddingService(
             model_for(os.getenv("NABI_AI_MODE", "mock")), os.environ.get("NABI_AI_TOKEN", ""),
-            float(os.getenv("NABI_AI_TIMEOUT_SECONDS", "20")),
+            float(os.getenv("NABI_AI_TIMEOUT_SECONDS", "20")), real_preview_token=capability("PREVIEW"),
+            real_query_token=capability("QUERY"), real_profile_token=capability("PROFILE"),
         )
 
     @asynccontextmanager
@@ -168,7 +195,7 @@ def create_app(service: EmbeddingService | None = None):
     @app.post("/internal/v1/embeddings")
     async def embeddings(request: Request):
         try:
-            service.authorize(request.headers.get("authorization", ""))
+            real_preview = service.authorize(request.headers.get("authorization", ""))
             if (request.headers.get("content-type", "").split(";", 1)[0].strip().lower() != "application/json"
                     or request.headers.get("content-encoding", "identity").lower() != "identity"):
                 raise ContractError(415, "unsupported_content_type")
@@ -177,7 +204,7 @@ def create_app(service: EmbeddingService | None = None):
                 if len(body) + len(chunk) > MAX_BODY:
                     raise ContractError(413, "request_too_large")
                 body.extend(chunk)
-            return JSONResponse(await service.embed(bytes(body)))
+            return JSONResponse(await service.embed(bytes(body), real_preview=real_preview))
         except ContractError as error:
             headers = {"WWW-Authenticate": "Bearer"} if error.status == 401 else {}
             if error.status == 429:

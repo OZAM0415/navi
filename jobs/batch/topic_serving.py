@@ -10,6 +10,7 @@ from pyspark.errors import PySparkException
 from pyspark.sql import SparkSession, Window, functions as F
 
 from analysis.events import digest
+from analysis.real_preview import topic_source
 from analysis.source_rights import RightsSnapshot
 from analysis.topic_serving_inputs import (
     Authority, IndustryLocation, SearchLocation, display_allowed, document_key,
@@ -17,7 +18,7 @@ from analysis.topic_serving_inputs import (
 )
 from analysis.topic_serving_store import INDUSTRY_KEYS, INVALID, KEYS, REVISION_KEY, binding, publish, stage_table
 from jobs.batch import topic_gold_publication as gold, topic_industry_publication as industry
-from jobs.batch.topic_gold_inputs import instant, member_ref
+from jobs.batch.topic_gold_inputs import collection_paths, instant, member_ref
 from jobs.batch.topic_search_inputs import add_scope_arguments, catalog_members, scope_from_arguments
 from jobs.streaming.bronze_to_silver import read_current_documents
 
@@ -47,7 +48,9 @@ def relations(spark, authority, parent, batches, members, catalog, rights):
     ], ", ".join([*(f"{key} string" for key in REVISION_KEY), *(f"allow_{field} boolean" for field in PRESENTATION)]))
     silver = read_current_documents(spark, authority.inputs.silver, batches=batches,
                                     observed_through=instant(snapshot["silver_as_of"]))
-    silver = silver.where("is_mock").withColumn("dataset", F.lit(parent["dataset"])).select(*REVISION_KEY, *PRESENTATION)
+    dataset = parent["dataset"]
+    silver = (silver.where((F.col("is_mock") == (dataset == "mock")) & (F.col("source") == topic_source(dataset)))
+              .withColumn("dataset", F.lit(dataset)).select(*REVISION_KEY, *PRESENTATION))
     documents = documents.join(silver, list(REVISION_KEY)).join(permissions, list(REVISION_KEY)).select(
         *DOCUMENT_FIELDS, *(F.when(F.col(f"allow_{field}"), F.col(field)).alias(field) for field in PRESENTATION),
     )
@@ -82,7 +85,7 @@ def local_rows(stage, table):
         yield from (json.loads(line) for line in stream)
 
 
-def validate_core(stage, generation, catalog):
+def validate_core(stage, generation, dataset, catalog):
     topics = {row["topic_id"]: (row["status"], row["catalog_document_count"])
               for row in local_rows(stage, "topics")}
     if topics != {row["topic_id"]: (row["status"], row["eligible_count"]) for row in catalog["topics"]}:
@@ -98,15 +101,15 @@ def validate_core(stage, generation, catalog):
         if any(row["window_start"] not in corpus for row in local_rows(stage, name)):
             raise ValueError("Unknown G01 corpus window")
     for name in gold.TABLES:
-        if any(row["generation_id"] != generation or row["dataset"] != "mock" for row in local_rows(stage, name)):
+        if any(row["generation_id"] != generation or row["dataset"] != dataset for row in local_rows(stage, name)):
             raise ValueError("G01 table row belongs to another generation")
     return set(topics)
 
 
-def validate_industry(stage, generation, topic_ids, industry_generation):
+def validate_industry(stage, generation, dataset, topic_ids, industry_generation):
     for name in INDUSTRY_KEYS:
         if any(row["topic_gold_generation"] != generation or row["generation_id"] != industry_generation
-               or row["dataset"] != "mock" for row in local_rows(stage, name)):
+               or row["dataset"] != dataset for row in local_rows(stage, name)):
             raise ValueError("I01 table row belongs to another generation")
 
     if {row["topic_id"] for row in local_rows(stage, "topic_industry_status")} != topic_ids:
@@ -150,7 +153,8 @@ def project(spark, authority, stage, generation, parent, industry_source, rights
     result = {name: stage_table(stage, name, spark_rows(frame, name)) for name, frame in frames.items()}
     if any(result[name]["count"] != count for name, count in counts.items()):
         raise ValueError("Serving projection is incomplete for the pinned population")
-    topic_ids = validate_core(stage, generation, catalog)
+    dataset = parent["dataset"]
+    topic_ids = validate_core(stage, generation, dataset, catalog)
     if industry_source is not None:
         try:
             manifest = industry.read_generation(industry_source.parent.parent, industry_source.name)
@@ -159,7 +163,7 @@ def project(spark, authority, stage, generation, parent, industry_source, rights
                 result[name] = stage_table(stage, name, spark_rows(frame, name))
                 if result[name]["count"] != manifest["tables"][name]["row_count"]:
                     raise ValueError("I01 projection is incomplete")
-            validate_industry(stage, generation, topic_ids, industry_source.name)
+            validate_industry(stage, generation, dataset, topic_ids, industry_source.name)
         except PermissionError as error:
             raise OptionalFeatureChanged("industry", "unavailable") from error
         except (*INVALID, PySparkException) as error:
@@ -170,7 +174,9 @@ def project(spark, authority, stage, generation, parent, industry_source, rights
 
 def publish_read_model(spark, authority, root: Path, generation: str, *,
                        industry_generation: str | None = None, search_publication: str | None = None) -> dict:
-    protected = [authority.gold_dir, authority.inputs.silver, authority.inputs.collections, authority.inputs.catalog.root,
+    parent, common = authority.parent(generation)
+    protected = [authority.gold_dir, authority.inputs.silver, *collection_paths(authority.inputs.collections, common["dataset"]),
+                 authority.inputs.catalog.root,
                  authority.inputs.source.root, authority.inputs.source.rights.path]
     if authority.industry_location is not None:
         protected += [authority.industry_location.profile, authority.industry_location.captures]
@@ -179,7 +185,6 @@ def publish_read_model(spark, authority, root: Path, generation: str, *,
     if any(root.resolve().is_relative_to(path.resolve()) or path.resolve().is_relative_to(root.resolve())
            for path in protected):
         raise ValueError("Topic Serving needs a separate publication root")
-    parent, common = authority.parent(generation)
     pinned = authority.pinned(parent)
 
     def search_source(rights, exact, *, verify_population=False):

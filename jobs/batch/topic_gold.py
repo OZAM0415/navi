@@ -1,4 +1,4 @@
-"""Capture, aggregate and publish synthetic Topic trends on the local filesystem."""
+"""Capture, aggregate and publish Topic trends on the local filesystem."""
 import argparse
 import json
 import time
@@ -7,13 +7,14 @@ from pathlib import Path
 from pyspark.sql import DataFrame, SparkSession, functions as F
 
 from analysis.events import digest
+from analysis.real_preview import topic_source
 from analysis.search_contract import checksum
 from analysis.source_rights import RightsSnapshot, RightsStore
 from analysis.topic_catalog import TopicCatalog
 from analysis.topics import load_policy, load_space
 from jobs.batch import topic_gold_publication as publication
 from jobs.batch.topic_gold_inputs import (
-    Inputs, PitEvidenceUnavailable, capture_inputs, current_rights, cutoff_for_capture, generation_identity, instant, json_file,
+    Inputs, PitEvidenceUnavailable, capture_inputs, collection_paths, current_rights, cutoff_for_capture, generation_identity, instant, json_file,
     member_ref, permitted,
     pinned_inputs, read_capture, scoring_settings, window_bounds,
 )
@@ -38,19 +39,28 @@ def file_key(column):
 
 def article_inputs(spark, inputs, snapshot, batches, members, catalog):
     cutoff = instant(snapshot["silver_as_of"])
+    dataset = snapshot["dataset"]
+    source = topic_source(dataset)
+    basis = scoring_settings(snapshot["profile"], dataset).time_basis
     latest = (read_current_documents(spark, inputs.silver, batches=batches, observed_through=cutoff)
-              .where("is_mock").withColumn("dataset", F.lit("mock")).select(
+              .where(F.col("is_mock") == (dataset == "mock"))
+              .withColumn("dataset", F.lit(dataset)).select(
                   *REVISION_KEY, "published_at", "event_time", "event_time_basis", "collected_at", "publisher",
               ))
     lineage = (spark.read.parquet(*(str(batch / "lineage") for batch in batches))
-               .withColumn("dataset", F.lit("mock")).withColumn("file_key", file_key(F.col("bronze_file"))))
-    scope_ids = spark.createDataFrame(
-        [(scope["source"], scope["collection_id"]) for scope in snapshot["scope_collections"]],
-        "source string, collection_id string",
-    )
-    scope_lineage = lineage.join(scope_ids, ["source", "collection_id"], "left_semi")
+               .withColumn("dataset", F.lit(dataset)).withColumn("file_key", file_key(F.col("bronze_file"))))
+    if dataset == "real":
+        # The isolated, frozen Silver contains actual observations, but no provider coverage attestations.
+        latest = latest.where(F.col("source") == source)
+        scope_lineage = lineage.where((F.col("source") == source) & (F.col("collected_at") <= F.lit(cutoff)))
+    else:
+        scope_ids = spark.createDataFrame(
+            [(scope["source"], scope["collection_id"]) for scope in snapshot["scope_collections"]],
+            "source string, collection_id string",
+        )
+        scope_lineage = lineage.join(scope_ids, ["source", "collection_id"], "left_semi")
     scoped = scope_lineage.select(*DOC_KEY).distinct()
-    if scoring_settings(snapshot["profile"]).time_basis == "collected_at":
+    if basis == "collected_at":
         first = scope_lineage.where(F.col("collected_at") <= F.lit(cutoff)).groupBy(*DOC_KEY).agg(
             F.min("collected_at").alias("first_observed"))
         latest = (latest.join(first, DOC_KEY, "left").drop("collected_at")
@@ -58,14 +68,13 @@ def article_inputs(spark, inputs, snapshot, batches, members, catalog):
 
     rights = RightsSnapshot.parse(snapshot["rights"])
     at = instant(snapshot["input_as_of"])
-    basis = scoring_settings(snapshot["profile"]).time_basis
     authorized = [
-        ("mock", row["source"], row["doc_id"], row["revision_id"], permitted(rights, row, "publisher", at))
-        for row in members if permitted(rights, row, basis, at)
+        (dataset, row["source"], row["doc_id"], row["revision_id"], permitted(rights, row, "publisher", at, dataset))
+        for row in members if permitted(rights, row, basis, at, dataset)
     ]
     member_rows = spark.createDataFrame(authorized, INPUT_SCHEMA)
     all_refs = spark.createDataFrame(
-        [("mock", row["source"], row["doc_id"], row["revision_id"]) for row in members],
+        [(dataset, row["source"], row["doc_id"], row["revision_id"]) for row in members],
         "dataset string, source string, doc_id string, revision_id string",
     )
     if all_refs.join(latest, REVISION_KEY, "left_anti").limit(1).count():
@@ -83,7 +92,7 @@ def article_inputs(spark, inputs, snapshot, batches, members, catalog):
                 .withColumn("publisher_id", F.when(F.col("allow_publisher"), F.col("publisher_id")))
                 .drop("allow_publisher", "publisher"))
     membership = spark.createDataFrame([
-        (row["topic_id"], "mock", row["document"]["source"], row["document"]["doc_id"], row["document"]["revision_id"])
+        (row["topic_id"], dataset, row["document"]["source"], row["document"]["doc_id"], row["document"]["revision_id"])
         for row in catalog["members"]
     ], "topic_id string, dataset string, source string, doc_id string, revision_id string")
     membership = membership.join(eligible.select(*REVISION_KEY), REVISION_KEY, "left_semi")
@@ -114,12 +123,13 @@ def coverage_files(spark, root: Path, items: list[dict]):
 
 
 def processed_coverage(spark, inputs, snapshot, batches, latest, lineage, eligible):
-    settings = scoring_settings(snapshot["profile"])
+    dataset = snapshot["dataset"]
+    settings = scoring_settings(snapshot["profile"], dataset)
     coverage = snapshot["coverage"]
     for row in coverage:
         configured = snapshot["profile"]["collections"].get(row["source"])
         if (configured != {"scope": row["collection_scope"], "mode": row["mode"]}
-                or row["dataset"] != "mock" or row["time_basis"] != settings.time_basis
+                or row["dataset"] != dataset or row["time_basis"] != settings.time_basis
                 or (instant(row["window_end"]) - instant(row["window_start"])).total_seconds() != settings.window_seconds
                 or int(instant(row["window_start"]).timestamp()) % settings.window_seconds):
             raise ValueError("Coverage range differs from the Topic Gold profile")
@@ -154,7 +164,7 @@ def processed_coverage(spark, inputs, snapshot, batches, latest, lineage, eligib
 
     def allowed(source, doc_id=None, revision_id=None):
         fields = (("persist_vector", "vector"), ("analyze", "vector"), ("analyze", settings.time_basis))
-        return all(rights.decide("mock", source, doc_id, revision_id, purpose, (field,), at=at).status == "allowed"
+        return all(rights.decide(dataset, source, doc_id, revision_id, purpose, (field,), at=at).status == "allowed"
                    for purpose, field in fields)
 
     defaults = spark.createDataFrame(
@@ -162,10 +172,10 @@ def processed_coverage(spark, inputs, snapshot, batches, latest, lineage, eligib
     )
     exception_keys = sorted({
         (row["source"], row["doc_id"], row["revision_id"]) for row in rights.policies
-        if row["dataset"] == "mock" and row["source"] in settings.sources and "doc_id" in row
+        if row["dataset"] == dataset and row["source"] in settings.sources and "doc_id" in row
     })
     exceptions = spark.createDataFrame(
-        [("mock", source, doc_id, revision, allowed(source, doc_id, revision))
+        [(dataset, source, doc_id, revision, allowed(source, doc_id, revision))
          for source, doc_id, revision in exception_keys],
         "dataset string, source string, doc_id string, revision_id string, exception_allowed boolean",
     )
@@ -206,14 +216,14 @@ def processed_coverage(spark, inputs, snapshot, batches, latest, lineage, eligib
 
 def output_profile(root: Path, identity: dict, active: bool) -> Path:
     namespace = "active" if active else identity["analysis_mode"]
-    return root / "v1" / "mock" / namespace / identity["settings_id"]
+    return root / "v1" / identity["dataset"] / namespace / identity["settings_id"]
 
 
-def write_output(spark: SparkSession, frames: dict[str, DataFrame], directory: Path, generation: str) -> dict:
+def write_output(spark: SparkSession, frames: dict[str, DataFrame], directory: Path, generation: str, dataset: str) -> dict:
     metadata = {}
     for table, frame in frames.items():
         started = time.monotonic()
-        output = frame.withColumns({"schema_version": F.lit(1), "dataset": F.lit("mock"),
+        output = frame.withColumns({"schema_version": F.lit(1), "dataset": F.lit(dataset),
                                     "generation_id": F.lit(generation)})
         path = str(directory / table)
         output.write.parquet(path)
@@ -239,7 +249,7 @@ def run(spark, inputs: Inputs, snapshot: dict, root: Path, *, mode: str, active:
     with current_rights(inputs, identity, exact_head=active):
         pass
     batches, members, catalog = pinned_inputs(inputs, snapshot)
-    settings = scoring_settings(snapshot["profile"])
+    settings = scoring_settings(snapshot["profile"], identity["dataset"])
     _, cutoff = window_bounds(instant(snapshot["analysis_as_of"]), settings)
     cached = []
 
@@ -263,7 +273,7 @@ def run(spark, inputs: Inputs, snapshot: dict, root: Path, *, mode: str, active:
         print(json.dumps({"event": "topic_gold_inputs", "topic_input_documents": len(members),
                           "membership_rows": len(catalog["members"]),
                           "seconds": round(time.monotonic() - started, 4)}), flush=True)
-        return write_output(spark, tables, directory, generation)
+        return write_output(spark, tables, directory, generation, identity["dataset"])
 
     try:
         return publication.publish(output_profile(root, identity, active), identity, write,
@@ -286,13 +296,14 @@ def main() -> None:
     parser.add_argument("--explain", action="store_true")
     args = parser.parse_args()
     space = load_space(args.space)
-    inputs = Inputs(args.silver_root.resolve() / "v1" / "mock", args.collection_root.resolve(),
+    inputs = Inputs(args.silver_root.resolve() / "v1" / space.dataset, args.collection_root.resolve(),
                     TopicInputs(args.input_root, RightsStore(args.rights), space),
                     TopicCatalog(args.catalog, space, load_policy(args.policy)))
     root = args.capture_root if args.command == "capture" else args.gold_root
     if root is None:
         parser.error("Select an output root")
-    require_separate(root, inputs.silver, inputs.collections, inputs.source.root, inputs.catalog.root, args.rights)
+    require_separate(root, inputs.silver, *collection_paths(inputs.collections, space.dataset),
+                     inputs.source.root, inputs.catalog.root, args.rights)
     if args.command == "capture":
         if args.profile is None:
             parser.error("Capture requires a profile JSON")

@@ -7,6 +7,7 @@ from pathlib import Path
 
 from ai.contract import DIMENSION, vector_norm
 from analysis.events import EmbeddingSpace, cosine, digest, utc
+from analysis.real_preview import topic_source, validate_topic_space
 
 ALGORITHM = "topic-cosine-complete-link-v1"
 
@@ -73,8 +74,9 @@ class TopicDocument:
 
     @classmethod
     def from_input(cls, space: EmbeddingSpace, member: dict, vector: list[float]) -> "TopicDocument":
-        if (space.dataset != "mock" or space.dimension != DIMENSION or member["dataset"] != space.dataset
-                or member["source"] != "mock" or digest(vector) != member["vector_sha256"]):
+        validate_topic_space(space)
+        if (space.dimension != DIMENSION or member["dataset"] != space.dataset
+                or member["source"] != topic_source(space.dataset) or digest(vector) != member["vector_sha256"]):
             raise ValueError("Topic input differs from the pinned embedding space or vector digest")
         metadata = {key: value for key, value in member.items() if key not in ("dataset", "observed_at")}
         return cls(space, **metadata, observed_at=utc(member["observed_at"]), vector=checked_vector(vector))

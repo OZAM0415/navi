@@ -240,3 +240,17 @@ def test_manifest_version_is_strict_and_candidate_local(tmp_path, version):
     assert select(root, PARENT, allowed).publication == prior["publication"]
     (root / "publications" / prior["publication"] / "manifest.json").write_text("{}")
     assert select(root, PARENT, allowed, active=True) is None
+
+
+def test_same_logical_index_has_distinct_physical_publication_for_new_exchange_proof(tmp_path):
+    root = tmp_path / "history"
+    first = build(root)
+    replacement_digest = digest("recovered snapshot")
+    second = publish(root, *inputs(), build_indexes(SPACE, *overlap()), replacement_digest, allowed)
+    assert second["generation"] == first["generation"]
+    assert second["publication"] != first["publication"]
+    exact = select(root, PARENT, allowed, publication=second["publication"])
+    assert exact.manifest["snapshot_sha256"] == replacement_digest
+    assert select(root, PARENT, allowed, publication=first["publication"]).manifest["snapshot_sha256"] == digest("snapshot")
+    repeated = publish(root, *inputs(), build_indexes(SPACE, *overlap()), replacement_digest, allowed)
+    assert repeated["publication"] == second["publication"] and repeated["reused"]

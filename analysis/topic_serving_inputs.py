@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING, NamedTuple
 from analysis.events import digest
 from analysis.source_rights import RightsSnapshot, unique_fields
 from analysis import topic_search_artifacts as search
+from analysis.topic_industry_rights import require_profile_rights
 from analysis.topic_serving_store import INVALID, REVISION_KEY, binding, hash_id, local, read_object
 from jobs.batch import topic_gold_publication as gold
 from jobs.batch import topic_industry_publication as industry
@@ -119,8 +120,8 @@ class Authority:
         parent = manifest["identity"]
         capture = parent["input_capture"]
         artifact_version(capture)
-        if (tuple(self.gold_dir.parts[-4:]) != ("v1", parent["dataset"], self.namespace, parent["settings_id"])
-                or digest(parent) != digest(generation_identity(capture, self.mode, self.active))):
+        self.scope(generation).validate_parent(parent)
+        if digest(parent) != digest(generation_identity(capture, self.mode, self.active)):
             raise ValueError("G01 identity or mode does not match the Serving profile")
         common = ("topic_catalog_generation", "topic_input_generation", "silver_snapshot", "silver_batches",
                   "coverage_snapshot", "rights_generation", "topic_policy_key", "embedding_space")
@@ -172,11 +173,15 @@ class Authority:
     def industry(self, generation: str, parent: dict, exact: str | None = None) -> tuple[dict, Path] | None:
         location = self.industry_location
         if location is None:
+            if parent["dataset"] == "real":
+                raise PermissionError("No approved real industry profiles are available")
             return None
         if any(path.is_symlink() for path in (location.profile, *location.profile.parents[:3], location.captures)):
             raise ValueError("Expected local I01 directories")
         candidate = checked_head(location.profile) if exact is None else exact
         if candidate is None:
+            if parent["dataset"] == "real":
+                raise PermissionError("No approved real industry publication is available")
             return None
         if not hash_id(candidate):
             raise ValueError("Invalid I01 generation ID")
@@ -202,6 +207,9 @@ class Authority:
                     industry.output_profile(Path(), identity).name,
                 )):
             raise ValueError("I01 capture, asset references or settings mismatch")
+        if parent["dataset"] == "real":
+            require_profile_rights(capture["industry_inputs"], self.inputs.source.rights.load(),
+                                   capture["available_at"], datetime.now(UTC))
         verified = industry.read_generation(location.profile, candidate)
         return {
             "generation": candidate, "profile": location.profile.name,

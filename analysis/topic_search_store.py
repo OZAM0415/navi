@@ -103,7 +103,7 @@ class Selection:
 
 def select(
     root: Path, parent: str, guard: Guard, *, active: bool = False, generation: str | None = None,
-    publication: str | None = None,
+    publication: str | None = None, snapshot_sha256: str | None = None,
 ) -> Selection | None:
     if generation is not None and publication is not None:
         raise ValueError("Choose a logical generation or an exact physical publication")
@@ -122,6 +122,8 @@ def select(
                 folder, manifest = manifest_for(root, name)
                 identity = manifest["identity"]
                 if identity["bindings"]["topic_gold_generation"] != parent:
+                    continue
+                if snapshot_sha256 is not None and manifest["snapshot_sha256"] != snapshot_sha256:
                     continue
                 capture, indexes = read_payloads(folder, manifest)
                 with guard(identity, capture, indexes):
@@ -158,7 +160,8 @@ def publish(root: Path, bindings: dict, capture: dict, indexes: TopicIndexes, sn
     with (root / ".writer.lock").open("a") as lock:
         fcntl.flock(lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
         heads = pointer(root)
-        saved = select(root, bindings["topic_gold_generation"], guard, generation=generation)
+        saved = select(root, bindings["topic_gold_generation"], guard, generation=generation,
+                       snapshot_sha256=snapshot_sha256)
         if saved is None:
             stage = private_publication_stage(root)
             name = f"{generation}-{stage.name[-8:]}"

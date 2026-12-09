@@ -3,6 +3,7 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
+from ai.contract import MODEL_ID, MODEL_REVISION, PREPROCESSING, make_item, model_for
 from analysis.events import EmbeddingSpace, canonical, digest
 from analysis.search_contract import checksum
 from analysis.source_rights import RightsSnapshot, RightsStore
@@ -118,6 +119,39 @@ def test_reuses_only_valid_matching_vectors(input_store):
     result = input_store.publish("silver", previous, other_mode, invalid, blocked, valid)
     assert [m["doc_id"] for m in input_store.rows(result, "members")] == ["valid"]
     assert [m["vector"] for m in input_store.rows(result, "vectors")] == [valid["vector"]]
+
+
+def test_real_inputs_only_publish_current_policy_news_vectors_for_the_pinned_space(tmp_path):
+    space = EmbeddingSpace("real", MODEL_ID, MODEL_REVISION, PREPROCESSING, "cuda", 1024)
+    rights = RightsStore(tmp_path / "rights.json")
+    base = rule(dataset="real", source="policy-news")
+    snapshot = rights.replace(policy(base))
+    item = make_item(model_for("cuda"), "real", "d" * 64, "a" * 64, "합성 정책 제목")
+    valid = row(item.doc_id, item.revision_id, **vars(space), source="policy-news", is_mock=False,
+                embedding_key=item.embedding_key, embedding_source="policy-news")
+    wrong_rows = [
+        {**valid, "source": "foreign"}, {**valid, "is_mock": True}, {**valid, "dataset": "mock"},
+        {**valid, "inference_mode": "cpu"}, {**valid, "embedding_source": "mock"},
+        {**valid, "embedding_key": "8" * 64},
+    ]
+    store = topic_input.TopicInputs(tmp_path / "inputs", rights, space)
+    assert topic_input.eligible_members(wrong_rows, space, snapshot, AT) == ([], [])
+    members, vectors = topic_input.eligible_members([valid], space, snapshot, AT)
+    assert [(m["dataset"], m["source"], m["revision_id"]) for m in members] == [
+        ("real", "policy-news", item.revision_id),
+    ]
+    publication = store.publish(digest("preview"), CUTOFF, snapshot, members, vectors)
+    assert store.read_current() == publication
+    assert store.root.is_relative_to(tmp_path / "inputs" / "v1" / "real")
+    delta = json.loads((store.root / "generations" / publication["generation"] / "changes.jsonl").read_bytes())
+    assert delta["dataset"] == "real"
+    with pytest.raises(ValueError, match="pinned BGE-M3"):
+        topic_input.TopicInputs(tmp_path / "inputs", rights, EmbeddingSpace(**{**vars(space), "inference_mode": "cpu"}))
+
+    snapshot = rights.replace(policy(base, rule("revoke", dataset="real", source="policy-news", doc_id=item.doc_id,
+                                                revision_id=item.revision_id, revoked=True)))
+    assert store.read_current() is None
+    assert topic_input.eligible_members([valid], space, snapshot, AT) == ([], [])
 
 
 def test_interrupted_stage_preserves_prior_generation(input_store, monkeypatch):

@@ -6,6 +6,7 @@ from pyspark.sql import DataFrame, Window, functions as F
 
 from analysis.industry import TradeTable
 from analysis.industry_mapping import path_rows
+from analysis.real_preview import topic_source
 from analysis.topic_industry_mapping import IndustrySettings, ProfileSet, shortlist
 from jobs.batch.industry_mapping import PATH_SCHEMA
 from jobs.batch.topic_gold_inputs import member_ref
@@ -41,11 +42,11 @@ def verified_topics_and_members(catalog: dict, members: list[dict]) -> tuple[lis
     return [(key, row["status"], counts[key]) for key, row in topics.items()], links
 
 
-def validate_gold_topics(gold_topics: DataFrame, catalog_topics: DataFrame, generation: str) -> None:
+def validate_gold_topics(gold_topics: DataFrame, catalog_topics: DataFrame, generation: str, dataset: str) -> None:
     columns = ["topic_id", "status", "catalog_document_count"]
     listed = gold_topics.select(*columns)
     if (gold_topics.where(~F.col("generation_id").eqNullSafe(F.lit(generation))
-                          | ~F.col("dataset").eqNullSafe(F.lit("mock"))).take(1)
+                          | ~F.col("dataset").eqNullSafe(F.lit(dataset))).take(1)
             or listed.exceptAll(catalog_topics).unionByName(catalog_topics.exceptAll(listed)).take(1)):
         raise ValueError("Gold Topics differ from the pinned Catalog, dataset or generation")
 
@@ -53,12 +54,15 @@ def validate_gold_topics(gold_topics: DataFrame, catalog_topics: DataFrame, gene
 def build_outputs(
     gold_topics: DataFrame, latest: DataFrame, vectors: DataFrame, catalog: dict, members: list[dict],
     topic_gold_generation: str, table: TradeTable, profiles: ProfileSet, settings: IndustrySettings,
-    *, cache=lambda frame: frame, explain: bool = False,
+    *, dataset: str = "mock", cache=lambda frame: frame, explain: bool = False,
 ) -> dict[str, DataFrame]:
     spark = gold_topics.sparkSession
+    source = topic_source(dataset)
+    if any((row["dataset"], row["source"]) != (dataset, source) for row in members):
+        raise ValueError("Industry members differ from the pinned dataset or source")
     topics, links = verified_topics_and_members(catalog, members)
     topic_rows = spark.createDataFrame(topics, "topic_id string, status string, catalog_document_count long")
-    validate_gold_topics(gold_topics, topic_rows, topic_gold_generation)
+    validate_gold_topics(gold_topics, topic_rows, topic_gold_generation, dataset)
     member_rows = spark.createDataFrame(links, (
         "topic_id string, dataset string, source string, doc_id string, revision_id string, embedding_key string, "
         "vector_sha256 string, analysis_decision_id string"

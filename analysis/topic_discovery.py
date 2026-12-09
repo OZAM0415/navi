@@ -1,4 +1,4 @@
-"""Bounded synthetic evidence and Complete-link discovery primitives."""
+"""Bounded corroboration and Complete-link discovery primitives."""
 
 import math
 from dataclasses import dataclass
@@ -6,6 +6,7 @@ from datetime import UTC, datetime, timedelta
 from urllib.parse import urlsplit
 
 from analysis.events import complete_link_groups, cosine, digest, unit
+from analysis.real_preview import topic_source
 from analysis.source_rights import RightsSnapshot, nonempty
 from analysis.topics import TopicDocument, TopicPolicy
 
@@ -19,22 +20,23 @@ class Evidence:
 
 def evidence_for(
     rows: list[dict], documents: dict[str, TopicDocument], rights: RightsSnapshot, at: datetime,
+    *, dataset: str = "mock",
 ) -> dict[str, Evidence]:
     result = {}
     for row in rows:
-        if (row.get("source") != "mock" or not {"source", "doc_id", "revision_id"} <= row.keys()
+        if (row.get("source") != topic_source(dataset) or not {"source", "doc_id", "revision_id"} <= row.keys()
                 or row.keys() - {"source", "doc_id", "revision_id", "origin_ref", "canonical_url", "title"}):
-            raise ValueError("Expected isolated synthetic corroboration")
+            raise ValueError("Corroboration source does not match the Topic dataset")
         document = documents.get(row["doc_id"])
         if document is None or row["revision_id"] != document.revision_id:
             continue
         if document.doc_id in result:
-            raise ValueError("Conflicting synthetic corroboration rows")
+            raise ValueError("Conflicting corroboration rows")
         permitted = {}
         for field, purpose in (("origin_ref", "analyze"), ("canonical_url", "analyze"), ("title", "display_evidence")):
             value = row.get(field)
             if nonempty(value) and rights.decide(
-                "mock", document.source, document.doc_id, document.revision_id, purpose, (field,), at=at,
+                dataset, document.source, document.doc_id, document.revision_id, purpose, (field,), at=at,
             ).status == "allowed":
                 permitted[field] = value
         result[document.doc_id] = Evidence(**permitted)

@@ -10,8 +10,10 @@ from time import perf_counter
 from pyspark.sql import SparkSession, functions as F
 
 from analysis.event_catalog import atomic_json
+from analysis.real_preview import topic_source
 from analysis.search_contract import fsync_directory, private_publication_stage
 from analysis.source_rights import RightsSnapshot
+from jobs.batch.topic_gold_inputs import collection_paths
 from jobs.batch.topic_search_inputs import (
     DOCUMENT_FIELDS, LINK_FIELDS, REVISION_KEY, Scope, add_scope_arguments, eligible_projection, instant,
     parquet_verification, population_signatures, profile_capture, projected_rows, scope_from_arguments,
@@ -43,10 +45,10 @@ def validate_parquet(expected, written, table: str, expected_count: int) -> None
 
 
 def export(spark: SparkSession, scope: Scope, capture_path: Path, output: Path, *, explain: bool = False) -> dict:
-    require_separate(output, scope.inputs.silver, scope.inputs.source.root, scope.inputs.catalog.root, scope.parent_dir,
-                     scope.inputs.collections, scope.inputs.source.rights.path, capture_path)
-    spark.conf.set("spark.sql.session.timeZone", "UTC")
     parent = scope.parent()
+    require_separate(output, scope.inputs.silver, scope.inputs.source.root, scope.inputs.catalog.root, scope.parent_dir,
+                     *collection_paths(scope.inputs.collections, parent["dataset"]), scope.inputs.source.rights.path, capture_path)
+    spark.conf.set("spark.sql.session.timeZone", "UTC")
     gold = parent["input_capture"]
     captured = instant(parent["input_as_of"])
     capture = verify_profile_capture(capture_path, pit_at=captured if scope.mode == "pit" else None)
@@ -56,9 +58,11 @@ def export(spark: SparkSession, scope: Scope, capture_path: Path, output: Path, 
         selected, topics, links = eligible_projection(
             members, catalog, RightsSnapshot.parse(gold["rights"]), rights, captured, datetime.now(UTC))
 
+    dataset = bindings["dataset"]
     latest = (read_current_documents(spark, scope.inputs.silver, batches=batches,
                                      observed_through=instant(gold["silver_as_of"]))
-              .where("is_mock").withColumn("dataset", F.lit(bindings["dataset"])).select(*REVISION_KEY))
+              .where((F.col("is_mock") == (dataset == "mock")) & (F.col("source") == topic_source(dataset)))
+              .withColumn("dataset", F.lit(dataset)).select(*REVISION_KEY))
     pinned = spark.createDataFrame([{key: row[key] for key in REVISION_KEY} for row in members],
                                    REVISION_SCHEMA)
     if duplicate_keys(latest, REVISION_KEY).limit(1).count() or pinned.join(

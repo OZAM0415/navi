@@ -1,4 +1,4 @@
-"""Pin synthetic Topic Gold inputs and reconcile coverage against Silver evidence."""
+"""Pin Topic Gold inputs and reconcile coverage against Silver evidence."""
 import fcntl
 import json
 from collections.abc import Callable, Iterator
@@ -8,7 +8,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from analysis.event_catalog import atomic_json
-from analysis.events import digest, utc
+from analysis.events import EmbeddingSpace, digest, utc
+from analysis.real_preview import topic_source, validate_topic_space
 from analysis.search_contract import HASH, checksum, fsync_directory
 from analysis.source_rights import RightsSnapshot, nonempty
 from analysis.topic_catalog import TopicCatalog
@@ -126,12 +127,14 @@ def cutoff_for_capture(capture: dict, mode: str, active: bool) -> datetime:
     return horizon
 
 
-def scoring_settings(profile: dict) -> Settings:
+def scoring_settings(profile: dict, dataset: str = "mock") -> Settings:
     settings = Settings(**{"time_basis": "published_at", **profile["scoring"]})
     if settings.weights != dict(zip(COMPONENTS, (0.4, 0.25, 0.15, 0.1, 0.1), strict=True)):
         raise ValueError("Topic Gold v1 requires the existing trend-v1 weights")
-    if set(settings.sources) != {"mock"} or set(profile["collections"]) != set(settings.sources):
-        raise ValueError("Published Topic Gold v1 requires the single synthetic source")
+    if set(settings.sources) != {topic_source(dataset)} or set(profile["collections"]) != set(settings.sources):
+        raise ValueError("Topic Gold sources must match the selected dataset")
+    if dataset == "real" and settings.time_basis != "collected_at":
+        raise ValueError("Policy news preview supports only observed collection time")
     used = set()
     for institution, references in profile.get("publishers", {}).items():
         if not nonempty(institution) or not references or set(references) - set(settings.sources):
@@ -172,6 +175,7 @@ class Inputs:
             yield
 
     def current_input(self, now: datetime, *, verify_policy_generation: bool = True) -> tuple[dict, list[dict], list[Path]]:
+        validate_silver_dataset(self.silver, self.source.space.dataset)
         generation = self.source._pointer().get("current")
         manifest, members = self.source._read(generation)
         identity = manifest["identity"]
@@ -183,6 +187,17 @@ class Inputs:
         if verify_policy_generation:
             self.source._check_rights(identity["rights_generation"], members)
         return manifest, members, batches
+
+
+def validate_silver_dataset(root: Path, dataset: str) -> None:
+    if dataset == "real" and json_file(root / "_stream.json").get("dataset") != dataset:
+        raise ValueError("Real Topic preview requires a real Silver stream binding")
+
+
+def collection_paths(root: Path, dataset: str | None) -> tuple[Path, ...]:
+    if dataset == "real":
+        return tuple(root / name for name in ("bronze", "state", "staging", "collection-runs"))
+    return (root,)
 
 
 def silver_files(root: Path, batches: list[Path]) -> dict[str, str]:
@@ -200,7 +215,10 @@ def silver_files(root: Path, batches: list[Path]) -> dict[str, str]:
 
 
 def capture_inputs(inputs: Inputs, profile: dict, root: Path, analysis_as_of: str | None = None) -> Path:
-    settings = scoring_settings(profile)
+    dataset = inputs.source.space.dataset
+    if inputs.catalog.space != inputs.source.space:
+        raise ValueError("Topic Gold requires matching Topic Input and Catalog spaces")
+    settings = scoring_settings(profile, dataset)
     profile = {
         "scoring": asdict(settings), "collections": profile["collections"],
         "publishers": {key: {source: sorted(labels) for source, labels in mappings.items()}
@@ -222,13 +240,16 @@ def capture_inputs(inputs: Inputs, profile: dict, root: Path, analysis_as_of: st
             raise ValueError("Topic Catalog and Topic Input do not reference the same generation")
     files = silver_files(inputs.silver, batches)
     collected = []
-    scope_collections = capture_collection_scope(inputs.collections, profile, settings, start)
-    for source, collection in sorted(profile["collections"].items()):
-        for epoch in range(floor, cutoff, settings.window_seconds):
-            start_at = datetime.fromtimestamp(epoch, UTC).isoformat()
-            end_at = datetime.fromtimestamp(epoch + settings.window_seconds, UTC).isoformat()
-            window = Window("mock", source, collection["scope"], settings.time_basis, start_at, end_at, collection["mode"])
-            collected.append(capture_window(inputs.collections, window, start))
+    scope_collections = []
+    if dataset == "mock":
+        scope_collections = capture_collection_scope(inputs.collections, profile, settings, start)
+        for source, collection in sorted(profile["collections"].items()):
+            for epoch in range(floor, cutoff, settings.window_seconds):
+                start_at = datetime.fromtimestamp(epoch, UTC).isoformat()
+                end_at = datetime.fromtimestamp(epoch + settings.window_seconds, UTC).isoformat()
+                window = Window(dataset, source, collection["scope"], settings.time_basis, start_at, end_at,
+                                collection["mode"])
+                collected.append(capture_window(inputs.collections, window, start))
     with inputs.stable_heads():
         verified, _, latest_batches = inputs.current_input(datetime.now(UTC))
         if (verified != manifest or latest_batches != batches or inputs.catalog.pointers().get("current") != catalog_generation
@@ -237,7 +258,7 @@ def capture_inputs(inputs: Inputs, profile: dict, root: Path, analysis_as_of: st
         known = datetime.now(UTC)
     # If capture straddled a window boundary, the newly closed window stays unknown until the next capture.
     record = {
-        "schema_version": 1, "dataset": "mock", "active": analysis_as_of is None,
+        "schema_version": 1, "dataset": dataset, "active": analysis_as_of is None,
         "analysis_as_of": utc((known if analysis_as_of is None else horizon).isoformat()),
         "input_as_of": utc(known.isoformat()), "profile": profile,
         "silver_as_of": manifest["identity"]["silver_as_of"],
@@ -263,13 +284,14 @@ def capture_inputs(inputs: Inputs, profile: dict, root: Path, analysis_as_of: st
 def read_capture(path: Path) -> dict:
     value = json_file(path)
     if (path.is_symlink() or digest(value) != path.stem or value.get("schema_version") != 1
-            or value.get("dataset") != "mock" or digest(value["coverage"]) != value["coverage_snapshot"]
+            or value.get("dataset") not in {"mock", "real"} or digest(value["coverage"]) != value["coverage_snapshot"]
             or RightsSnapshot.parse(value["rights"]).generation != value["rights_generation"]):
         raise ValueError("Invalid Topic Gold input capture")
     return value
 
 
 def pinned_inputs(inputs: Inputs, snapshot: dict) -> tuple[list[Path], list[dict], dict]:
+    validate_silver_dataset(inputs.silver, snapshot["dataset"])
     batches = [inputs.silver / "batches" / name for name in snapshot["silver_batches"]
                if isinstance(name, str) and name.isascii() and name.isdecimal()]
     if len(batches) != len(snapshot["silver_batches"]) or silver_files(inputs.silver, batches) != snapshot["silver_files"]:
@@ -277,7 +299,8 @@ def pinned_inputs(inputs: Inputs, snapshot: dict) -> tuple[list[Path], list[dict
     manifest, members = inputs.source._read(snapshot["topic_input_generation"])
     catalog = inputs.catalog.read(snapshot["topic_catalog_generation"])
     identity = manifest["identity"]
-    if (identity["silver_snapshot"] != snapshot["silver_snapshot"] or identity["silver_as_of"] != snapshot["silver_as_of"]
+    if (snapshot["dataset"] != inputs.source.space.dataset
+            or identity["silver_snapshot"] != snapshot["silver_snapshot"] or identity["silver_as_of"] != snapshot["silver_as_of"]
             or catalog["input_generation"] != manifest["generation"] or catalog["silver_as_of"] != identity["silver_as_of"]
             or catalog["rights_generation"] != snapshot["rights_generation"]
             or identity["rights_generation"] != snapshot["rights_generation"]
@@ -291,8 +314,8 @@ def pinned_inputs(inputs: Inputs, snapshot: dict) -> tuple[list[Path], list[dict
     return batches, members, catalog
 
 
-def permitted(rights: RightsSnapshot, row: dict, field: str, at: datetime) -> bool:
-    return rights.decide("mock", row["source"], row["doc_id"], row["revision_id"],
+def permitted(rights: RightsSnapshot, row: dict, field: str, at: datetime, dataset: str = "mock") -> bool:
+    return rights.decide(dataset, row["source"], row["doc_id"], row["revision_id"],
                          "analyze", (field,), at=at).status == "allowed"
 
 
@@ -314,16 +337,17 @@ def _locked_current_rights(
         if serving_read:
             now = datetime.now(UTC)
         historical = RightsSnapshot.parse(snapshot["rights"])
-        scope = scoring_settings(snapshot["profile"]).time_basis
+        dataset = snapshot.get("dataset", "mock")
+        scope = scoring_settings(snapshot["profile"], dataset).time_basis
         refs = {member_ref(row) for row in current}
         captured = instant(snapshot["input_as_of"])
         for row in pinned:
             # Catalog counts also include members without permission for the selected time field.
             if member_ref(row) not in refs or (serving_read and decisions(rights, row, now) is None):
                 raise PermissionError("Topic Gold catalog contribution no longer meets current rights or revision")
-            if permitted(historical, row, scope, captured) and (
-                not permitted(rights, row, scope, now) or (permitted(historical, row, "publisher", captured)
-                    and not permitted(rights, row, "publisher", now))
+            if permitted(historical, row, scope, captured, dataset) and (
+                not permitted(rights, row, scope, now, dataset) or (permitted(historical, row, "publisher", captured, dataset)
+                    and not permitted(rights, row, "publisher", now, dataset))
             ):
                 raise PermissionError("Topic Gold contribution no longer meets current field rights")
         stale = (manifest["generation"] != snapshot["topic_input_generation"]
@@ -367,8 +391,15 @@ def serving_rights(inputs: Inputs, identity: dict, *, exact_head: bool) -> Itera
 
 def generation_identity(snapshot: dict, mode: str, active: bool) -> dict:
     horizon = cutoff_for_capture(snapshot, mode, active)
+    dataset = snapshot["dataset"]
+    if dataset == "real":
+        space = EmbeddingSpace(**snapshot["embedding_space"])
+        if space.dataset != dataset or snapshot["coverage"] or snapshot["scope_collections"]:
+            raise ValueError("Real preview must use pinned observational Silver without complete coverage")
+        validate_topic_space(space)
+        scoring_settings(snapshot["profile"], dataset)
     return {
-        "dataset": "mock", "contract_version": 1, "analysis_version": "topic-gold-v1", "analysis_mode": mode,
+        "dataset": dataset, "contract_version": 1, "analysis_version": "topic-gold-v1", "analysis_mode": mode,
         "settings_id": digest(snapshot["profile"]), "analysis_as_of": horizon.isoformat(),
         "input_as_of": snapshot["input_as_of"], "input_capture_sha256": digest(snapshot),
         "scoring_version": SCORING_VERSION, "input_capture": snapshot,

@@ -15,6 +15,7 @@ from analysis.source_rights import RightsSnapshot
 from analysis.topic_search_store import Guard, INVALID, Selection, publish, select
 from analysis.vector_search import unit_float32
 from jobs.batch.build_topic_faiss import load_indexes
+from jobs.batch.topic_gold_inputs import collection_paths
 from jobs.batch.topic_search_inputs import (
     DOCUMENT_FIELDS, LINK_FIELDS, REVISION_KEY, Scope, add_scope_arguments, catalog_members, eligible_projection, instant,
     population_signatures, projected_rows, read_snapshot, require_parquet_verification, scope_from_arguments,
@@ -92,9 +93,10 @@ def projected_rows_to_sets(projection) -> tuple[set, set, set]:
             {tuple(row[key] for key in LINK_FIELDS) for row in links})
 
 
-def isolated_root(root: Path, scope: Scope, snapshot: Path) -> Path:
+def isolated_root(root: Path, scope: Scope, snapshot: Path, dataset: str | None) -> Path:
     for protected in (scope.parent_dir, scope.inputs.silver, scope.inputs.source.root,
-                      scope.inputs.catalog.root, scope.inputs.collections, scope.inputs.source.rights.path, snapshot):
+                      scope.inputs.catalog.root, *collection_paths(scope.inputs.collections, dataset),
+                      scope.inputs.source.rights.path, snapshot):
         if root.resolve().is_relative_to(protected.resolve()) or protected.resolve().is_relative_to(root.resolve()):
             raise ValueError("Use an independent Topic search output root")
     return root
@@ -107,7 +109,7 @@ def build(scope: Scope, snapshot: Path, root: Path) -> dict:
     snapshot_seconds = perf_counter() - started
     if digest(source["bindings"]) != digest(scope.bindings(parent, source["capture"])):
         raise ValueError("Spark search snapshot binds different G01 inputs")
-    output = scope.output_profile(isolated_root(root, scope, snapshot), parent)
+    output = scope.output_profile(isolated_root(root, scope, snapshot, source["bindings"].get("dataset")), parent)
     started = perf_counter()
     _, members, catalog = scope.pinned(parent)
     prior = RightsSnapshot.parse(parent["input_capture"]["rights"])

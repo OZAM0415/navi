@@ -9,16 +9,22 @@ from collections import Counter
 from collections.abc import Iterable
 from datetime import UTC, datetime
 from email.utils import parsedate_to_datetime
+from hashlib import sha256
 from http.client import HTTPException
 from pathlib import Path
+from typing import TYPE_CHECKING
 from urllib.error import HTTPError
 from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
 
 from ai.contract import (
-    DIMENSION, MAX_BODY, MAX_ITEMS, ContractError, Item, Model, encode_request, load_json, make_item,
-    utc_now, vector_norm,
+    DIMENSION, MAX_BODY, MAX_ITEMS, REAL_PREVIEW_SOURCE, REAL_PROFILE_SOURCE, REAL_QUERY_SOURCE,
+    ContractError, Item, Model, encode_request,
+    load_json, make_item, model_for, utc_now, validate_silver_ids, vector_norm,
 )
+
+if TYPE_CHECKING:
+    from analysis.source_rights import RightsSnapshot, RightsStore
 
 MAX_RESPONSE = 2 * 1024 * 1024
 MAX_ATTEMPTS = 5
@@ -60,8 +66,18 @@ class EmbeddingClient:
         self.opener = build_opener(ProxyHandler({}), RejectRedirects())
 
     def send(self, model: Model, dataset: str, items: list[Item]) -> dict[str, dict]:
+        return self._send(model, dataset, items, REAL_PREVIEW_SOURCE)[0]
+
+    def send_query(self, model: Model, items: list[Item]) -> dict[str, dict]:
+        return self._send(model, "real", items, REAL_QUERY_SOURCE)[0]
+
+    def send_profiles(self, model: Model, items: list[Item]) -> tuple[dict[str, dict], str, str]:
+        return self._send(model, "real", items, REAL_PROFILE_SOURCE)
+
+    def _send(self, model: Model, dataset: str, items: list[Item], source: str) -> tuple[dict[str, dict], str, str]:
+        request_body = encode_request(model, dataset, items, real_source=source)
         request = Request(
-            self.url, data=encode_request(model, dataset, items), method="POST",
+            self.url, data=request_body, method="POST",
             headers={"Authorization": f"Bearer {self.token}", "Content-Type": "application/json"},
         )
         try:
@@ -77,7 +93,7 @@ class EmbeddingClient:
         try:
             if len(body) > MAX_RESPONSE:
                 raise ValueError("oversized_response")
-            return validate_response(model, dataset, items, load_json(body))
+            return validate_response(model, dataset, items, load_json(body)), sha256(request_body).hexdigest(), sha256(body).hexdigest()
         except (ValueError, OverflowError) as error:
             raise DeliveryError("invalid_response", True) from error
 
@@ -121,31 +137,96 @@ def validate_response(model: Model, dataset: str, items: list[Item], data: dict)
 
 
 class PendingConsumer:
-    def __init__(self, root: Path, model: Model, client: EmbeddingClient) -> None:
-        self.root = root / "v1" / "mock" / model.inference_mode
+    def __init__(
+        self, root: Path, model: Model, client: EmbeddingClient, *, dataset: str = "mock",
+        rights: "RightsStore | None" = None,
+    ) -> None:
+        if dataset == "real":
+            if model != model_for("cuda") or rights is None:
+                raise ValueError("Real preview requires the pinned CUDA model and explicit rights")
+        elif dataset != "mock" or rights is not None:
+            raise ValueError("Invalid embedding delivery dataset configuration")
+        self.root = root / "v1" / dataset / model.inference_mode
         self.model, self.client = model, client
+        self.dataset, self.rights = dataset, rights
 
     def path(self, item: Item) -> Path:
         return self.root / item.embedding_key[:2] / f"{item.embedding_key}.json"
 
-    def write(self, item: Item, attempt: int, result: dict) -> None:
+    def _write(self, item: Item, attempt: int, result: dict) -> None:
         path = self.path(item)
         path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         record = {
-            **self.model.identity(), **item.link(), "dataset": "mock", "inference_mode": self.model.inference_mode,
+            **self.model.identity(), **item.link(), "dataset": self.dataset, "inference_mode": self.model.inference_mode,
             "dimension": DIMENSION, "attempt": attempt, "updated_at": utc_now(), **result,
         }
-        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", prefix=".tmp-", dir=path.parent, delete=False) as temp:
-            json.dump(record, temp, ensure_ascii=False, allow_nan=False)
-            temp.flush()
-            os.fsync(temp.fileno())
-        os.replace(temp.name, path)
+        if self.dataset == "real":
+            record["source"] = REAL_PREVIEW_SOURCE
+        temp = tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", prefix=".tmp-", dir=path.parent, delete=False)
+        temporary = Path(temp.name)
+        try:
+            with temp:
+                json.dump(record, temp, ensure_ascii=False, allow_nan=False)
+                temp.flush()
+                os.fsync(temp.fileno())
+            os.replace(temporary, path)
+        finally:
+            temporary.unlink(missing_ok=True)
+
+    def _allowed(self, snapshot: "RightsSnapshot", item: Item, purpose: str, field: str, at: datetime) -> bool:
+        return snapshot.decide(
+            self.dataset, REAL_PREVIEW_SOURCE, item.doc_id, item.revision_id, purpose, (field,), at=at,
+        ).status == "allowed"
+
+    def _can_send(self, snapshot: "RightsSnapshot", item: Item) -> bool:
+        at = datetime.now(UTC)
+        return (self._allowed(snapshot, item, "embed", "title", at)
+                and self._allowed(snapshot, item, "persist_vector", "vector", at))
+
+    def write(self, item: Item, attempt: int, result: dict) -> bool:
+        if self.rights is not None:
+            self._check_item(item)
+            if "vector" in result:
+                with self.rights.locked(read_only=True):
+                    if not self._allowed(self.rights.load(), item, "persist_vector", "vector", datetime.now(UTC)):
+                        self._write(item, max(0, attempt - 1), {"status": "blocked_source_rights"})
+                        return False
+                    self._write(item, attempt, result)
+                    return True
+        self._write(item, attempt, result)
+        return True
+
+    def _prepare(self, items: list[tuple[Item, int]], counts: Counter) -> list[tuple[Item, int]]:
+        if self.rights is None:
+            for item, attempt in items:
+                self.write(item, attempt, {"status": "in_progress"})
+            return items
+
+        with self.rights.locked(read_only=True):
+            snapshot = self.rights.load()
+            prepared = []
+            for item, attempt in items:
+                if self._can_send(snapshot, item):
+                    self.write(item, attempt, {"status": "in_progress"})
+                    prepared.append((item, attempt))
+                else:
+                    counts["blocked_source_rights"] += 1
+            ready = []
+            for item, attempt in prepared:
+                # A grant can expire while the attempt records are being synced.
+                if self._can_send(snapshot, item):
+                    ready.append((item, attempt))
+                else:
+                    self.write(item, attempt - 1, {"status": "blocked_source_rights"})
+                    counts["blocked_source_rights"] += 1
+        return ready
 
     def process_batch(self, items: list[tuple[Item, int]], counts: Counter) -> None:
-        for item, attempt in items:
-            self.write(item, attempt, {"status": "in_progress"})
+        items = self._prepare(items, counts)
+        if not items:
+            return
         try:
-            outcomes = self.client.send(self.model, "mock", [item for item, _ in items])
+            outcomes = self.client.send(self.model, self.dataset, [item for item, _ in items])
             retry_after = 0
         except DeliveryError as error:
             status = "retryable_error" if error.retryable else "permanent_error"
@@ -160,8 +241,15 @@ class PendingConsumer:
                     outcome["retry_exhausted"] = True
                 else:
                     outcome["next_attempt_at_epoch"] = time.time() + max(retry_after, min(300, 2 ** attempt))
-            self.write(item, attempt, outcome)
-            counts[outcome["status"]] += 1
+            persisted = self.write(item, attempt, outcome)
+            counts[outcome["status"] if persisted else "blocked_source_rights"] += 1
+
+    def _check_item(self, item: Item) -> None:
+        if self.dataset == "real":
+            validate_silver_ids(item.doc_id, item.revision_id)
+        # Validate the Silver-derived key before using it as a filesystem name.
+        if item != make_item(self.model, self.dataset, item.doc_id, item.revision_id, item.text):
+            raise ContractError(422, "invalid_embedding_item")
 
     def run(self, items: Iterable[Item]) -> dict:
         self.root.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -170,9 +258,7 @@ class PendingConsumer:
         with (self.root / ".writer.lock").open("a") as lock:
             fcntl.flock(lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
             for item in items:
-                # Silver derives this key; validate it before using it as a filesystem name.
-                if item != make_item(self.model, "mock", item.doc_id, item.revision_id, item.text):
-                    raise ContractError(422, "invalid_embedding_item")
+                self._check_item(item)
                 path = self.path(item)
                 existing = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
                 if existing.get("status") in {"embedded", "permanent_error"}:
@@ -189,7 +275,7 @@ class PendingConsumer:
                     counts["permanent_error"] += 1
                     continue
                 candidates = [item_in_batch for item_in_batch, _ in batch.values()] + [item]
-                if len(candidates) > MAX_ITEMS or len(encode_request(self.model, "mock", candidates)) > MAX_BODY:
+                if len(candidates) > MAX_ITEMS or len(encode_request(self.model, self.dataset, candidates)) > MAX_BODY:
                     self.process_batch(list(batch.values()), counts)
                     batch.clear()
                 batch[item.embedding_key] = (item, attempt + 1)

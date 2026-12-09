@@ -38,10 +38,15 @@ def verify_availability(parent: dict, capture: dict) -> None:
 
 
 def industry_scope(parent: dict, industry_inputs: dict, active: bool) -> dict:
+    space = parent["input_capture"]["embedding_space"]
+    dataset = space["dataset"]
+    if parent.get("dataset", dataset) != dataset or dataset not in ("mock", "real"):
+        raise ValueError("I01 dataset differs from the pinned G01 embedding space")
     return {
         "namespace": "active" if active else parent["analysis_mode"],
+        "dataset": dataset,
         "topic_gold_settings_id": parent["settings_id"],
-        "embedding_space": parent["input_capture"]["embedding_space"],
+        "embedding_space": space,
         "industry_inputs": industry_inputs,
     }
 
@@ -51,8 +56,10 @@ def generation_identity_for(
 ) -> dict:
     verify_availability(parent, capture)
     input_capture = parent["input_capture"]
+    if capture["space"] != input_capture["embedding_space"]:
+        raise ValueError("Industry profile space differs from the pinned G01 space")
     return {
-        "contract_version": 1, "dataset": "mock", "analysis_scope": "catalog_membership",
+        "contract_version": 1, "analysis_scope": "catalog_membership",
         **industry_scope(parent, capture["industry_inputs"], active),
         "analysis_mode": parent["analysis_mode"], "analysis_as_of": parent["analysis_as_of"],
         "input_as_of": parent["input_as_of"], "topic_gold_generation": parent_generation,
@@ -68,7 +75,7 @@ def generation_identity_for(
 
 def output_profile(root: Path, identity: dict) -> Path:
     settings_id = digest([identity["topic_gold_settings_id"], identity["embedding_space"], identity["industry_inputs"]])
-    return root / "v1" / "mock" / identity["namespace"] / settings_id
+    return root / "v1" / identity["dataset"] / identity["namespace"] / settings_id
 
 
 def generation_directory(root: Path) -> Path:

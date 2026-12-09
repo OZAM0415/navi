@@ -47,3 +47,15 @@ HTTP 200 응답은 요청 버전·데이터셋·모델 ID·revision·전처리 �
 - 확정된 Silver 배치의 `embedding_pending`과 `documents`를 `(doc_id, revision_id)`로 연결한다. `blocked_source_rights`는 텍스트 선택과 전송 전에 제외한다. 현재 정책뉴스 11건은 이 상태다. 실데이터 소비는 정책이 확인될 때까지 비활성화한다.
 - 소비자는 `<state-root>/v1/<dataset>/<inference_mode>/`의 단일 작성자 잠금 아래 상태 레코드를 원자적으로 교체한다. `pending`은 Silver의 게시 상태이며 소비자는 `in_progress`, `embedded`, `retryable_error`, `permanent_error`를 기록한다. 중단된 프로세스의 잠금은 운영체제가 해제한다. 다음 실행은 남아 있는 `in_progress`를 같은 키로 재시도한다.
 - `embedded` 레코드는 상태와 벡터를 한 파일로 교체해 게시한다. 전송 결과가 유실되면 모델 계산이 다시 실행될 수 있다. 동일 모델·문서 리비전에 대한 논리적 결과는 키별 한 파일에 있으며 이미 완료된 항목은 다시 호출하지 않는다. 상태 저장과 기본 정제는 별도 잡이다. Spark Driver에서 준비된 배치를 전송한다.
+
+### 승인된 실제 입력
+
+기존 Mock 봉투와 인증 계약을 유지한다. 실제 입력은 고정 CUDA 모델과 세 가지 별도 용도 자격 증명을 사용한다. 각 용도는 GPU 서버에서 해당 플래그가 켜지고 기본 토큰 및 다른 용도의 토큰과 다른 값이 설정된 경우에만 활성화된다.
+
+| 용도 | `source` | Item의 본문 필드 | GPU 활성화 · 자격 증명 |
+| --- | --- | --- | --- |
+| 정책뉴스 문서 | `policy-news` | `title` | `NABI_AI_ENABLE_REAL_PREVIEW=1`, `NABI_AI_REAL_PREVIEW_TOKEN` |
+| 공식 산업 프로파일 | `bok-2020-product-profile` | `description` | `NABI_AI_ENABLE_REAL_PROFILE=1`, `NABI_AI_REAL_PROFILE_TOKEN` |
+| 검색 질의 | `query` | `query` | `NABI_AI_ENABLE_REAL_QUERY=1`, `NABI_AI_REAL_QUERY_TOKEN` |
+
+세 용도는 `dataset=real`과 64자리 소문자 해시 문서·리비전 ID를 사용한다. 질의는 한 번에 한 건이며 요청별 식별자를 사용한다. 프로파일 ID는 공식 코드에서, 리비전은 입력 텍스트와 근거에서 계산한다. 실제 AI를 호출하는 소비자가 승인된 입력·현재 권리를 먼저 확인하고 반환된 모델 공간·벡터를 검증한다. 벡터 저장은 별도 허용을 요구한다. [실제 파이프라인](../../docs/REAL_PIPELINE_OPERATIONS.md#권리와-gpu-요청)

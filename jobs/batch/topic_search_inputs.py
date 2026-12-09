@@ -4,12 +4,13 @@ import json
 import os
 from collections import defaultdict
 from contextlib import ExitStack, contextmanager
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 
 from analysis.event_catalog import atomic_json
 from analysis.events import digest
+from analysis.real_preview import topic_source, validate_topic_space
 from analysis.search_contract import checksum, fsync_directory
 from analysis.source_rights import RightsSnapshot, RightsStore, unique_fields
 from analysis.topic_catalog import TopicCatalog
@@ -106,24 +107,34 @@ class Scope:
     def namespace(self) -> str:
         return "active" if self.active else self.mode
 
+    def validate_parent(self, parent: dict) -> None:
+        space = self.inputs.source.space
+        validate_topic_space(space)
+        if (parent["dataset"] != space.dataset or parent["input_capture"]["embedding_space"] != asdict(space)
+                or self.inputs.catalog.space != space
+                or tuple(self.parent_dir.parts[-4:]) != ("v1", space.dataset, self.namespace, parent["settings_id"])):
+            raise ValueError("G01 dataset, embedding space or profile path differs from the Topic input scope")
+
     def parent(self) -> dict:
         check_local(self.parent_dir)
         check_local(self.parent_dir / "generations")
         manifest = gold.read_generation(self.parent_dir, self.parent_generation)
         parent = manifest["identity"]
         expected = generation_identity(parent["input_capture"], self.mode, self.active)
-        if (self.mode not in ("pit", "backfill") or parent != expected
-                or self.parent_dir.name != parent["settings_id"] or self.parent_dir.parent.name != self.namespace):
+        if self.mode not in ("pit", "backfill") or parent != expected:
             raise ValueError("Topic search and G01 identity or mode differ")
+        self.validate_parent(parent)
         return parent
 
     def output_profile(self, root: Path, parent: dict) -> Path:
+        self.validate_parent(parent)
         profile = root / "v1" / parent["dataset"] / self.namespace / digest([parent["settings_id"], PROFILE_ID])
         for path in (profile, *profile.parents[:4]):
             check_local(path)
         return profile
 
     def bindings(self, parent: dict, capture: dict) -> dict:
+        self.validate_parent(parent)
         snapshot = parent["input_capture"]
         verify_profile_record(capture, pit_at=instant(snapshot["input_as_of"]) if self.mode == "pit" else None)
         fields = ("silver_snapshot", "coverage_snapshot", "rights_generation", "topic_input_generation",
@@ -144,7 +155,10 @@ class Scope:
                 fcntl.flock(handle.fileno(), fcntl.LOCK_SH | fcntl.LOCK_NB)
                 if gold.pointer(self.parent_dir)[0] != self.parent_generation:
                     raise ValueError("Active G01 changed")
-            locks.enter_context(current_rights(self.inputs, parent, exact_head=require_head))
+            if self.inputs.source.space.dataset == "real":
+                locks.enter_context(current_rights(self.inputs, parent, exact_head=require_head, serving_read=True))
+            else:
+                locks.enter_context(current_rights(self.inputs, parent, exact_head=require_head))
             catalog = self.inputs.catalog
             current_catalog = catalog.pointers().get("current")
             check_local(catalog.path(current_catalog))
@@ -152,13 +166,18 @@ class Scope:
             yield self.inputs.source.rights.load()
 
     def pinned(self, parent: dict):
+        self.validate_parent(parent)
         snapshot = parent["input_capture"]
         for path in (self.inputs.silver, self.inputs.source.root, self.inputs.catalog.root,
                      self.inputs.source.root / "generations", self.inputs.catalog.root / "generations",
                      self.inputs.source.root / "generations" / snapshot["topic_input_generation"],
                      self.inputs.catalog.path(snapshot["topic_catalog_generation"])):
             check_local(path)
-        return pinned_inputs(self.inputs, snapshot)
+        batches, members, catalog = pinned_inputs(self.inputs, snapshot)
+        dataset = parent["dataset"]
+        if any((row["dataset"], row["source"]) != (dataset, topic_source(dataset)) for row in members):
+            raise ValueError("Pinned Topic Input members differ from the G01 dataset or source")
+        return batches, members, catalog
 
 
 def check_local(path: Path) -> None:

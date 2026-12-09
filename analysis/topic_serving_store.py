@@ -14,7 +14,8 @@ from time import perf_counter
 from uuid import uuid4
 
 from analysis.event_catalog import atomic_json, stage_json
-from analysis.events import canonical, digest, utc
+from analysis.events import EmbeddingSpace, canonical, digest, utc
+from analysis.real_preview import validate_topic_space
 from analysis.search_contract import HASH, checksum, fsync_directory, private_publication_stage
 from analysis.source_rights import unique_fields
 from jobs.batch.topic_gold_publication import KEYS as GOLD_KEYS, private_directory
@@ -91,6 +92,22 @@ def tables_for(features: dict) -> set[str]:
 
 def as_of(parent: dict) -> tuple[str, str]:
     return utc(parent["analysis_as_of"]), utc(parent["input_as_of"])
+
+
+def validate_parent(root: Path, parent: dict) -> None:
+    if (not hash_id(parent["topic_gold_generation"]) or not hash_id(parent["g01_settings_id"])
+            or parent["dataset"] not in ("mock", "real") or parent["namespace"] not in ("active", "pit", "backfill")
+            or parent["analysis_mode"] not in ("pit", "backfill")
+            or parent["namespace"] != "active" and parent["namespace"] != parent["analysis_mode"]):
+        raise ValueError("Invalid Topic Serving parent")
+    if parent["dataset"] == "real":
+        space = EmbeddingSpace(**parent["embedding_space"])
+        if (space.dataset != "real" or tuple(root.parts[-4:]) != (
+                "v1", "real", parent["namespace"], parent["g01_settings_id"],
+        )):
+            raise ValueError("Invalid real Topic Serving dataset or profile path")
+        validate_topic_space(space)
+    as_of(parent)
 
 
 def table_key(name: str, row: dict) -> tuple[str | None, ...]:
@@ -189,13 +206,7 @@ def read_manifest(root: Path, generation: str, publication: str | None = None) -
     identity = manifest["identity"]
     if set(identity) != {"parent", "features", "tables"} or not isinstance(identity["parent"], dict):
         raise ValueError("Invalid Topic Serving identity")
-    parent = identity["parent"]
-    if (not hash_id(parent["topic_gold_generation"]) or not hash_id(parent["g01_settings_id"])
-            or parent["dataset"] != "mock" or parent["namespace"] not in ("active", "pit", "backfill")
-            or parent["analysis_mode"] not in ("pit", "backfill")
-            or parent["namespace"] != "active" and parent["namespace"] != parent["analysis_mode"]):
-        raise ValueError("Invalid Topic Serving parent")
-    as_of(parent)
+    validate_parent(root, identity["parent"])
     tables = identity["tables"]
     if not isinstance(tables, dict) or set(tables) != tables_for(identity["features"]):
         raise ValueError("Invalid Topic Serving manifest tables")
@@ -327,6 +338,7 @@ def sync_reused_publication(folder: Path, names: Iterable[str]) -> None:
 
 def publish(root: Path, parent: dict, features: dict, write,
             guard: Callable[[dict], AbstractContextManager[Callable[[], None] | None]]) -> dict:
+    validate_parent(root, parent)
     names = tables_for(features)
     private_directory(root)
     publications = root / "publications"

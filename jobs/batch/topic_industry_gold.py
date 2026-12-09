@@ -3,7 +3,7 @@ import argparse
 import fcntl
 import json
 import time
-from contextlib import ExitStack, contextmanager
+from contextlib import ExitStack, contextmanager, nullcontext
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -14,23 +14,22 @@ from analysis.event_catalog import atomic_json
 from analysis.events import EmbeddingSpace, digest, utc
 from analysis.industry import TradeTable, load_trade_table
 from analysis.industry_mapping import CLASSIFICATION, table_evidence
+from analysis.real_preview import topic_source, validate_topic_space
 from analysis.search_contract import HASH, fsync_directory
 from analysis.source_rights import RightsSnapshot, RightsStore
 from analysis.topic_catalog import TopicCatalog
 from analysis.topic_industry_mapping import ALGORITHM, IndustrySettings, ProfileSet, load_profile_set
+from analysis.topic_industry_rights import APPROVED_BOK_SHA256, require_profile_rights
 from analysis.topics import TopicDocument, load_policy
 from jobs.batch import topic_gold_publication as upstream
 from jobs.batch import topic_industry_publication as publication
-from jobs.batch.topic_gold import generation_identity
-from jobs.batch.topic_gold_inputs import Inputs, current_rights, instant, json_file, pinned_inputs
+from jobs.batch.topic_gold_inputs import Inputs, collection_paths, current_rights, generation_identity, instant, json_file, pinned_inputs
 from jobs.batch.topic_industry_mapping import KEYS, build_outputs
 from jobs.batch.topic_industry_publication import generation_identity_for, industry_scope, output_profile, verify_availability
 from jobs.batch.topic_input import TopicInputs, decisions
 from jobs.batch.topic_trends import REVISION_KEY, duplicate_keys
 from jobs.batch.trends import read_current_documents
 from jobs.streaming.topic_assignment import load_space, require_separate
-
-APPROVED_BOK_SHA256 = "52ead6419ade844a6db720885bf8ef9e8212f73b3459f9cb6174879a1c2b3858"
 
 TABLE_COLUMNS = {
     "topic_industry_status": (
@@ -59,6 +58,7 @@ class Assets:
     settings: IndustrySettings
 
     def reference(self) -> dict:
+        verification = self.profiles.verification
         return {
             "algorithm": ALGORITHM, "settings": asdict(self.settings), "classification": CLASSIFICATION,
             "table": table_evidence(self.table),
@@ -67,6 +67,7 @@ class Assets:
                 "generation_method": self.profiles.generation_method,
                 "official_product_count": len(self.table.products), "profile_count": len(self.profiles.profiles),
                 "description_refs": {code: profile.description_ref for code, profile in self.profiles.profiles.items()},
+                **({"verification": verification} if verification is not None else {}),
             },
         }
 
@@ -78,13 +79,20 @@ def load_assets(workbook: Path, profiles: Path, settings: Path, space: Embedding
     return Assets(table, load_profile_set(profiles.read_bytes(), table, space), IndustrySettings(**json_file(settings)))
 
 
-def capture_assets(root: Path, assets: Assets, space: EmbeddingSpace) -> Path:
-    record = {"schema_version": 1, "available_at": utc(datetime.now(UTC).isoformat()),
-              "space": asdict(space), "industry_inputs": assets.reference()}
-    upstream.private_directory(root)
-    path = root / f"{digest(record)}.json"
-    atomic_json(path, record)
-    fsync_directory(root)
+def capture_assets(root: Path, assets: Assets, space: EmbeddingSpace, rights: RightsStore | None = None) -> Path:
+    validate_topic_space(space)
+    if space.dataset == "real" and rights is None:
+        raise PermissionError("An approved industry profile rights store is required")
+    with rights.locked(read_only=True) if rights is not None else nullcontext():
+        now = datetime.now(UTC)
+        record = {"schema_version": 1, "available_at": utc(now.isoformat()),
+                  "space": asdict(space), "industry_inputs": assets.reference()}
+        if space.dataset == "real":
+            require_profile_rights(record["industry_inputs"], rights.load(), record["available_at"], now)
+        upstream.private_directory(root)
+        path = root / f"{digest(record)}.json"
+        atomic_json(path, record)
+        fsync_directory(root)
     return path
 
 
@@ -102,8 +110,11 @@ def read_asset_capture(path: Path, assets: Assets, space: EmbeddingSpace) -> dic
 def read_parent(directory: Path, generation: str, mode: str, active: bool) -> dict:
     parent = upstream.read_generation(directory, generation)["identity"]
     namespace = "active" if active else mode
-    expected = ("v1", "mock", namespace, parent["settings_id"])
+    space = EmbeddingSpace(**parent["input_capture"]["embedding_space"])
+    validate_topic_space(space)
+    expected = ("v1", space.dataset, namespace, parent["settings_id"])
     if (tuple(directory.parts[-4:]) != expected
+            or parent["dataset"] != space.dataset
             or parent != generation_identity(parent["input_capture"], mode, active)):
         raise ValueError("Topic Gold generation, profile or mode mismatch")
     return parent
@@ -127,7 +138,12 @@ def guard_generation(
             fcntl.flock(handle.fileno(), fcntl.LOCK_SH | fcntl.LOCK_NB)
             if upstream.pointer(parent_dir)[0] != parent_generation:
                 raise ValueError("Active G01 generation changed before Topic industry publication or reading")
-        locks.enter_context(current_rights(inputs, parent, exact_head=active))
+        if inputs.source.space.dataset == "real":
+            locks.enter_context(current_rights(inputs, parent, exact_head=active, serving_read=True))
+            require_profile_rights(capture["industry_inputs"], inputs.source.rights.load(), capture["available_at"],
+                                   datetime.now(UTC))
+        else:
+            locks.enter_context(current_rights(inputs, parent, exact_head=active))
         yield
 
 
@@ -203,14 +219,14 @@ def validate_links(tables: dict[str, DataFrame], table: TradeTable) -> None:
 
 def write_output(
     spark: SparkSession, frames: dict[str, DataFrame], stage: Path, generation: str, parent_generation: str,
-    trade_table: TradeTable,
+    trade_table: TradeTable, dataset: str = "mock",
 ) -> dict:
     written, metadata = {}, {}
     for table, frame in frames.items():
         started = time.monotonic()
         schema = spark.createDataFrame([], "topic_id string, " + TABLE_COLUMNS[table] + ", " + COMMON_COLUMNS).schema
         output = frame.withColumns({
-            "schema_version": F.lit(1), "dataset": F.lit("mock"), "generation_id": F.lit(generation),
+            "schema_version": F.lit(1), "dataset": F.lit(dataset), "generation_id": F.lit(generation),
             "topic_gold_generation": F.lit(parent_generation),
         }).select(*schema.fieldNames())
         path = str(stage / table)
@@ -258,13 +274,15 @@ def run(
 
     def write(stage, generation):
         pinned_topics = spark.read.parquet(str(parent_dir / "generations" / parent_generation / "topics"))
+        dataset = identity["dataset"]
         latest = cache(read_current_documents(spark, inputs.silver, batches=batches,
                                                observed_through=instant(snapshot["silver_as_of"]))
-                       .where("is_mock").withColumn("dataset", F.lit("mock")).select(*REVISION_KEY))
+                       .where((F.col("is_mock") == (dataset == "mock")) & (F.col("source") == topic_source(dataset)))
+                       .withColumn("dataset", F.lit(dataset)).select(*REVISION_KEY))
         vectors = cache(spark.read.schema("embedding_key string, vector array<double>").json(str(vectors_path)))
         frames = build_outputs(pinned_topics, latest, vectors, catalog, members, parent_generation,
-                               assets.table, assets.profiles, assets.settings, cache=cache, explain=explain)
-        metadata = write_output(spark, frames, stage, generation, parent_generation, assets.table)
+                               assets.table, assets.profiles, assets.settings, dataset=dataset, cache=cache, explain=explain)
+        metadata = write_output(spark, frames, stage, generation, parent_generation, assets.table, dataset)
         metrics = frames["topic_industry_paths"].groupBy("hop_count").count().collect()
         print(json.dumps({"event": "topic_industry_graph", "hop_rows": {str(row.hop_count): row["count"] for row in metrics},
                           "edges_before_distinct": sum(row.hop_count * row["count"] for row in metrics),
@@ -328,6 +346,7 @@ def main() -> None:
             command.add_argument(f"--{option}", required=True, type=Path)
         if name == "capture":
             command.add_argument("--capture-root", required=True, type=Path)
+            command.add_argument("--rights", type=Path, help="Rights v1 store for approved real profile inputs")
             continue
         for option in ("silver-root", "collection-root", "input-root", "catalog", "rights", "policy",
                        "topic-gold-profile", "output-root"):
@@ -347,17 +366,21 @@ def main() -> None:
     space = load_space(args.space)
     assets = load_assets(args.workbook, args.profiles, args.settings, space)
     if args.command == "capture":
-        require_separate(args.capture_root, args.workbook, args.profiles, args.settings, args.space)
-        path = capture_assets(args.capture_root, assets, space)
+        protected = [args.workbook, args.profiles, args.settings, args.space]
+        if args.rights is not None:
+            protected.append(args.rights)
+        require_separate(args.capture_root, *protected)
+        path = capture_assets(args.capture_root, assets, space, RightsStore(args.rights) if args.rights else None)
         print(json.dumps({"capture": str(path), "capture_sha256": path.stem}))
         return
 
-    inputs = Inputs(args.silver_root.resolve() / "v1" / "mock", args.collection_root.resolve(),
+    inputs = Inputs(args.silver_root.resolve() / "v1" / space.dataset, args.collection_root.resolve(),
                     TopicInputs(args.input_root, RightsStore(args.rights), space),
                     TopicCatalog(args.catalog, space, load_policy(args.policy)))
     capture_path = args.capture if args.capture is not None else args.capture_root
     try:
-        require_separate(args.output_root, inputs.silver, inputs.collections, inputs.source.root, inputs.catalog.root,
+        require_separate(args.output_root, inputs.silver, *collection_paths(inputs.collections, space.dataset),
+                         inputs.source.root, inputs.catalog.root,
                          args.rights, capture_path, args.topic_gold_profile, args.workbook, args.profiles)
         parent_dir = args.topic_gold_profile.resolve()
     except (*publication.INVALID, RuntimeError) as error:

@@ -10,6 +10,7 @@ from pathlib import Path
 
 from analysis.event_catalog import atomic_json
 from analysis.events import EmbeddingSpace, digest
+from analysis.real_preview import validate_topic_space
 from analysis.search_contract import HASH, fsync_directory, read_topic_pointer
 from analysis.source_rights import RightsSnapshot
 from analysis.topic_inputs import TopicInput
@@ -18,10 +19,9 @@ from analysis.topics import ALGORITHM, TopicPolicy, supports
 
 class TopicCatalog:
     def __init__(self, root: Path, space: EmbeddingSpace, policy: TopicPolicy) -> None:
-        if space.dataset != "mock":
-            raise ValueError("The Topic catalog currently accepts only synthetic data")
+        validate_topic_space(space)
         self.space, self.policy = space, policy
-        self.root = root / "v1" / "mock" / digest([asdict(space), policy.key])
+        self.root = root / "v1" / space.dataset / digest([asdict(space), policy.key])
         self.pointer = self.root / "current.json"
 
     def path(self, generation: str) -> Path:
@@ -40,7 +40,8 @@ class TopicCatalog:
         return data
 
     def visible(self, data: dict, view: TopicInput, rights: RightsSnapshot) -> bool:
-        if data["rights_generation"] != view.rights_generation or rights.generation != view.rights_generation:
+        if (data["rights_generation"] != view.rights_generation or rights.generation != view.rights_generation
+                or any(doc.space != self.space for doc in view.documents.values())):
             return False
         now = datetime.now(UTC)
         if any(not supports(row["document"], view.documents) for row in (*data["members"], *data["pending"])):
@@ -52,7 +53,7 @@ class TopicCatalog:
                 ref = topic["representative"]
                 if not supports(ref, view.documents):
                     return False
-                if rights.decide("mock", ref["source"], ref["doc_id"], ref["revision_id"], "display_evidence",
+                if rights.decide(self.space.dataset, ref["source"], ref["doc_id"], ref["revision_id"], "display_evidence",
                                  ("title",), at=now).status != "allowed":
                     return False
         return True

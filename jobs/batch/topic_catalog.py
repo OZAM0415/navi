@@ -63,7 +63,7 @@ def event_snapshot(path: Path | None, catalog: TopicCatalog) -> tuple[str | None
     data = json.loads(path.read_bytes())
     if (path.stem != digest(data) or data["space"] != asdict(catalog.space)
             or data["schema_version"] != 1 or data["algorithm_version"] != EVENT_ALGORITHM):
-        raise ValueError("Expected immutable Event v1 in the same synthetic embedding space")
+        raise ValueError("Expected immutable Event v1 in the same embedding space")
     return path.stem, tuple(data["events"])
 
 
@@ -90,6 +90,8 @@ def run_batch(
 ) -> dict:
     if not nonempty(unit):
         raise ValueError("Expected a deterministic Batch unit key")
+    if source.space != catalog.space:
+        raise ValueError("Topic Input and Catalog must use the same embedding space")
     corroboration = sorted(corroboration or [], key=canonical)
     started = time.monotonic()
     with catalog.batch_writer():
@@ -106,7 +108,7 @@ def run_batch(
                     raise ValueError("Previously completed catalog no longer meets current rights")
                 return {"generation": head, "reused": True, **old["metrics"]}
             now = datetime.now(UTC)
-            presentation = evidence_for(corroboration, view.documents, rights, now)
+            presentation = evidence_for(corroboration, view.documents, rights, now, dataset=catalog.space.dataset)
             historical = historical_vectors(source, old.get("input_generation"), rights, now)
             stream = streaming_decisions(evidence, view, catalog, head)
         cohort = discovery_keys(spark, source, view, catalog.policy.pending_days) if spark is not None else None
@@ -136,8 +138,9 @@ def main() -> None:
     corroboration = None
     if args.corroboration:
         raw = json.loads(args.corroboration.read_bytes())
-        if raw.get("schema_version") != 1 or raw.get("dataset") != "mock" or not isinstance(raw.get("documents"), list):
-            parser.error("Expected v1 synthetic corroboration")
+        if (raw.get("schema_version") != 1 or raw.get("dataset") != space.dataset
+                or not isinstance(raw.get("documents"), list)):
+            parser.error("Expected v1 corroboration for the selected dataset")
         corroboration = raw["documents"]
 
     from pyspark.sql import SparkSession

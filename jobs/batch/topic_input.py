@@ -1,4 +1,4 @@
-"""Build a committed Topic input generation from isolated synthetic Silver and embedding state."""
+"""Build a committed Topic input generation for a single Silver and embedding dataset."""
 
 import argparse
 import fcntl
@@ -11,9 +11,10 @@ from dataclasses import asdict
 from datetime import UTC, datetime
 from pathlib import Path
 
-from ai.contract import DIMENSION, vector_norm
+from ai.contract import DIMENSION, ContractError, embedding_key, model_for, validate_silver_ids, vector_norm
 from analysis.event_catalog import atomic_json
 from analysis.events import EmbeddingSpace, canonical, digest, utc
+from analysis.real_preview import topic_source, validate_topic_space
 from analysis.search_contract import HASH, checksum, fsync_directory, private_publication_stage, read_topic_pointer
 from analysis.source_rights import RightsSnapshot, RightsStore, nonempty, unique_fields
 
@@ -39,18 +40,33 @@ def decisions(snapshot: RightsSnapshot, member: dict, at: datetime) -> dict | No
     return json.loads(canonical(result))
 
 
+def valid_real_embedding_key(row: dict) -> bool:
+    doc_id, revision_id = row["doc_id"], row["revision_id"]
+    try:
+        validate_silver_ids(doc_id, revision_id)
+    except ContractError:
+        return False
+    return row["embedding_key"] == embedding_key(model_for("cuda"), "real", doc_id, revision_id)
+
+
 def eligible_members(
     rows: Iterable[dict], space: EmbeddingSpace, snapshot: RightsSnapshot, at: datetime,
 ) -> tuple[list[dict], list[dict]]:
     """Accept completed rows for a single, already-selected current Silver revision per document."""
+    validate_topic_space(space)
+    source = topic_source(space.dataset)
+    is_mock = space.dataset == "mock"
+    identity = asdict(space)
     members, vectors = {}, {}
     for row in rows:
-        if (row.get("source") != "mock" or row.get("is_mock") is not True or row.get("status") != "embedded"
-                or any(row.get(key) != val for key, val in asdict(space).items())):
+        if (row.get("source") != source or row.get("is_mock") is not is_mock or row.get("status") != "embedded"
+                or any(row.get(key) != val for key, val in identity.items())):
             continue
         if not all(nonempty(row.get(key)) for key in (*DOCUMENT_FIELDS, "observed_at", "embedding_key")):
             continue
         if not HASH.fullmatch(row["embedding_key"]) or not HASH.fullmatch(row["bronze_sha256"]):
+            continue
+        if not is_mock and (row.get("embedding_source") != source or not valid_real_embedding_key(row)):
             continue
         member = {key: row[key] for key in DOCUMENT_FIELDS}
         member.update(dataset=space.dataset, observed_at=utc(row["observed_at"]), embedding_key=row["embedding_key"])
@@ -124,7 +140,8 @@ def changes(
             kind = "revision_replaced"
         else:
             kind = "updated"
-        change = {"dataset": "mock", "source": source, "doc_id": doc_id, "kind": kind,
+        current = after if after is not None else before
+        change = {"dataset": current["dataset"], "source": source, "doc_id": doc_id, "kind": kind,
                   "previous_revision_id": before["revision_id"] if before else None,
                   "revision_id": after["revision_id"] if after else None}
         if kind == "removed":
@@ -138,10 +155,12 @@ def changes(
 
 class TopicInputs:
     def __init__(self, root: Path, rights: RightsStore, space: EmbeddingSpace) -> None:
-        if space.dataset != "mock" or space.dimension != DIMENSION:
-            raise ValueError("Topic inputs require the synthetic 1,024-dimensional space")
+        validate_topic_space(space)
+        if space.dimension != DIMENSION:
+            raise ValueError("Topic inputs require a 1,024-dimensional space")
         self.rights, self.space = rights, space
-        self.root = root / "v1" / "mock" / digest(asdict(space))
+        self.source = topic_source(space.dataset)
+        self.root = root / "v1" / space.dataset / digest(asdict(space))
         self.pointer = self.root / "current.json"
 
     def _pointer(self) -> dict:
@@ -203,8 +222,11 @@ class TopicInputs:
             raise ValueError("Topic input rights generation changed")
         now = datetime.now(UTC)
         for row in members:
+            if (row["dataset"] != self.space.dataset or row["source"] != self.source
+                    or (self.space.dataset == "real" and not valid_real_embedding_key(row))):
+                raise ValueError("Topic input member does not match its dataset and embedding space")
             allowed = decisions(current, row, now)
-            if row["dataset"] != "mock" or row["source"] != "mock" or allowed is None or allowed != row["decisions"]:
+            if allowed is None or allowed != row["decisions"]:
                 raise ValueError("Topic input rights no longer permit publication")
 
     def read_current(self) -> dict | None:
@@ -292,18 +314,28 @@ def spark_rows(spark, batches: list[Path], silver: Path, state: Path, space: Emb
     from jobs.batch.search_snapshot import COMPLETED, KEYS
     from jobs.streaming.bronze_to_silver import read_current_documents
 
+    source = topic_source(space.dataset)
+    is_mock = space.dataset == "mock"
     documents = read_current_documents(spark, silver, batches=batches, observed_through=datetime.fromisoformat(cutoff))
-    documents = (documents.where("is_mock AND source = 'mock'").select(
+    documents = (documents.where((F.col("is_mock") == F.lit(is_mock)) & (F.col("source") == F.lit(source))).select(
         *DOCUMENT_FIELDS, "is_mock", F.date_format("last_observed_at", "yyyy-MM-dd'T'HH:mm:ss.SSSSSSXXX").alias("observed_at"),
     ))
-    paths = sorted(str(path) for path in (state / "v1" / "mock" / space.inference_mode).glob("*/*.json"))
+    paths = sorted(str(path) for path in (state / "v1" / space.dataset / space.inference_mode).glob("*/*.json"))
     if not paths:
         return []
-    completed = spark.read.schema(COMPLETED + ", embedding_key STRING").option("mode", "FAILFAST").json(paths)
+    schema = COMPLETED + ", embedding_key STRING"
+    if not is_mock:
+        schema += ", source STRING"
+    completed = spark.read.schema(schema).option("mode", "FAILFAST").json(paths)
     allowed_space = F.lit(True)
     for field, value in asdict(space).items():
         allowed_space &= F.col(field) == F.lit(value)
-    rows = (documents.join(completed.where(allowed_space & (F.col("status") == "embedded")), KEYS)
+    if not is_mock:
+        allowed_space &= F.col("source") == F.lit(source)
+    completed = completed.where(allowed_space & (F.col("status") == "embedded"))
+    if not is_mock:
+        completed = completed.withColumnRenamed("source", "embedding_source")
+    rows = (documents.join(completed, KEYS)
             .distinct().limit(maximum + 1).collect())
     if len(rows) > maximum:
         raise ValueError("Topic input exceeds the verification row limit; no partial snapshot is published")
@@ -334,7 +366,7 @@ def main() -> None:
     snapshot = rights.load()
     started = datetime.now(UTC)
     cutoff = utc(args.as_of)
-    silver = args.silver_root.resolve() / "v1" / "mock"
+    silver = args.silver_root.resolve() / "v1" / space.dataset
     batches, reference = select_silver(silver, cutoff)
     spark = SparkSession.builder.appName("nabi-topic-input").getOrCreate()
     spark.conf.set("spark.sql.session.timeZone", "UTC")
