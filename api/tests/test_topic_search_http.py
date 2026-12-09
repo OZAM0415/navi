@@ -238,6 +238,9 @@ def test_event_and_topic_share_four_slots_and_release_after_failure(tmp_path, se
                         503, {"error": {"code": "search_busy"}},
                     )
                     assert search(base) == (503, {"error": {"code": "search_busy"}})
+                    assert search(base, serving_generation="f" * 64) == (
+                        409, {"error": {"code": "topic_snapshot_changed"}},
+                    )
                     assert request(base, "/api/v1/events")[0] == request(base, TOPICS)[0] == 200
                 finally:
                     gate.set()

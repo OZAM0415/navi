@@ -10,10 +10,10 @@ from threading import BoundedSemaphore
 from typing import Annotated, Literal
 from urllib.parse import urlsplit
 
-from fastapi import Depends, FastAPI, HTTPException, Query, Response
+from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response
 from fastapi.exceptions import RequestValidationError, ResponseValidationError
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, PlainTextResponse
 from pydantic import AwareDatetime
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
@@ -23,7 +23,7 @@ from api import schemas as s
 from api import service
 from api.repository import ReadState, Repository
 from api.topic_profile import TopicProfile
-from api.topic_routes import TOPIC_SEARCH_PATH, TopicNoStore, topic_router
+from api.topic_routes import TOPIC_SEARCH_PATH, TopicNoStore, is_topic_path, topic_router
 from api.topic_serving import TopicServingRepository
 
 PREFIX = "/api/v1"
@@ -148,6 +148,13 @@ def create_app(settings: Settings | None = None, *, topic_repository: TopicServi
     async def invalid_response(_request, _error):
         LOG.error("backend_response_validation_failed")
         return JSONResponse({"error": {"code": "response_validation_failed"}}, status_code=500)
+
+    @app.exception_handler(500)
+    async def unexpected_error(request: Request, _error: Exception):
+        if is_topic_path(request.scope["path"]):
+            return JSONResponse({"error": {"code": "internal_error"}}, status_code=500,
+                                headers={"Cache-Control": "no-store"})
+        return PlainTextResponse("Internal Server Error", status_code=500)
 
     @app.exception_handler(StarletteHTTPException)
     async def http_error(_request, error):

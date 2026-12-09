@@ -882,3 +882,18 @@ Mac 집중 회귀 83개가 통과했다. 기존 Event HTTP 18개와 전체 Event
 기준 `0385a15`에 기존 Event의 임베딩 생성 부분을 `embed_query()`로 분리하고, 고정 S01 뷰의 모델·revision·전처리·차원과 F01을 연결했다. 두 검색 경로는 앱의 4개 슬롯을 공유하며 배송 오류 뒤에도 슬롯을 회수한다. 검색 본문 한도는 두 경로에서 같은 미들웨어가 집행한다. 문서 출처·Topic 소속 교집합을 F01에서 Top-K 이전에 적용하며 점수·순위·동점과 정확한 리비전을 유지한다. [검색 계약](../contracts/api/topic_v1.md#텍스트-의미-검색)
 
 Mock AI와 합성 FAISS로 신규 19개와 기존 Event HTTP 18개가 통과했다. 실제 HTTP에서 32 KiB·문자·토큰·Top-K 상한, 공간 불일치와 Mock 오류·타임아웃, 양쪽 경로의 슬롯 포화와 회수, 일반 조회의 독립성, 검색 중 현재 적격성 변화를 확인했다. 기존 P0 판정을 유지한다. 로컬 커밋 메시지는 `feat(api): search topics through pinned FAISS data`다.
+
+## A01d · Topic HTTP 합성 수용 후보
+
+`feat/topic-api` 기준은 `f7f1596`이다. A01-D01~D05의 7개 경로와 [ADR 0010](adr/0010-topic-http-api.md)을 대조했다. 최종 통합에서 검색 슬롯 포화가 기대 참조의 409를 가리던 사례와 예기치 않은 500에 캐시 금지가 없던 사례를 각각 재현하고 수정했다. 정상적인 검색과 오래된 참조의 우선순위, 기존 Event 경로와 이전 오류 형식을 유지했다. [HTTP 계약](../contracts/api/topic_v1.md)
+
+| 검증 | 결과 |
+| --- | --- |
+| Mac ARM64 전체 회귀 | Collector·Spark·S01 305개, Backend·FAISS 150개, AI 25개로 Python 480개 통과. Backend에 A01 신규 72개와 기존 Event HTTP 18개 포함. Vue 9개 통과. 실패와 skip 0개. 기존 PySpark UDF와 OpenTelemetry 경고 각 1개. |
+| Mac·Linux ARM64 루프백 | 게시된 활성 S01과 기존 Event 합성 Fixture, 로컬 Mock AI에서 Topic 7개 및 기존 Event 목록·검색 통과. F01 순위·점수와 exact 리비전 일치. 합본 OpenAPI 19경로와 기존 Event 투영 동등성 확인. |
+| Linux Backend 권한 | 기존 이미지의 런타임과 읽기 전용 소스·합성 마운트로 UID/GID 10001, PySpark 비의존성, 기존 Silver 절대 경로, 격리된 내부 루프백을 확인했다. v2 복구 및 정확 참조는 별도의 합성 HTTP 회귀에서 통과했다. |
+| 공개 artifacts | [합본 OpenAPI](../contracts/api/openapi.topic.v1.json), [HTTP 예제 14개](../contracts/api/topic_examples/http.json), README와 A02 전달을 갱신했다. Vue가 사용하는 Event 스냅샷은 그대로다. |
+| 비용 | 소형 합성 40회 순차 측정의 목록 웜 p50은 Mac 33.791 ms, Linux 88.723 ms. 문서 검색 82.639/181.895 ms, 제한된 산업 그래프 192.695/441.630 ms. 첫 HTTP, 권리·체크섬, Mock 임베딩, FAISS, JSON 인코딩을 [실행 기록](TOPIC_API.md#성능)에 분리했다. |
+| 수용 범위 | 승인된 A01 합성 수용 기준을 충족했다. 운영 AMD64, 실제 데이터와 AI, 완전 무캐시 이미지, 대규모 보관과 장시간 동시 부하는 미검증이다. 기존 P0 판정을 유지한다. |
+
+로컬 커밋 메시지는 `test(api): verify topic HTTP integration`이다. A02와 `main` 통합은 각각 별도 승인 범위다. [재현 및 A02 전달](TOPIC_API.md)

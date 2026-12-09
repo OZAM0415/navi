@@ -262,9 +262,9 @@ Complete-link는 미할당 Pending을 대상으로 신규 Topic을 찾습니다.
 | FAISS IndexFlatIP · Topic | 고정 Catalog의 적격 Centroid, 질의 벡터 → 관련 Topic ID와 상위 K 점수 | 전체 Topic의 대표 방향을 비교합니다. 1,024차원 단위 벡터의 내적을 정확 검색의 기준으로 사용합니다. |
 | FAISS IndexFlatIP · 문서 | 고정 Topic Input의 적격 최신 리비전과 질의 벡터 → 문서·리비전별 상위 K 점수 | 미할당 문서도 검색합니다. 출처·Topic 소속 필터를 순위 계산 전에 적용하고 다대다 소속은 별도 연결로 관리합니다. 기존 Event·문서 검색도 독립 경로에서 같은 정확 검색을 사용합니다. |
 | S01 Topic Serving | 고정 G01과 적격 I01·F01 → 검증된 JSONL 읽기 모델과 기능별 상태 | 같은 G01의 결과만 연결합니다. 산업·검색 각각의 검증에 실패해도 적격 코어는 조회할 수 있습니다. |
-| FastAPI · Vue | 현재 Event Serving 스냅샷 → API 응답과 화면 | 현재 화면 제공 범위는 Event MVP입니다. Topic HTTP 및 화면은 A01·A02입니다. |
+| FastAPI · Vue | Event Serving과 활성 합성 Topic Serving → API 응답 | Event MVP 화면을 제공합니다. A01은 Topic 조회 API를 제공하며 Topic 화면은 A02 범위입니다. |
 
-**구현과 검증 범위.** Topic Input·Catalog, G01 Topic Gold, I01 Topic Industry Gold, F01 Topic 검색과 S01 Topic Serving까지 합성 종단간 검증을 완료했습니다. I01은 실측 한국은행 거래표와 합성 Topic·산업 프로파일을 사용합니다. Topic 검색 API(A01)와 Vue 전환(A02)은 후속 개발입니다. 실제 산업 매핑·검색 품질과 AMD64 운영 수용은 별도입니다.
+**구현과 검증 범위.** Topic Input·Catalog, G01 Topic Gold, I01 Topic Industry Gold, F01 Topic 검색과 S01 Topic Serving까지 합성 종단간 검증을 완료했습니다. I01은 실측 한국은행 거래표와 합성 Topic·산업 프로파일을 사용합니다. A01 합성 Topic HTTP 조회·검색은 Mac과 Linux ARM64 루프백에서 검증했습니다. Vue 전환은 A02 범위입니다. 실제 산업 매핑·검색 품질과 AMD64 운영 수용은 별도입니다.
 
 **세대 의존성.** I01은 Catalog·Topic Input·Silver 스냅샷·Coverage·권리가 고정된 G01과 버전·해시가 일치하는 산업 입력을 사용합니다. PIT 재현과 나중에 확보한 입력을 쓰는 Backfill은 게시 경로가 분리되며, 조회 시 현재 권리를 확인합니다. F01은 같은 G01의 최신 리비전과 Catalog Centroid를 고정하고 검색 이용 권리를 확인합니다. 고정 입력과 Parquet·JSONL의 완전성을 검증한 스냅샷으로 재구축할 수 있고, 정확한 보관 조회와 활성 fallback을 별도로 제공합니다. [F01 검색 계약](contracts/search/topic_faiss_v1.md) · [F01 재현과 성능](docs/TOPIC_SEARCH.md#성능-측정) · [S01 계약](contracts/serving/topic_v1.md) · [S01 재현과 성능](docs/TOPIC_SERVING.md#실측)
 
@@ -362,6 +362,7 @@ benchmarks/   FAISS 등 재현용 성능 측정
 | [Collector](collectors/README.md) · [Spark](infra/spark/README.md) · [데이터 명세](docs/03_DATA_SPEC.md) | 수집, Bronze·Silver, Batch와 체크포인트 |
 | [AI 서버 가이드](infra/ai/README.md) · [데이터 VM 가이드](infra/README.md) | 이미지, 사설 연결, 배포 및 복구 |
 | [Backend 계약](contracts/api/backend_v1.md) · [OpenAPI](contracts/api/openapi.v1.json) · [Frontend](web/README.md) | API, 화면 상태, 브라우저 재현 |
+| [Topic HTTP 계약](contracts/api/topic_v1.md) · [루프백 재현과 실측](docs/TOPIC_API.md) | A01 합성 조회, 요청·응답, A02 전달 |
 | [종단간 검증](infra/spark/verify_mvp.sh) · [출처 등록부](docs/SOURCE_REGISTRY.md) | 합성 테스트 시나리오와 이용 조건 |
 
 **라이선스.** 프로젝트 자체 라이선스는 아직 명시되지 않았습니다. BGE-M3는 상류 모델의 MIT 라이선스를 따르며, 외부 라이브러리와 원천 데이터에는 각 배포처의 라이선스와 이용 조건이 적용됩니다. [AI 모델 정보](infra/ai/README.md) · [데이터 이용 조건](docs/SOURCE_REGISTRY.md)

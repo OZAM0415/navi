@@ -269,3 +269,14 @@ def test_invalid_topic_policy_does_not_disable_backend(tmp_path):
         get(base, "", 503, "topic_serving_not_ready")
         assert request(base, "/health")[0] == 200
         assert request(base, "/ready")[1]["data_state"] == "unavailable"
+
+
+def test_unexpected_topic_error_is_not_cacheable(active, monkeypatch):
+    base, fixture = active
+
+    def unexpected(**_):
+        raise RuntimeError("Synthetic unexpected Topic backend error")
+
+    monkeypatch.setattr(fixture.repository, "open_active", unexpected)
+    get(base, "", 500, "internal_error")
+    assert request(base, "/health")[0] == 200

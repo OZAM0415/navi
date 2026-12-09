@@ -24,6 +24,12 @@ FastAPI는 승인된 Gold/서빙 JSON과 FAISS를 읽는다. 요청마다 `gener
 
 사건 목록·상세·시계열·트렌드·산업 그래프는 고정 Gold와 `event_id`를 공통으로 사용한다. `/api/v1/search`는 Serving manifest가 지정한 FAISS 게시본을 사용하며 `analysis.search_query.search_text`가 내부 AI API와 근거 조회를 연결한다. 임베딩 서비스 장애나 검색 준비 실패는 검색 경로에서 503으로 보고한다. API 클라이언트는 `dataset`, `stale`, 각 `generation`, `analysis_status`, `truncated`를 화면 상태와 연결한다. [검색 세대 계약](../contracts/search/faiss_v1.md) · [실제 HTTP 응답 예시](../contracts/api/examples)
 
+## Topic HTTP A01
+
+같은 FastAPI 앱의 `/api/v1/topics`에서 활성 합성 프로필을 읽는다. 목록·상세·시계열·문서·Event 연결·산업 그래프·텍스트 의미 검색을 제공한다. Event 화면과 기존 OpenAPI는 유지된다. Topic까지 포함한 OpenAPI와 HTTP 예제는 별도의 저장 파일로 관리한다. [Topic API 계약](../contracts/api/topic_v1.md) · [합본 OpenAPI](../contracts/api/openapi.topic.v1.json) · [HTTP 예제](../contracts/api/topic_examples/http.json)
+
+A02는 첫 요청의 Serving 논리·물리 ID를 후속 페이지와 상세에 전달한다. 409에서는 화면에 남아 있던 묶음을 폐기하고 첫 페이지부터 읽는다. 현재 권리, 선택 기능 상태 및 잘림은 HTTP 응답을 사용하며 null, 0, 빈 목록을 구분한다. Event 링크의 `event_generation`은 Event 응답의 Catalog 세대와 대조한다. [A02 전달과 재현](TOPIC_API.md)
+
 ## Vue 3
 
 Vue 3 Composition API와 TypeScript를 사용한다. Vue Router를 통해 6개 탐색 영역과 사건 상세·404를 제공한다. ECharts는 게시된 시간창의 수치와 결측을 그대로 표현하고, Vue Flow는 산업 코드와 원천 거래 간선을 표시한다. [설치·코드·검증 재현](../web/README.md)

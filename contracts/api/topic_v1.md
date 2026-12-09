@@ -34,9 +34,9 @@ I01이 준비됐지만 해당 Topic이 `inactive`, `no_match`, `insufficient_evi
 
 ## 텍스트 의미 검색
 
-기본 `target`은 `documents`, 다른 값은 `topics`다. 공백 제거 후 질의 1~2,000자, 본문 32 KiB, 정수 top_k 1~50(기본 10), sources 최대 10개, 내부 임베딩 512토큰 및 기본 5초 제한을 적용한다. 문서 검색은 sources와 topic_id의 교집합을 F01 후보 선택 단계에 적용한다. sources가 비었거나 생략되면 전체 출처를 대상으로 한다. Topic 검색에서 문서 필터를 사용하는 요청과 모든 검색의 industry_code는 422다.
+기본 `target`은 `documents`, 다른 값은 `topics`다. 공백 제거 후 질의 1~2,000자, 본문 32 KiB, 정수 top_k 1~50(기본 10), sources 최대 10개, 내부 임베딩 512토큰 및 기본 5초 제한을 적용한다. 문서 검색은 sources와 topic_id의 교집합을 F01 후보 선택 단계에 적용한다. sources가 비었거나 생략되면 전체 출처를 대상으로 한다. Topic 검색은 `sources`와 `topic_id` 자체를 생략해야 한다. 빈 배열이나 null로 전달해도 422다. 모든 검색에서 `industry_code`는 422다.
 
-고정 뷰와 일치하는 임베딩 공간의 설정을 검증하고 기존 내부 임베딩 클라이언트로 한 번 호출한다. 문서 리비전과 F01의 float32 코사인 점수·동점 규칙, 필터 이후 최대 top_k와 순서를 보존한다. Event와 Topic 검색은 한 프로세스의 기존 4개 실행 슬롯을 공유한다. 검색 장애·포화 상태에서도 일반 조회 경로를 제공한다. A01 검증은 Mock AI를 사용한다.
+고정 뷰와 일치하는 임베딩 공간의 설정을 검증하고 기존 내부 임베딩 클라이언트로 한 번 호출한다. 문서 리비전과 F01의 float32 코사인 점수·동점 규칙, 필터 이후 최대 top_k와 순서를 보존한다. Event와 Topic 검색은 한 프로세스의 기존 4개 실행 슬롯을 공유한다. 기대 게시물 참조를 확인한 뒤 슬롯을 요청한다. 검색 장애·포화 상태에서도 일반 조회 경로를 제공한다. A01 검증은 Mock AI를 사용한다.
 
 ## 오류와 부분 제공
 
@@ -47,6 +47,7 @@ I01이 준비됐지만 해당 Topic이 `inactive`, `no_match`, `insufficient_evi
 | 409 | `topic_snapshot_changed`. 유효한 활성 뷰와 기대 참조 불일치. |
 | 413 | `search_body_too_large`. 본문 제한 초과. |
 | 422 | `invalid_request`, `invalid_time_range`, `invalid_search_query`. 요청 또는 토큰 제한 위반. |
+| 500 | `internal_error` 또는 `response_validation_failed`. 예기치 않은 Backend 실패. |
 | 503 | `topic_serving_not_ready`(공통), `industry_not_ready`(필수 I01), `search_index_not_ready`(필수 F01), `embedding_unavailable`, `search_busy`. |
 
 오류는 Event와 동일한 `{"error":{"code":"..."}}`를 사용한다. 응답 DTO는 공개 필드만 포함한다. 내부 경로, 인증값, 원시 Manifest, 임베딩 키·벡터·벡터 해시, 권리 판정 참조는 노출하지 않는다. Event 연결로 이동하는 클라이언트는 Event 응답의 Catalog 세대가 연결의 `event_generation`과 일치하는지 확인한다.
@@ -56,3 +57,7 @@ A02는 화면 묶음에 정확한 Serving 조합을 넘기고 409에서 묶음 �
 ## Backend 프로필 설정
 
 `NABI_API_TOPIC_PROFILE`은 서버 시작 시 읽는 JSON 설정 파일을 가리킨다. 필수 절대 경로는 `serving_root`, `topic_gold_profile`, `silver`, `collections`, `input`, `catalog`, `rights`, `space`, `policy`다. 선택 연결에는 `industry_profile`과 `industry_captures` 또는 `search_root`와 비어 있지 않은 `search_snapshots` 목록을 함께 지정한다. Snapshot 목록은 F01의 정확한 원본 Spark 교환본을 가리킨다. 설정은 합성 `v1/mock/active` G01 프로필 한 개를 연다. 설정이 없거나 파싱에 실패하면 Topic 경로에서 503을 반환하며 Event 설정은 별개다.
+
+## OpenAPI와 합성 예제
+
+[합본 OpenAPI](openapi.topic.v1.json)는 실행 앱의 19개 경로를 담는다. 기존 Event 전용 [OpenAPI](openapi.v1.json)는 Vue의 입력이다. [저장된 합성 HTTP 요청과 응답](topic_examples/http.json)은 로컬 루프백의 실제 결과다. 예제의 정확한 ID는 그 실행에서 선택한 합성 게시물에 해당한다. [재현 명령과 성능](../../docs/TOPIC_API.md)

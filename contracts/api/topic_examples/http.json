@@ -1,0 +1,764 @@
+{
+  "list": {
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/topics?limit=1"
+    },
+    "response": {
+      "status": 200,
+      "cache_control": "no-store",
+      "json": {
+        "dataset": "mock",
+        "serving_generation": "4059982d79d6a1702b4b9f5abb3deace1f49fb0743d53c0dd3796c3322963541",
+        "serving_publication": null,
+        "topic_gold_generation": "43d1afe9e8417e875b719efab0b86bf76892330eadbde314e59a2de7d77b4bc5",
+        "topic_catalog_generation": "7dc6a6f8fc48e4d46dca2250f98a4acc23364eaaa179901d913eea849e6e5e2e",
+        "topic_input_generation": "7f38ad4367db3d30a18ad501a7af77c65136653a0769b083a3ad420a9bfc303f",
+        "silver_snapshot": "cc2a97c93f852046438e97900b237cf656f2ec8d8c0f868d6dd46cbe630f55de",
+        "analysis_as_of": "2026-12-08T03:25:06.625051Z",
+        "input_as_of": "2026-12-08T03:25:06.625051Z",
+        "published_at": "2026-12-08T03:49:51.589919Z",
+        "stale": false,
+        "features": {},
+        "data": {
+          "items": [
+            {
+              "topic_id": "topic-f796c1b63c4a0eed3fbd3e5e34c5ec87328ac26815b491ec08a2a21dcef10b97",
+              "status": "active",
+              "catalog_document_count": 3,
+              "undated_eligible_document_count": 0,
+              "first_dated_window": "2026-12-08T02:00:00Z",
+              "latest_window": {
+                "topic_id": "topic-f796c1b63c4a0eed3fbd3e5e34c5ec87328ac26815b491ec08a2a21dcef10b97",
+                "topic_window_id": "da8540827e22acef04983bd081ce8fa450c3c4340bb48beb304e0177c269e73a",
+                "window_start": "2026-12-08T02:00:00Z",
+                "window_end": "2026-12-08T03:00:00Z",
+                "observed_document_count": 3,
+                "document_count": 3,
+                "observed_source_count": 1,
+                "covered_sources": 1,
+                "source_cohort_size": 1,
+                "coverage_complete": true,
+                "last_mention_at": "2026-12-08T02:03:00Z",
+                "baseline_windows_observed": 0,
+                "baseline_total_documents": null,
+                "baseline_mean": null,
+                "baseline_status": "insufficient_baseline",
+                "persistence_windows_observed": 1,
+                "active_windows": 1,
+                "growth_raw_ratio": null,
+                "volume_score": 0.3003809664473759,
+                "growth_score": null,
+                "diversity_score": null,
+                "persistence_score": 1.0,
+                "recency_score": 0.05,
+                "trend_score": null,
+                "confidence": 0.0,
+                "diversity_status": "single_source_cohort",
+                "analysis_status": "insufficient_baseline",
+                "scoring_version": "trend-v1",
+                "verified_publisher_count": 0,
+                "participating_publisher_count": 0,
+                "publisher_cohort_size": 1,
+                "publisher_participation_rate": null,
+                "publisher_participation_status": "incomplete"
+              }
+            }
+          ],
+          "limit": 1,
+          "offset": 0,
+          "total": 1
+        }
+      }
+    }
+  },
+  "list_next": {
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/topics?serving_generation=4059982d79d6a1702b4b9f5abb3deace1f49fb0743d53c0dd3796c3322963541&offset=1&limit=1"
+    },
+    "response": {
+      "status": 200,
+      "cache_control": "no-store",
+      "json": {
+        "dataset": "mock",
+        "serving_generation": "4059982d79d6a1702b4b9f5abb3deace1f49fb0743d53c0dd3796c3322963541",
+        "serving_publication": null,
+        "topic_gold_generation": "43d1afe9e8417e875b719efab0b86bf76892330eadbde314e59a2de7d77b4bc5",
+        "topic_catalog_generation": "7dc6a6f8fc48e4d46dca2250f98a4acc23364eaaa179901d913eea849e6e5e2e",
+        "topic_input_generation": "7f38ad4367db3d30a18ad501a7af77c65136653a0769b083a3ad420a9bfc303f",
+        "silver_snapshot": "cc2a97c93f852046438e97900b237cf656f2ec8d8c0f868d6dd46cbe630f55de",
+        "analysis_as_of": "2026-12-08T03:25:06.625051Z",
+        "input_as_of": "2026-12-08T03:25:06.625051Z",
+        "published_at": "2026-12-08T03:49:51.589919Z",
+        "stale": false,
+        "features": {},
+        "data": {
+          "items": [],
+          "limit": 1,
+          "offset": 1,
+          "total": 1
+        }
+      }
+    }
+  },
+  "detail": {
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/topics/topic-f796c1b63c4a0eed3fbd3e5e34c5ec87328ac26815b491ec08a2a21dcef10b97?serving_generation=4059982d79d6a1702b4b9f5abb3deace1f49fb0743d53c0dd3796c3322963541"
+    },
+    "response": {
+      "status": 200,
+      "cache_control": "no-store",
+      "json": {
+        "dataset": "mock",
+        "serving_generation": "4059982d79d6a1702b4b9f5abb3deace1f49fb0743d53c0dd3796c3322963541",
+        "serving_publication": null,
+        "topic_gold_generation": "43d1afe9e8417e875b719efab0b86bf76892330eadbde314e59a2de7d77b4bc5",
+        "topic_catalog_generation": "7dc6a6f8fc48e4d46dca2250f98a4acc23364eaaa179901d913eea849e6e5e2e",
+        "topic_input_generation": "7f38ad4367db3d30a18ad501a7af77c65136653a0769b083a3ad420a9bfc303f",
+        "silver_snapshot": "cc2a97c93f852046438e97900b237cf656f2ec8d8c0f868d6dd46cbe630f55de",
+        "analysis_as_of": "2026-12-08T03:25:06.625051Z",
+        "input_as_of": "2026-12-08T03:25:06.625051Z",
+        "published_at": "2026-12-08T03:49:51.589919Z",
+        "stale": false,
+        "features": {
+          "industry": {
+            "state": "ready",
+            "generation": "8363ad10480c5a421719dc37212a4fa5539586da5b9bd5e5f04f00b93ad155e5"
+          }
+        },
+        "data": {
+          "topic_id": "topic-f796c1b63c4a0eed3fbd3e5e34c5ec87328ac26815b491ec08a2a21dcef10b97",
+          "status": "active",
+          "catalog_document_count": 3,
+          "undated_eligible_document_count": 0,
+          "first_dated_window": "2026-12-08T02:00:00Z",
+          "latest_window": {
+            "topic_id": "topic-f796c1b63c4a0eed3fbd3e5e34c5ec87328ac26815b491ec08a2a21dcef10b97",
+            "topic_window_id": "da8540827e22acef04983bd081ce8fa450c3c4340bb48beb304e0177c269e73a",
+            "window_start": "2026-12-08T02:00:00Z",
+            "window_end": "2026-12-08T03:00:00Z",
+            "observed_document_count": 3,
+            "document_count": 3,
+            "observed_source_count": 1,
+            "covered_sources": 1,
+            "source_cohort_size": 1,
+            "coverage_complete": true,
+            "last_mention_at": "2026-12-08T02:03:00Z",
+            "baseline_windows_observed": 0,
+            "baseline_total_documents": null,
+            "baseline_mean": null,
+            "baseline_status": "insufficient_baseline",
+            "persistence_windows_observed": 1,
+            "active_windows": 1,
+            "growth_raw_ratio": null,
+            "volume_score": 0.3003809664473759,
+            "growth_score": null,
+            "diversity_score": null,
+            "persistence_score": 1.0,
+            "recency_score": 0.05,
+            "trend_score": null,
+            "confidence": 0.0,
+            "diversity_status": "single_source_cohort",
+            "analysis_status": "insufficient_baseline",
+            "scoring_version": "trend-v1",
+            "verified_publisher_count": 0,
+            "participating_publisher_count": 0,
+            "publisher_cohort_size": 1,
+            "publisher_participation_rate": null,
+            "publisher_participation_status": "incomplete"
+          },
+          "industry": {
+            "mapping_status": "mapped",
+            "reason_code": null,
+            "eligible_document_count": 3,
+            "profile_count": 2,
+            "official_product_count": 33,
+            "candidate_count": 2,
+            "mapped_count": 2
+          },
+          "event_links_status": "not_linked"
+        }
+      }
+    }
+  },
+  "timeline": {
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/topics/topic-f796c1b63c4a0eed3fbd3e5e34c5ec87328ac26815b491ec08a2a21dcef10b97/timeline?source=mock"
+    },
+    "response": {
+      "status": 200,
+      "cache_control": "no-store",
+      "json": {
+        "dataset": "mock",
+        "serving_generation": "4059982d79d6a1702b4b9f5abb3deace1f49fb0743d53c0dd3796c3322963541",
+        "serving_publication": null,
+        "topic_gold_generation": "43d1afe9e8417e875b719efab0b86bf76892330eadbde314e59a2de7d77b4bc5",
+        "topic_catalog_generation": "7dc6a6f8fc48e4d46dca2250f98a4acc23364eaaa179901d913eea849e6e5e2e",
+        "topic_input_generation": "7f38ad4367db3d30a18ad501a7af77c65136653a0769b083a3ad420a9bfc303f",
+        "silver_snapshot": "cc2a97c93f852046438e97900b237cf656f2ec8d8c0f868d6dd46cbe630f55de",
+        "analysis_as_of": "2026-12-08T03:25:06.625051Z",
+        "input_as_of": "2026-12-08T03:25:06.625051Z",
+        "published_at": "2026-12-08T03:49:51.589919Z",
+        "stale": false,
+        "features": {},
+        "data": {
+          "items": [
+            {
+              "topic_id": "topic-f796c1b63c4a0eed3fbd3e5e34c5ec87328ac26815b491ec08a2a21dcef10b97",
+              "topic_window_id": "da8540827e22acef04983bd081ce8fa450c3c4340bb48beb304e0177c269e73a",
+              "window_start": "2026-12-08T02:00:00Z",
+              "window_end": "2026-12-08T03:00:00Z",
+              "observed_document_count": 3,
+              "document_count": 3,
+              "observed_source_count": 1,
+              "covered_sources": 1,
+              "source_cohort_size": 1,
+              "coverage_complete": true,
+              "last_mention_at": "2026-12-08T02:03:00Z",
+              "baseline_windows_observed": 0,
+              "baseline_total_documents": null,
+              "baseline_mean": null,
+              "baseline_status": "insufficient_baseline",
+              "persistence_windows_observed": 1,
+              "active_windows": 1,
+              "growth_raw_ratio": null,
+              "volume_score": 0.3003809664473759,
+              "growth_score": null,
+              "diversity_score": null,
+              "persistence_score": 1.0,
+              "recency_score": 0.05,
+              "trend_score": null,
+              "confidence": 0.0,
+              "diversity_status": "single_source_cohort",
+              "analysis_status": "insufficient_baseline",
+              "scoring_version": "trend-v1",
+              "verified_publisher_count": 0,
+              "participating_publisher_count": 0,
+              "publisher_cohort_size": 1,
+              "publisher_participation_rate": null,
+              "publisher_participation_status": "incomplete",
+              "sources": [
+                {
+                  "topic_window_id": "da8540827e22acef04983bd081ce8fa450c3c4340bb48beb304e0177c269e73a",
+                  "window_start": "2026-12-08T02:00:00Z",
+                  "window_end": "2026-12-08T03:00:00Z",
+                  "source": "mock",
+                  "source_observed_mentions": 3,
+                  "source_document_count": 3,
+                  "source_relative_rate": 0.75
+                }
+              ],
+              "publishers": [
+                {
+                  "topic_window_id": "da8540827e22acef04983bd081ce8fa450c3c4340bb48beb304e0177c269e73a",
+                  "window_start": "2026-12-08T02:00:00Z",
+                  "window_end": "2026-12-08T03:00:00Z",
+                  "publisher_id": "p1",
+                  "publisher_observed_mentions": 0,
+                  "publisher_document_count": null,
+                  "publisher_relative_rate": null
+                },
+                {
+                  "topic_window_id": "da8540827e22acef04983bd081ce8fa450c3c4340bb48beb304e0177c269e73a",
+                  "window_start": "2026-12-08T02:00:00Z",
+                  "window_end": "2026-12-08T03:00:00Z",
+                  "publisher_id": null,
+                  "publisher_observed_mentions": 3,
+                  "publisher_document_count": null,
+                  "publisher_relative_rate": null
+                }
+              ]
+            }
+          ],
+          "limit": 20,
+          "offset": 0,
+          "total": 1
+        }
+      }
+    }
+  },
+  "documents": {
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/topics/topic-f796c1b63c4a0eed3fbd3e5e34c5ec87328ac26815b491ec08a2a21dcef10b97/documents"
+    },
+    "response": {
+      "status": 200,
+      "cache_control": "no-store",
+      "json": {
+        "dataset": "mock",
+        "serving_generation": "4059982d79d6a1702b4b9f5abb3deace1f49fb0743d53c0dd3796c3322963541",
+        "serving_publication": null,
+        "topic_gold_generation": "43d1afe9e8417e875b719efab0b86bf76892330eadbde314e59a2de7d77b4bc5",
+        "topic_catalog_generation": "7dc6a6f8fc48e4d46dca2250f98a4acc23364eaaa179901d913eea849e6e5e2e",
+        "topic_input_generation": "7f38ad4367db3d30a18ad501a7af77c65136653a0769b083a3ad420a9bfc303f",
+        "silver_snapshot": "cc2a97c93f852046438e97900b237cf656f2ec8d8c0f868d6dd46cbe630f55de",
+        "analysis_as_of": "2026-12-08T03:25:06.625051Z",
+        "input_as_of": "2026-12-08T03:25:06.625051Z",
+        "published_at": "2026-12-08T03:49:51.589919Z",
+        "stale": false,
+        "features": {},
+        "data": {
+          "items": [
+            {
+              "source": "mock",
+              "doc_id": "56338068bbc2d9e50f5e03ba1cc182ac0520f7add5f2daaf8a2e6b2d74218915",
+              "revision_id": "3936be73707d49bf364c4548c7ae538957db92a15a9b9a4b3ec9af924334ae5c",
+              "title": "Synthetic fixture 0",
+              "canonical_url": null
+            },
+            {
+              "source": "mock",
+              "doc_id": "6479d5f75752f1771a9efc00478b17b974b30fd10dd80f347831cb5201141287",
+              "revision_id": "1ea29a1bd65d55ee1364e25a4fe12b3f2eaa7dadb8d1606b1658adb1519adc58",
+              "title": "Synthetic fixture 2",
+              "canonical_url": null
+            },
+            {
+              "source": "mock",
+              "doc_id": "dffac214d28b5ab1523fb3d751ff7ca77235329a048e286c32a22e8ce971b7d2",
+              "revision_id": "2a98326a1f650b2917d8960623e5d904c24739d369f7bc91efa2539507575ee1",
+              "title": "Synthetic fixture 1",
+              "canonical_url": null
+            }
+          ],
+          "limit": 20,
+          "offset": 0,
+          "total": 3
+        }
+      }
+    }
+  },
+  "events": {
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/topics/topic-f796c1b63c4a0eed3fbd3e5e34c5ec87328ac26815b491ec08a2a21dcef10b97/events"
+    },
+    "response": {
+      "status": 200,
+      "cache_control": "no-store",
+      "json": {
+        "dataset": "mock",
+        "serving_generation": "4059982d79d6a1702b4b9f5abb3deace1f49fb0743d53c0dd3796c3322963541",
+        "serving_publication": null,
+        "topic_gold_generation": "43d1afe9e8417e875b719efab0b86bf76892330eadbde314e59a2de7d77b4bc5",
+        "topic_catalog_generation": "7dc6a6f8fc48e4d46dca2250f98a4acc23364eaaa179901d913eea849e6e5e2e",
+        "topic_input_generation": "7f38ad4367db3d30a18ad501a7af77c65136653a0769b083a3ad420a9bfc303f",
+        "silver_snapshot": "cc2a97c93f852046438e97900b237cf656f2ec8d8c0f868d6dd46cbe630f55de",
+        "analysis_as_of": "2026-12-08T03:25:06.625051Z",
+        "input_as_of": "2026-12-08T03:25:06.625051Z",
+        "published_at": "2026-12-08T03:49:51.589919Z",
+        "stale": false,
+        "features": {},
+        "data": {
+          "items": [],
+          "limit": 20,
+          "offset": 0,
+          "total": 0,
+          "event_links_status": "not_linked"
+        }
+      }
+    }
+  },
+  "industries": {
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/topics/topic-f796c1b63c4a0eed3fbd3e5e34c5ec87328ac26815b491ec08a2a21dcef10b97/industries?max_hops=1&node_limit=2&edge_limit=5&path_limit=3"
+    },
+    "response": {
+      "status": 200,
+      "cache_control": "no-store",
+      "json": {
+        "dataset": "mock",
+        "serving_generation": "4059982d79d6a1702b4b9f5abb3deace1f49fb0743d53c0dd3796c3322963541",
+        "serving_publication": null,
+        "topic_gold_generation": "43d1afe9e8417e875b719efab0b86bf76892330eadbde314e59a2de7d77b4bc5",
+        "topic_catalog_generation": "7dc6a6f8fc48e4d46dca2250f98a4acc23364eaaa179901d913eea849e6e5e2e",
+        "topic_input_generation": "7f38ad4367db3d30a18ad501a7af77c65136653a0769b083a3ad420a9bfc303f",
+        "silver_snapshot": "cc2a97c93f852046438e97900b237cf656f2ec8d8c0f868d6dd46cbe630f55de",
+        "analysis_as_of": "2026-12-08T03:25:06.625051Z",
+        "input_as_of": "2026-12-08T03:25:06.625051Z",
+        "published_at": "2026-12-08T03:49:51.589919Z",
+        "stale": false,
+        "features": {
+          "industry": {
+            "state": "ready",
+            "generation": "8363ad10480c5a421719dc37212a4fa5539586da5b9bd5e5f04f00b93ad155e5"
+          }
+        },
+        "data": {
+          "status": {
+            "mapping_status": "mapped",
+            "reason_code": null,
+            "eligible_document_count": 3,
+            "profile_count": 2,
+            "official_product_count": 33,
+            "candidate_count": 2,
+            "mapped_count": 2
+          },
+          "provenance": {
+            "publisher": "한국은행",
+            "distributor": "KOSIS",
+            "source_url": "https://stat.kosis.kr/nsibsHtmlSvc/fileView/FileStbl/fileStblView.do?conn_path=E1&in_org_id=301&in_tbl_id=DT_301010_FILE2020&tab_yn=N",
+            "source_sha256": "52ead6419ade844a6db720885bf8ef9e8212f73b3459f9cb6174879a1c2b3858",
+            "reference_year": 2020,
+            "price_basis": "producer_price",
+            "unit": "million_KRW",
+            "sheet": "A표_총거래표(생산자)"
+          },
+          "mappings": [
+            {
+              "industry_code": "A",
+              "industry_name": "농림수산품",
+              "relevance_score": 0.999390827019,
+              "rank": 1,
+              "evidence": []
+            },
+            {
+              "industry_code": "C01",
+              "industry_name": "음식료품",
+              "relevance_score": 0.820452359637,
+              "rank": 2,
+              "evidence": []
+            }
+          ],
+          "nodes": [
+            {
+              "industry_code": "A",
+              "industry_name": "농림수산품",
+              "is_mapped": true,
+              "id": "A"
+            },
+            {
+              "industry_code": "C01",
+              "industry_name": "음식료품",
+              "is_mapped": true,
+              "id": "C01"
+            }
+          ],
+          "edges": [
+            {
+              "source_sha256": "52ead6419ade844a6db720885bf8ef9e8212f73b3459f9cb6174879a1c2b3858",
+              "cell": "C7",
+              "supplier_code": "A",
+              "using_code": "A",
+              "amount_million_krw": 3577731,
+              "id": "52ead6419ade844a6db720885bf8ef9e8212f73b3459f9cb6174879a1c2b3858:C7",
+              "source": "A",
+              "target": "A"
+            },
+            {
+              "source_sha256": "52ead6419ade844a6db720885bf8ef9e8212f73b3459f9cb6174879a1c2b3858",
+              "cell": "C9",
+              "supplier_code": "C01",
+              "using_code": "A",
+              "amount_million_krw": 9532713,
+              "id": "52ead6419ade844a6db720885bf8ef9e8212f73b3459f9cb6174879a1c2b3858:C9",
+              "source": "C01",
+              "target": "A"
+            },
+            {
+              "source_sha256": "52ead6419ade844a6db720885bf8ef9e8212f73b3459f9cb6174879a1c2b3858",
+              "cell": "E7",
+              "supplier_code": "A",
+              "using_code": "C01",
+              "amount_million_krw": 38265702,
+              "id": "52ead6419ade844a6db720885bf8ef9e8212f73b3459f9cb6174879a1c2b3858:E7",
+              "source": "A",
+              "target": "C01"
+            },
+            {
+              "source_sha256": "52ead6419ade844a6db720885bf8ef9e8212f73b3459f9cb6174879a1c2b3858",
+              "cell": "E9",
+              "supplier_code": "C01",
+              "using_code": "C01",
+              "amount_million_krw": 27750206,
+              "id": "52ead6419ade844a6db720885bf8ef9e8212f73b3459f9cb6174879a1c2b3858:E9",
+              "source": "C01",
+              "target": "C01"
+            }
+          ],
+          "paths": [
+            {
+              "route_id": "3d98fef75a99eee9969f21b66688a6f345066711066916bf6a49740d56a3ef6d",
+              "anchor_industry_code": "A",
+              "direction": "within_industry",
+              "hop_count": 1,
+              "path_codes": [
+                "A",
+                "A"
+              ],
+              "edge_ids": [
+                "52ead6419ade844a6db720885bf8ef9e8212f73b3459f9cb6174879a1c2b3858:C7"
+              ]
+            },
+            {
+              "route_id": "2d7d77f155bfec4b87ee895bc68803e468c229723d346ba662aebbbd80325a1a",
+              "anchor_industry_code": "C01",
+              "direction": "demand_upstream",
+              "hop_count": 1,
+              "path_codes": [
+                "A",
+                "C01"
+              ],
+              "edge_ids": [
+                "52ead6419ade844a6db720885bf8ef9e8212f73b3459f9cb6174879a1c2b3858:E7"
+              ]
+            },
+            {
+              "route_id": "c5a99e90f7a53b946eaed8cb563ca70fd15de3323d0b1520dcf16a49eeff60c6",
+              "anchor_industry_code": "A",
+              "direction": "supply_downstream",
+              "hop_count": 1,
+              "path_codes": [
+                "A",
+                "C01"
+              ],
+              "edge_ids": [
+                "52ead6419ade844a6db720885bf8ef9e8212f73b3459f9cb6174879a1c2b3858:E7"
+              ]
+            }
+          ],
+          "max_hops": 1,
+          "node_limit": 2,
+          "edge_limit": 5,
+          "path_limit": 3,
+          "total_nodes": 33,
+          "total_edges": 127,
+          "total_paths": 129,
+          "truncated": true
+        }
+      }
+    }
+  },
+  "search_documents": {
+    "request": {
+      "method": "POST",
+      "path": "/api/v1/topics/search",
+      "json": {
+        "query": "합성 산업 동향",
+        "target": "documents",
+        "top_k": 2,
+        "sources": [
+          "mock"
+        ],
+        "topic_id": "topic-f796c1b63c4a0eed3fbd3e5e34c5ec87328ac26815b491ec08a2a21dcef10b97"
+      }
+    },
+    "response": {
+      "status": 200,
+      "cache_control": "no-store",
+      "json": {
+        "dataset": "mock",
+        "serving_generation": "4059982d79d6a1702b4b9f5abb3deace1f49fb0743d53c0dd3796c3322963541",
+        "serving_publication": null,
+        "topic_gold_generation": "43d1afe9e8417e875b719efab0b86bf76892330eadbde314e59a2de7d77b4bc5",
+        "topic_catalog_generation": "7dc6a6f8fc48e4d46dca2250f98a4acc23364eaaa179901d913eea849e6e5e2e",
+        "topic_input_generation": "7f38ad4367db3d30a18ad501a7af77c65136653a0769b083a3ad420a9bfc303f",
+        "silver_snapshot": "cc2a97c93f852046438e97900b237cf656f2ec8d8c0f868d6dd46cbe630f55de",
+        "analysis_as_of": "2026-12-08T03:25:06.625051Z",
+        "input_as_of": "2026-12-08T03:25:06.625051Z",
+        "published_at": "2026-12-08T03:49:51.589919Z",
+        "stale": false,
+        "features": {
+          "search": {
+            "state": "ready",
+            "generation": "8dfcfe04e34e7c5fdcf5e3d0506e7052f468c7bff2706251fec4ba0f42f56d3b",
+            "publication": "8dfcfe04e34e7c5fdcf5e3d0506e7052f468c7bff2706251fec4ba0f42f56d3b-dx2utso6"
+          }
+        },
+        "data": {
+          "target": "documents",
+          "policy": "cosine_similarity",
+          "matches": [
+            {
+              "rank": 1,
+              "cosine_similarity": -0.02653990313410759,
+              "document": {
+                "source": "mock",
+                "doc_id": "6479d5f75752f1771a9efc00478b17b974b30fd10dd80f347831cb5201141287",
+                "revision_id": "1ea29a1bd65d55ee1364e25a4fe12b3f2eaa7dadb8d1606b1658adb1519adc58",
+                "title": "Synthetic fixture 2",
+                "canonical_url": null
+              }
+            },
+            {
+              "rank": 2,
+              "cosine_similarity": -0.027394793927669525,
+              "document": {
+                "source": "mock",
+                "doc_id": "dffac214d28b5ab1523fb3d751ff7ca77235329a048e286c32a22e8ce971b7d2",
+                "revision_id": "2a98326a1f650b2917d8960623e5d904c24739d369f7bc91efa2539507575ee1",
+                "title": "Synthetic fixture 1",
+                "canonical_url": null
+              }
+            }
+          ]
+        }
+      }
+    }
+  },
+  "search_topics": {
+    "request": {
+      "method": "POST",
+      "path": "/api/v1/topics/search",
+      "json": {
+        "query": "합성 산업 동향",
+        "target": "topics",
+        "top_k": 1
+      }
+    },
+    "response": {
+      "status": 200,
+      "cache_control": "no-store",
+      "json": {
+        "dataset": "mock",
+        "serving_generation": "4059982d79d6a1702b4b9f5abb3deace1f49fb0743d53c0dd3796c3322963541",
+        "serving_publication": null,
+        "topic_gold_generation": "43d1afe9e8417e875b719efab0b86bf76892330eadbde314e59a2de7d77b4bc5",
+        "topic_catalog_generation": "7dc6a6f8fc48e4d46dca2250f98a4acc23364eaaa179901d913eea849e6e5e2e",
+        "topic_input_generation": "7f38ad4367db3d30a18ad501a7af77c65136653a0769b083a3ad420a9bfc303f",
+        "silver_snapshot": "cc2a97c93f852046438e97900b237cf656f2ec8d8c0f868d6dd46cbe630f55de",
+        "analysis_as_of": "2026-12-08T03:25:06.625051Z",
+        "input_as_of": "2026-12-08T03:25:06.625051Z",
+        "published_at": "2026-12-08T03:49:51.589919Z",
+        "stale": false,
+        "features": {
+          "search": {
+            "state": "ready",
+            "generation": "8dfcfe04e34e7c5fdcf5e3d0506e7052f468c7bff2706251fec4ba0f42f56d3b",
+            "publication": "8dfcfe04e34e7c5fdcf5e3d0506e7052f468c7bff2706251fec4ba0f42f56d3b-dx2utso6"
+          }
+        },
+        "data": {
+          "target": "topics",
+          "policy": "cosine_similarity",
+          "matches": [
+            {
+              "rank": 1,
+              "cosine_similarity": -0.027394793927669525,
+              "topic_id": "topic-f796c1b63c4a0eed3fbd3e5e34c5ec87328ac26815b491ec08a2a21dcef10b97"
+            }
+          ]
+        }
+      }
+    }
+  },
+  "search_empty": {
+    "request": {
+      "method": "POST",
+      "path": "/api/v1/topics/search",
+      "json": {
+        "query": "합성 산업 동향",
+        "target": "documents",
+        "top_k": 2,
+        "sources": [
+          "absent-source"
+        ],
+        "topic_id": "topic-f796c1b63c4a0eed3fbd3e5e34c5ec87328ac26815b491ec08a2a21dcef10b97"
+      }
+    },
+    "response": {
+      "status": 200,
+      "cache_control": "no-store",
+      "json": {
+        "dataset": "mock",
+        "serving_generation": "4059982d79d6a1702b4b9f5abb3deace1f49fb0743d53c0dd3796c3322963541",
+        "serving_publication": null,
+        "topic_gold_generation": "43d1afe9e8417e875b719efab0b86bf76892330eadbde314e59a2de7d77b4bc5",
+        "topic_catalog_generation": "7dc6a6f8fc48e4d46dca2250f98a4acc23364eaaa179901d913eea849e6e5e2e",
+        "topic_input_generation": "7f38ad4367db3d30a18ad501a7af77c65136653a0769b083a3ad420a9bfc303f",
+        "silver_snapshot": "cc2a97c93f852046438e97900b237cf656f2ec8d8c0f868d6dd46cbe630f55de",
+        "analysis_as_of": "2026-12-08T03:25:06.625051Z",
+        "input_as_of": "2026-12-08T03:25:06.625051Z",
+        "published_at": "2026-12-08T03:49:51.589919Z",
+        "stale": false,
+        "features": {
+          "search": {
+            "state": "ready",
+            "generation": "8dfcfe04e34e7c5fdcf5e3d0506e7052f468c7bff2706251fec4ba0f42f56d3b",
+            "publication": "8dfcfe04e34e7c5fdcf5e3d0506e7052f468c7bff2706251fec4ba0f42f56d3b-dx2utso6"
+          }
+        },
+        "data": {
+          "target": "documents",
+          "policy": "cosine_similarity",
+          "matches": []
+        }
+      }
+    }
+  },
+  "unknown_topic": {
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/topics/absent-topic"
+    },
+    "response": {
+      "status": 404,
+      "cache_control": "no-store",
+      "json": {
+        "error": {
+          "code": "topic_not_found"
+        }
+      }
+    }
+  },
+  "changed_snapshot": {
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/topics?serving_generation=0000000000000000000000000000000000000000000000000000000000000000"
+    },
+    "response": {
+      "status": 409,
+      "cache_control": "no-store",
+      "json": {
+        "error": {
+          "code": "topic_snapshot_changed"
+        }
+      }
+    }
+  },
+  "missing_page_reference": {
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/topics?offset=1"
+    },
+    "response": {
+      "status": 422,
+      "cache_control": "no-store",
+      "json": {
+        "error": {
+          "code": "invalid_request"
+        }
+      }
+    }
+  },
+  "invalid_search_filter": {
+    "request": {
+      "method": "POST",
+      "path": "/api/v1/topics/search",
+      "json": {
+        "query": "합성 산업 동향",
+        "target": "documents",
+        "top_k": 2,
+        "sources": [
+          "mock"
+        ],
+        "topic_id": "topic-f796c1b63c4a0eed3fbd3e5e34c5ec87328ac26815b491ec08a2a21dcef10b97",
+        "industry_code": "A"
+      }
+    },
+    "response": {
+      "status": 422,
+      "cache_control": "no-store",
+      "json": {
+        "error": {
+          "code": "invalid_request"
+        }
+      }
+    }
+  }
+}

@@ -24,7 +24,7 @@ TOPIC_SEARCH_PATH = f"{TOPIC_PATH}/search"
 def topic_router(
     repository: TopicServingRepository | None, client: EmbeddingClient | None, search_slots: BoundedSemaphore,
 ) -> APIRouter:
-    router = APIRouter(prefix=TOPIC_PATH, responses={code: {"model": ErrorBody} for code in (409, 422, 503)})
+    router = APIRouter(prefix=TOPIC_PATH, responses={code: {"model": ErrorBody} for code in (409, 422, 500, 503)})
     not_found = {404: {"model": ErrorBody}}
 
     @router.get("")
@@ -33,10 +33,11 @@ def topic_router(
 
     @router.post("/search", responses={413: {"model": ErrorBody}})
     def search_topics(request: TopicSearchRequest) -> TopicEnvelope[TopicSearchResult]:
+        context = service.TopicRequest(repository, request)
         if not search_slots.acquire(blocking=False):
             raise HTTPException(503, "search_busy")
         try:
-            return semantic_search(service.TopicRequest(repository, request), client, request)
+            return semantic_search(context, client, request)
         finally:
             search_slots.release()
 
@@ -65,13 +66,16 @@ def topic_router(
     return router
 
 
+def is_topic_path(path: str) -> bool:
+    return path == TOPIC_PATH or path.startswith(TOPIC_PATH + "/")
+
+
 class TopicNoStore:
     def __init__(self, app):
         self.app = app
 
     async def __call__(self, scope, receive, send) -> None:
-        path = scope.get("path", "")
-        if scope["type"] != "http" or not (path == TOPIC_PATH or path.startswith(TOPIC_PATH + "/")):
+        if scope["type"] != "http" or not is_topic_path(scope["path"]):
             await self.app(scope, receive, send)
             return
 

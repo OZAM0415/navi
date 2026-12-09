@@ -1,0 +1,6856 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "NABI Backend",
+    "version": "1.0"
+  },
+  "paths": {
+    "/api/v1/topics": {
+      "get": {
+        "summary": "List Topics",
+        "operationId": "list_topics_api_v1_topics_get",
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 100,
+              "minimum": 1,
+              "default": 20,
+              "title": "Limit"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "default": 0,
+              "title": "Offset"
+            }
+          },
+          {
+            "name": "serving_generation",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{64}$"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Serving Generation"
+            }
+          },
+          {
+            "name": "serving_publication",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^([0-9a-f]{64})-[0-9a-f]{32}$"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Serving Publication"
+            }
+          },
+          {
+            "name": "source",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 128
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Source"
+            }
+          },
+          {
+            "name": "industry_code",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 128
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Industry Code"
+            }
+          },
+          {
+            "name": "sort",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "recent",
+                "trend",
+                "documents"
+              ],
+              "type": "string",
+              "default": "recent",
+              "title": "Sort"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TopicEnvelope_Page_TopicOverview__"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        }
+      }
+    },
+    "/api/v1/topics/search": {
+      "post": {
+        "summary": "Search Topics",
+        "operationId": "search_topics_api_v1_topics_search_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TopicSearchRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TopicEnvelope_Annotated_Union_TopicSearchTopics__TopicSearchDocuments___FieldInfo_annotation_NoneType__required_True__discriminator__target____"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Unprocessable Entity",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal Server Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Request Entity Too Large",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/topics/{topic_id}": {
+      "get": {
+        "summary": "Topic",
+        "operationId": "topic_api_v1_topics__topic_id__get",
+        "parameters": [
+          {
+            "name": "topic_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128,
+              "title": "Topic Id"
+            }
+          },
+          {
+            "name": "serving_generation",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{64}$"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Serving Generation"
+            }
+          },
+          {
+            "name": "serving_publication",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^([0-9a-f]{64})-[0-9a-f]{32}$"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Serving Publication"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TopicEnvelope_TopicDetail_"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Not Found"
+          }
+        }
+      }
+    },
+    "/api/v1/topics/{topic_id}/timeline": {
+      "get": {
+        "summary": "Topic Timeline",
+        "operationId": "topic_timeline_api_v1_topics__topic_id__timeline_get",
+        "parameters": [
+          {
+            "name": "topic_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128,
+              "title": "Topic Id"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 100,
+              "minimum": 1,
+              "default": 20,
+              "title": "Limit"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "default": 0,
+              "title": "Offset"
+            }
+          },
+          {
+            "name": "serving_generation",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{64}$"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Serving Generation"
+            }
+          },
+          {
+            "name": "serving_publication",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^([0-9a-f]{64})-[0-9a-f]{32}$"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Serving Publication"
+            }
+          },
+          {
+            "name": "source",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 128
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Source"
+            }
+          },
+          {
+            "name": "start",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Start"
+            }
+          },
+          {
+            "name": "end",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "End"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TopicEnvelope_Page_TopicTimelineWindow__"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Not Found"
+          }
+        }
+      }
+    },
+    "/api/v1/topics/{topic_id}/documents": {
+      "get": {
+        "summary": "Topic Documents",
+        "operationId": "topic_documents_api_v1_topics__topic_id__documents_get",
+        "parameters": [
+          {
+            "name": "topic_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128,
+              "title": "Topic Id"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 100,
+              "minimum": 1,
+              "default": 20,
+              "title": "Limit"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "default": 0,
+              "title": "Offset"
+            }
+          },
+          {
+            "name": "serving_generation",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{64}$"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Serving Generation"
+            }
+          },
+          {
+            "name": "serving_publication",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^([0-9a-f]{64})-[0-9a-f]{32}$"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Serving Publication"
+            }
+          },
+          {
+            "name": "source",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 128
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Source"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TopicEnvelope_Page_TopicDocument__"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Not Found"
+          }
+        }
+      }
+    },
+    "/api/v1/topics/{topic_id}/events": {
+      "get": {
+        "summary": "Topic Events",
+        "operationId": "topic_events_api_v1_topics__topic_id__events_get",
+        "parameters": [
+          {
+            "name": "topic_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128,
+              "title": "Topic Id"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 100,
+              "minimum": 1,
+              "default": 20,
+              "title": "Limit"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "default": 0,
+              "title": "Offset"
+            }
+          },
+          {
+            "name": "serving_generation",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{64}$"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Serving Generation"
+            }
+          },
+          {
+            "name": "serving_publication",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^([0-9a-f]{64})-[0-9a-f]{32}$"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Serving Publication"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TopicEnvelope_TopicEventPage_"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Not Found"
+          }
+        }
+      }
+    },
+    "/api/v1/topics/{topic_id}/industries": {
+      "get": {
+        "summary": "Topic Industries",
+        "operationId": "topic_industries_api_v1_topics__topic_id__industries_get",
+        "parameters": [
+          {
+            "name": "topic_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128,
+              "title": "Topic Id"
+            }
+          },
+          {
+            "name": "serving_generation",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{64}$"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Serving Generation"
+            }
+          },
+          {
+            "name": "serving_publication",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^([0-9a-f]{64})-[0-9a-f]{32}$"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Serving Publication"
+            }
+          },
+          {
+            "name": "max_hops",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 2,
+              "minimum": 1,
+              "default": 2,
+              "title": "Max Hops"
+            }
+          },
+          {
+            "name": "node_limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 100,
+              "minimum": 1,
+              "default": 40,
+              "title": "Node Limit"
+            }
+          },
+          {
+            "name": "edge_limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 500,
+              "minimum": 1,
+              "default": 150,
+              "title": "Edge Limit"
+            }
+          },
+          {
+            "name": "path_limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 500,
+              "minimum": 1,
+              "default": 100,
+              "title": "Path Limit"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TopicEnvelope_TopicIndustryGraph_"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Not Found"
+          }
+        }
+      }
+    },
+    "/health": {
+      "get": {
+        "summary": "Health",
+        "operationId": "health_health_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Health"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/ready": {
+      "get": {
+        "summary": "Ready",
+        "operationId": "ready_ready_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Status"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Status"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/status": {
+      "get": {
+        "summary": "Status",
+        "operationId": "status_api_v1_status_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Status"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/events": {
+      "get": {
+        "summary": "Events",
+        "operationId": "events_api_v1_events_get",
+        "parameters": [
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 128
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Status"
+            }
+          },
+          {
+            "name": "source",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 128
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Source"
+            }
+          },
+          {
+            "name": "industry_code",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 128
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Industry Code"
+            }
+          },
+          {
+            "name": "sort",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "recent",
+                "trend",
+                "documents"
+              ],
+              "type": "string",
+              "default": "recent",
+              "title": "Sort"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 100,
+              "minimum": 1,
+              "default": 20,
+              "title": "Limit"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "default": 0,
+              "title": "Offset"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope_Page_EventOverview__"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request Entity Too Large"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        }
+      }
+    },
+    "/api/v1/trends": {
+      "get": {
+        "summary": "Trends",
+        "operationId": "trends_api_v1_trends_get",
+        "parameters": [
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 128
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Status"
+            }
+          },
+          {
+            "name": "source",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 128
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Source"
+            }
+          },
+          {
+            "name": "industry_code",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 128
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Industry Code"
+            }
+          },
+          {
+            "name": "sort",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "recent",
+                "trend",
+                "documents"
+              ],
+              "type": "string",
+              "default": "trend",
+              "title": "Sort"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 100,
+              "minimum": 1,
+              "default": 20,
+              "title": "Limit"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "default": 0,
+              "title": "Offset"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope_Page_EventOverview__"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request Entity Too Large"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        }
+      }
+    },
+    "/api/v1/events/{event_id}": {
+      "get": {
+        "summary": "Event",
+        "operationId": "event_api_v1_events__event_id__get",
+        "parameters": [
+          {
+            "name": "event_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128,
+              "title": "Event Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope_EventOverview_"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request Entity Too Large"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        }
+      }
+    },
+    "/api/v1/events/{event_id}/timeline": {
+      "get": {
+        "summary": "Timeline",
+        "operationId": "timeline_api_v1_events__event_id__timeline_get",
+        "parameters": [
+          {
+            "name": "event_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128,
+              "title": "Event Id"
+            }
+          },
+          {
+            "name": "start",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Start"
+            }
+          },
+          {
+            "name": "end",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "End"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 100,
+              "minimum": 1,
+              "default": 20,
+              "title": "Limit"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "default": 0,
+              "title": "Offset"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope_Page_TimelineWindow__"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request Entity Too Large"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        }
+      }
+    },
+    "/api/v1/events/{event_id}/documents": {
+      "get": {
+        "summary": "Documents",
+        "operationId": "documents_api_v1_events__event_id__documents_get",
+        "parameters": [
+          {
+            "name": "event_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128,
+              "title": "Event Id"
+            }
+          },
+          {
+            "name": "source",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 128
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Source"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 100,
+              "minimum": 1,
+              "default": 20,
+              "title": "Limit"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "default": 0,
+              "title": "Offset"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope_Page_Document__"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request Entity Too Large"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        }
+      }
+    },
+    "/api/v1/events/{event_id}/industries": {
+      "get": {
+        "summary": "Industry Graph",
+        "operationId": "industry_graph_api_v1_events__event_id__industries_get",
+        "parameters": [
+          {
+            "name": "event_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128,
+              "title": "Event Id"
+            }
+          },
+          {
+            "name": "max_hops",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 2,
+              "minimum": 1,
+              "default": 2,
+              "title": "Max Hops"
+            }
+          },
+          {
+            "name": "node_limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 100,
+              "minimum": 1,
+              "default": 40,
+              "title": "Node Limit"
+            }
+          },
+          {
+            "name": "edge_limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 500,
+              "minimum": 1,
+              "default": 150,
+              "title": "Edge Limit"
+            }
+          },
+          {
+            "name": "path_limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 500,
+              "minimum": 1,
+              "default": 100,
+              "title": "Path Limit"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope_IndustryGraph_"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request Entity Too Large"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        }
+      }
+    },
+    "/api/v1/industries": {
+      "get": {
+        "summary": "Industries",
+        "operationId": "industries_api_v1_industries_get",
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 100,
+              "minimum": 1,
+              "default": 20,
+              "title": "Limit"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "default": 0,
+              "title": "Offset"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope_Page_IndustryProduct__"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request Entity Too Large"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        }
+      }
+    },
+    "/api/v1/sources": {
+      "get": {
+        "summary": "Sources",
+        "operationId": "sources_api_v1_sources_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope_list_Source__"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Request Entity Too Large",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Unprocessable Entity",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/search": {
+      "post": {
+        "summary": "Search",
+        "operationId": "search_api_v1_search_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SearchRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope_SearchResult_"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Request Entity Too Large",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Unprocessable Entity",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "Document": {
+        "properties": {
+          "doc_id": {
+            "type": "string",
+            "title": "Doc Id"
+          },
+          "revision_id": {
+            "type": "string",
+            "title": "Revision Id"
+          },
+          "event_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Event Id"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          },
+          "source": {
+            "type": "string",
+            "title": "Source"
+          },
+          "source_record_id": {
+            "type": "string",
+            "title": "Source Record Id"
+          },
+          "collection_id": {
+            "type": "string",
+            "title": "Collection Id"
+          },
+          "canonical_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Canonical Url"
+          },
+          "bronze_sha256": {
+            "type": "string",
+            "title": "Bronze Sha256"
+          },
+          "event_time": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Event Time"
+          },
+          "published_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Published At"
+          },
+          "collected_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Collected At"
+          },
+          "embedding_rights": {
+            "type": "string",
+            "title": "Embedding Rights"
+          }
+        },
+        "type": "object",
+        "required": [
+          "doc_id",
+          "revision_id",
+          "source",
+          "source_record_id",
+          "collection_id",
+          "bronze_sha256",
+          "collected_at",
+          "embedding_rights"
+        ],
+        "title": "Document"
+      },
+      "DocumentReference": {
+        "properties": {
+          "source": {
+            "type": "string",
+            "title": "Source"
+          },
+          "doc_id": {
+            "type": "string",
+            "title": "Doc Id"
+          },
+          "revision_id": {
+            "type": "string",
+            "title": "Revision Id"
+          }
+        },
+        "type": "object",
+        "required": [
+          "source",
+          "doc_id",
+          "revision_id"
+        ],
+        "title": "DocumentReference"
+      },
+      "Envelope_EventOverview_": {
+        "properties": {
+          "dataset": {
+            "type": "string",
+            "enum": [
+              "real",
+              "mock"
+            ],
+            "title": "Dataset"
+          },
+          "serving_generation": {
+            "type": "string",
+            "title": "Serving Generation"
+          },
+          "gold_generation": {
+            "type": "string",
+            "title": "Gold Generation"
+          },
+          "catalog_generation": {
+            "type": "string",
+            "title": "Catalog Generation"
+          },
+          "silver_snapshot": {
+            "type": "string",
+            "title": "Silver Snapshot"
+          },
+          "industry_generation": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Industry Generation"
+          },
+          "search_generation": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Search Generation"
+          },
+          "analysis_as_of": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Analysis As Of"
+          },
+          "scoring_version": {
+            "type": "string",
+            "title": "Scoring Version"
+          },
+          "time_basis": {
+            "type": "string",
+            "title": "Time Basis"
+          },
+          "stale": {
+            "type": "boolean",
+            "title": "Stale"
+          },
+          "data": {
+            "$ref": "#/components/schemas/EventOverview"
+          }
+        },
+        "type": "object",
+        "required": [
+          "dataset",
+          "serving_generation",
+          "gold_generation",
+          "catalog_generation",
+          "silver_snapshot",
+          "industry_generation",
+          "search_generation",
+          "analysis_as_of",
+          "scoring_version",
+          "time_basis",
+          "stale",
+          "data"
+        ],
+        "title": "Envelope[EventOverview]"
+      },
+      "Envelope_IndustryGraph_": {
+        "properties": {
+          "dataset": {
+            "type": "string",
+            "enum": [
+              "real",
+              "mock"
+            ],
+            "title": "Dataset"
+          },
+          "serving_generation": {
+            "type": "string",
+            "title": "Serving Generation"
+          },
+          "gold_generation": {
+            "type": "string",
+            "title": "Gold Generation"
+          },
+          "catalog_generation": {
+            "type": "string",
+            "title": "Catalog Generation"
+          },
+          "silver_snapshot": {
+            "type": "string",
+            "title": "Silver Snapshot"
+          },
+          "industry_generation": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Industry Generation"
+          },
+          "search_generation": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Search Generation"
+          },
+          "analysis_as_of": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Analysis As Of"
+          },
+          "scoring_version": {
+            "type": "string",
+            "title": "Scoring Version"
+          },
+          "time_basis": {
+            "type": "string",
+            "title": "Time Basis"
+          },
+          "stale": {
+            "type": "boolean",
+            "title": "Stale"
+          },
+          "data": {
+            "$ref": "#/components/schemas/IndustryGraph"
+          }
+        },
+        "type": "object",
+        "required": [
+          "dataset",
+          "serving_generation",
+          "gold_generation",
+          "catalog_generation",
+          "silver_snapshot",
+          "industry_generation",
+          "search_generation",
+          "analysis_as_of",
+          "scoring_version",
+          "time_basis",
+          "stale",
+          "data"
+        ],
+        "title": "Envelope[IndustryGraph]"
+      },
+      "Envelope_Page_Document__": {
+        "properties": {
+          "dataset": {
+            "type": "string",
+            "enum": [
+              "real",
+              "mock"
+            ],
+            "title": "Dataset"
+          },
+          "serving_generation": {
+            "type": "string",
+            "title": "Serving Generation"
+          },
+          "gold_generation": {
+            "type": "string",
+            "title": "Gold Generation"
+          },
+          "catalog_generation": {
+            "type": "string",
+            "title": "Catalog Generation"
+          },
+          "silver_snapshot": {
+            "type": "string",
+            "title": "Silver Snapshot"
+          },
+          "industry_generation": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Industry Generation"
+          },
+          "search_generation": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Search Generation"
+          },
+          "analysis_as_of": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Analysis As Of"
+          },
+          "scoring_version": {
+            "type": "string",
+            "title": "Scoring Version"
+          },
+          "time_basis": {
+            "type": "string",
+            "title": "Time Basis"
+          },
+          "stale": {
+            "type": "boolean",
+            "title": "Stale"
+          },
+          "data": {
+            "$ref": "#/components/schemas/Page_Document_"
+          }
+        },
+        "type": "object",
+        "required": [
+          "dataset",
+          "serving_generation",
+          "gold_generation",
+          "catalog_generation",
+          "silver_snapshot",
+          "industry_generation",
+          "search_generation",
+          "analysis_as_of",
+          "scoring_version",
+          "time_basis",
+          "stale",
+          "data"
+        ],
+        "title": "Envelope[Page[Document]]"
+      },
+      "Envelope_Page_EventOverview__": {
+        "properties": {
+          "dataset": {
+            "type": "string",
+            "enum": [
+              "real",
+              "mock"
+            ],
+            "title": "Dataset"
+          },
+          "serving_generation": {
+            "type": "string",
+            "title": "Serving Generation"
+          },
+          "gold_generation": {
+            "type": "string",
+            "title": "Gold Generation"
+          },
+          "catalog_generation": {
+            "type": "string",
+            "title": "Catalog Generation"
+          },
+          "silver_snapshot": {
+            "type": "string",
+            "title": "Silver Snapshot"
+          },
+          "industry_generation": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Industry Generation"
+          },
+          "search_generation": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Search Generation"
+          },
+          "analysis_as_of": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Analysis As Of"
+          },
+          "scoring_version": {
+            "type": "string",
+            "title": "Scoring Version"
+          },
+          "time_basis": {
+            "type": "string",
+            "title": "Time Basis"
+          },
+          "stale": {
+            "type": "boolean",
+            "title": "Stale"
+          },
+          "data": {
+            "$ref": "#/components/schemas/Page_EventOverview_"
+          }
+        },
+        "type": "object",
+        "required": [
+          "dataset",
+          "serving_generation",
+          "gold_generation",
+          "catalog_generation",
+          "silver_snapshot",
+          "industry_generation",
+          "search_generation",
+          "analysis_as_of",
+          "scoring_version",
+          "time_basis",
+          "stale",
+          "data"
+        ],
+        "title": "Envelope[Page[EventOverview]]"
+      },
+      "Envelope_Page_IndustryProduct__": {
+        "properties": {
+          "dataset": {
+            "type": "string",
+            "enum": [
+              "real",
+              "mock"
+            ],
+            "title": "Dataset"
+          },
+          "serving_generation": {
+            "type": "string",
+            "title": "Serving Generation"
+          },
+          "gold_generation": {
+            "type": "string",
+            "title": "Gold Generation"
+          },
+          "catalog_generation": {
+            "type": "string",
+            "title": "Catalog Generation"
+          },
+          "silver_snapshot": {
+            "type": "string",
+            "title": "Silver Snapshot"
+          },
+          "industry_generation": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Industry Generation"
+          },
+          "search_generation": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Search Generation"
+          },
+          "analysis_as_of": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Analysis As Of"
+          },
+          "scoring_version": {
+            "type": "string",
+            "title": "Scoring Version"
+          },
+          "time_basis": {
+            "type": "string",
+            "title": "Time Basis"
+          },
+          "stale": {
+            "type": "boolean",
+            "title": "Stale"
+          },
+          "data": {
+            "$ref": "#/components/schemas/Page_IndustryProduct_"
+          }
+        },
+        "type": "object",
+        "required": [
+          "dataset",
+          "serving_generation",
+          "gold_generation",
+          "catalog_generation",
+          "silver_snapshot",
+          "industry_generation",
+          "search_generation",
+          "analysis_as_of",
+          "scoring_version",
+          "time_basis",
+          "stale",
+          "data"
+        ],
+        "title": "Envelope[Page[IndustryProduct]]"
+      },
+      "Envelope_Page_TimelineWindow__": {
+        "properties": {
+          "dataset": {
+            "type": "string",
+            "enum": [
+              "real",
+              "mock"
+            ],
+            "title": "Dataset"
+          },
+          "serving_generation": {
+            "type": "string",
+            "title": "Serving Generation"
+          },
+          "gold_generation": {
+            "type": "string",
+            "title": "Gold Generation"
+          },
+          "catalog_generation": {
+            "type": "string",
+            "title": "Catalog Generation"
+          },
+          "silver_snapshot": {
+            "type": "string",
+            "title": "Silver Snapshot"
+          },
+          "industry_generation": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Industry Generation"
+          },
+          "search_generation": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Search Generation"
+          },
+          "analysis_as_of": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Analysis As Of"
+          },
+          "scoring_version": {
+            "type": "string",
+            "title": "Scoring Version"
+          },
+          "time_basis": {
+            "type": "string",
+            "title": "Time Basis"
+          },
+          "stale": {
+            "type": "boolean",
+            "title": "Stale"
+          },
+          "data": {
+            "$ref": "#/components/schemas/Page_TimelineWindow_"
+          }
+        },
+        "type": "object",
+        "required": [
+          "dataset",
+          "serving_generation",
+          "gold_generation",
+          "catalog_generation",
+          "silver_snapshot",
+          "industry_generation",
+          "search_generation",
+          "analysis_as_of",
+          "scoring_version",
+          "time_basis",
+          "stale",
+          "data"
+        ],
+        "title": "Envelope[Page[TimelineWindow]]"
+      },
+      "Envelope_SearchResult_": {
+        "properties": {
+          "dataset": {
+            "type": "string",
+            "enum": [
+              "real",
+              "mock"
+            ],
+            "title": "Dataset"
+          },
+          "serving_generation": {
+            "type": "string",
+            "title": "Serving Generation"
+          },
+          "gold_generation": {
+            "type": "string",
+            "title": "Gold Generation"
+          },
+          "catalog_generation": {
+            "type": "string",
+            "title": "Catalog Generation"
+          },
+          "silver_snapshot": {
+            "type": "string",
+            "title": "Silver Snapshot"
+          },
+          "industry_generation": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Industry Generation"
+          },
+          "search_generation": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Search Generation"
+          },
+          "analysis_as_of": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Analysis As Of"
+          },
+          "scoring_version": {
+            "type": "string",
+            "title": "Scoring Version"
+          },
+          "time_basis": {
+            "type": "string",
+            "title": "Time Basis"
+          },
+          "stale": {
+            "type": "boolean",
+            "title": "Stale"
+          },
+          "data": {
+            "$ref": "#/components/schemas/SearchResult"
+          }
+        },
+        "type": "object",
+        "required": [
+          "dataset",
+          "serving_generation",
+          "gold_generation",
+          "catalog_generation",
+          "silver_snapshot",
+          "industry_generation",
+          "search_generation",
+          "analysis_as_of",
+          "scoring_version",
+          "time_basis",
+          "stale",
+          "data"
+        ],
+        "title": "Envelope[SearchResult]"
+      },
+      "Envelope_list_Source__": {
+        "properties": {
+          "dataset": {
+            "type": "string",
+            "enum": [
+              "real",
+              "mock"
+            ],
+            "title": "Dataset"
+          },
+          "serving_generation": {
+            "type": "string",
+            "title": "Serving Generation"
+          },
+          "gold_generation": {
+            "type": "string",
+            "title": "Gold Generation"
+          },
+          "catalog_generation": {
+            "type": "string",
+            "title": "Catalog Generation"
+          },
+          "silver_snapshot": {
+            "type": "string",
+            "title": "Silver Snapshot"
+          },
+          "industry_generation": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Industry Generation"
+          },
+          "search_generation": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Search Generation"
+          },
+          "analysis_as_of": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Analysis As Of"
+          },
+          "scoring_version": {
+            "type": "string",
+            "title": "Scoring Version"
+          },
+          "time_basis": {
+            "type": "string",
+            "title": "Time Basis"
+          },
+          "stale": {
+            "type": "boolean",
+            "title": "Stale"
+          },
+          "data": {
+            "items": {
+              "$ref": "#/components/schemas/Source"
+            },
+            "type": "array",
+            "title": "Data"
+          }
+        },
+        "type": "object",
+        "required": [
+          "dataset",
+          "serving_generation",
+          "gold_generation",
+          "catalog_generation",
+          "silver_snapshot",
+          "industry_generation",
+          "search_generation",
+          "analysis_as_of",
+          "scoring_version",
+          "time_basis",
+          "stale",
+          "data"
+        ],
+        "title": "Envelope[list[Source]]"
+      },
+      "Error": {
+        "properties": {
+          "code": {
+            "type": "string",
+            "title": "Code"
+          }
+        },
+        "type": "object",
+        "required": [
+          "code"
+        ],
+        "title": "Error"
+      },
+      "ErrorBody": {
+        "properties": {
+          "error": {
+            "$ref": "#/components/schemas/Error"
+          }
+        },
+        "type": "object",
+        "required": [
+          "error"
+        ],
+        "title": "ErrorBody"
+      },
+      "EventOverview": {
+        "properties": {
+          "event_id": {
+            "type": "string",
+            "title": "Event Id"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          },
+          "status": {
+            "type": "string",
+            "title": "Status"
+          },
+          "representative_doc_id": {
+            "type": "string",
+            "title": "Representative Doc Id"
+          },
+          "representative_revision_id": {
+            "type": "string",
+            "title": "Representative Revision Id"
+          },
+          "first_observed_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "First Observed At"
+          },
+          "last_observed_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Last Observed At"
+          },
+          "document_count": {
+            "type": "integer",
+            "title": "Document Count"
+          },
+          "catalog_document_count": {
+            "type": "integer",
+            "title": "Catalog Document Count"
+          },
+          "sources": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Sources"
+          },
+          "latest_window": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Window"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "analysis_status": {
+            "type": "string",
+            "title": "Analysis Status"
+          },
+          "weights": {
+            "additionalProperties": {
+              "type": "number"
+            },
+            "type": "object",
+            "title": "Weights"
+          }
+        },
+        "type": "object",
+        "required": [
+          "event_id",
+          "status",
+          "representative_doc_id",
+          "representative_revision_id",
+          "first_observed_at",
+          "last_observed_at",
+          "document_count",
+          "catalog_document_count",
+          "sources",
+          "latest_window",
+          "analysis_status",
+          "weights"
+        ],
+        "title": "EventOverview"
+      },
+      "FeatureUnavailable": {
+        "properties": {
+          "state": {
+            "type": "string",
+            "enum": [
+              "not_ready",
+              "corrupt",
+              "stale_parent",
+              "unavailable"
+            ],
+            "title": "State"
+          }
+        },
+        "type": "object",
+        "required": [
+          "state"
+        ],
+        "title": "FeatureUnavailable"
+      },
+      "Generation": {
+        "properties": {
+          "dataset": {
+            "type": "string",
+            "enum": [
+              "real",
+              "mock"
+            ],
+            "title": "Dataset"
+          },
+          "serving_generation": {
+            "type": "string",
+            "title": "Serving Generation"
+          },
+          "gold_generation": {
+            "type": "string",
+            "title": "Gold Generation"
+          },
+          "catalog_generation": {
+            "type": "string",
+            "title": "Catalog Generation"
+          },
+          "silver_snapshot": {
+            "type": "string",
+            "title": "Silver Snapshot"
+          },
+          "industry_generation": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Industry Generation"
+          },
+          "search_generation": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Search Generation"
+          },
+          "analysis_as_of": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Analysis As Of"
+          },
+          "scoring_version": {
+            "type": "string",
+            "title": "Scoring Version"
+          },
+          "time_basis": {
+            "type": "string",
+            "title": "Time Basis"
+          }
+        },
+        "type": "object",
+        "required": [
+          "dataset",
+          "serving_generation",
+          "gold_generation",
+          "catalog_generation",
+          "silver_snapshot",
+          "industry_generation",
+          "search_generation",
+          "analysis_as_of",
+          "scoring_version",
+          "time_basis"
+        ],
+        "title": "Generation"
+      },
+      "Health": {
+        "properties": {
+          "status": {
+            "type": "string",
+            "const": "ok",
+            "title": "Status",
+            "default": "ok"
+          }
+        },
+        "type": "object",
+        "title": "Health"
+      },
+      "IndustryEdge": {
+        "properties": {
+          "supplier_code": {
+            "type": "string",
+            "title": "Supplier Code"
+          },
+          "using_code": {
+            "type": "string",
+            "title": "Using Code"
+          },
+          "amount_million_krw": {
+            "type": "integer",
+            "title": "Amount Million Krw"
+          },
+          "cell": {
+            "type": "string",
+            "title": "Cell"
+          },
+          "publisher": {
+            "type": "string",
+            "title": "Publisher"
+          },
+          "distributor": {
+            "type": "string",
+            "title": "Distributor"
+          },
+          "source_url": {
+            "type": "string",
+            "title": "Source Url"
+          },
+          "source_sha256": {
+            "type": "string",
+            "title": "Source Sha256"
+          },
+          "reference_year": {
+            "type": "integer",
+            "title": "Reference Year"
+          },
+          "price_basis": {
+            "type": "string",
+            "title": "Price Basis"
+          },
+          "unit": {
+            "type": "string",
+            "title": "Unit"
+          },
+          "sheet": {
+            "type": "string",
+            "title": "Sheet"
+          },
+          "classification": {
+            "type": "string",
+            "title": "Classification"
+          },
+          "limitations": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Limitations"
+          },
+          "event_id": {
+            "type": "string",
+            "title": "Event Id"
+          },
+          "id": {
+            "type": "string",
+            "title": "Id",
+            "readOnly": true
+          },
+          "source": {
+            "type": "string",
+            "title": "Source",
+            "readOnly": true
+          },
+          "target": {
+            "type": "string",
+            "title": "Target",
+            "readOnly": true
+          }
+        },
+        "type": "object",
+        "required": [
+          "supplier_code",
+          "using_code",
+          "amount_million_krw",
+          "cell",
+          "publisher",
+          "distributor",
+          "source_url",
+          "source_sha256",
+          "reference_year",
+          "price_basis",
+          "unit",
+          "sheet",
+          "classification",
+          "limitations",
+          "event_id",
+          "id",
+          "source",
+          "target"
+        ],
+        "title": "IndustryEdge"
+      },
+      "IndustryGraph": {
+        "properties": {
+          "mappings": {
+            "items": {
+              "$ref": "#/components/schemas/IndustryMapping"
+            },
+            "type": "array",
+            "title": "Mappings"
+          },
+          "nodes": {
+            "items": {
+              "$ref": "#/components/schemas/IndustryNode"
+            },
+            "type": "array",
+            "title": "Nodes"
+          },
+          "edges": {
+            "items": {
+              "$ref": "#/components/schemas/IndustryEdge"
+            },
+            "type": "array",
+            "title": "Edges"
+          },
+          "paths": {
+            "items": {
+              "$ref": "#/components/schemas/IndustryPath"
+            },
+            "type": "array",
+            "title": "Paths"
+          },
+          "max_hops": {
+            "type": "integer",
+            "title": "Max Hops"
+          },
+          "node_limit": {
+            "type": "integer",
+            "title": "Node Limit"
+          },
+          "edge_limit": {
+            "type": "integer",
+            "title": "Edge Limit"
+          },
+          "path_limit": {
+            "type": "integer",
+            "title": "Path Limit"
+          },
+          "total_nodes": {
+            "type": "integer",
+            "title": "Total Nodes"
+          },
+          "total_edges": {
+            "type": "integer",
+            "title": "Total Edges"
+          },
+          "total_paths": {
+            "type": "integer",
+            "title": "Total Paths"
+          },
+          "truncated": {
+            "type": "boolean",
+            "title": "Truncated"
+          }
+        },
+        "type": "object",
+        "required": [
+          "mappings",
+          "nodes",
+          "edges",
+          "paths",
+          "max_hops",
+          "node_limit",
+          "edge_limit",
+          "path_limit",
+          "total_nodes",
+          "total_edges",
+          "total_paths",
+          "truncated"
+        ],
+        "title": "IndustryGraph"
+      },
+      "IndustryMapping": {
+        "properties": {
+          "publisher": {
+            "type": "string",
+            "title": "Publisher"
+          },
+          "distributor": {
+            "type": "string",
+            "title": "Distributor"
+          },
+          "source_url": {
+            "type": "string",
+            "title": "Source Url"
+          },
+          "source_sha256": {
+            "type": "string",
+            "title": "Source Sha256"
+          },
+          "reference_year": {
+            "type": "integer",
+            "title": "Reference Year"
+          },
+          "price_basis": {
+            "type": "string",
+            "title": "Price Basis"
+          },
+          "unit": {
+            "type": "string",
+            "title": "Unit"
+          },
+          "sheet": {
+            "type": "string",
+            "title": "Sheet"
+          },
+          "classification": {
+            "type": "string",
+            "title": "Classification"
+          },
+          "limitations": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Limitations"
+          },
+          "event_id": {
+            "type": "string",
+            "title": "Event Id"
+          },
+          "mapping_status": {
+            "type": "string",
+            "title": "Mapping Status"
+          },
+          "mapping_algorithm_version": {
+            "type": "string",
+            "title": "Mapping Algorithm Version"
+          },
+          "industry_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Industry Code"
+          },
+          "industry_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Industry Name"
+          },
+          "relevance_score": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Relevance Score"
+          },
+          "rank": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rank"
+          },
+          "doc_id": {
+            "type": "string",
+            "title": "Doc Id"
+          },
+          "revision_id": {
+            "type": "string",
+            "title": "Revision Id"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "description_ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description Ref"
+          },
+          "profile_count": {
+            "type": "integer",
+            "title": "Profile Count"
+          },
+          "official_product_count": {
+            "type": "integer",
+            "title": "Official Product Count"
+          }
+        },
+        "type": "object",
+        "required": [
+          "publisher",
+          "distributor",
+          "source_url",
+          "source_sha256",
+          "reference_year",
+          "price_basis",
+          "unit",
+          "sheet",
+          "classification",
+          "limitations",
+          "event_id",
+          "mapping_status",
+          "mapping_algorithm_version",
+          "doc_id",
+          "revision_id",
+          "profile_count",
+          "official_product_count"
+        ],
+        "title": "IndustryMapping"
+      },
+      "IndustryMappingStatus": {
+        "properties": {
+          "mapping_status": {
+            "type": "string",
+            "enum": [
+              "mapped",
+              "inactive",
+              "no_match",
+              "insufficient_evidence"
+            ],
+            "title": "Mapping Status"
+          },
+          "reason_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason Code"
+          },
+          "eligible_document_count": {
+            "type": "integer",
+            "title": "Eligible Document Count"
+          },
+          "profile_count": {
+            "type": "integer",
+            "title": "Profile Count"
+          },
+          "official_product_count": {
+            "type": "integer",
+            "title": "Official Product Count"
+          },
+          "candidate_count": {
+            "type": "integer",
+            "title": "Candidate Count"
+          },
+          "mapped_count": {
+            "type": "integer",
+            "title": "Mapped Count"
+          }
+        },
+        "type": "object",
+        "required": [
+          "mapping_status",
+          "reason_code",
+          "eligible_document_count",
+          "profile_count",
+          "official_product_count",
+          "candidate_count",
+          "mapped_count"
+        ],
+        "title": "IndustryMappingStatus"
+      },
+      "IndustryNode": {
+        "properties": {
+          "publisher": {
+            "type": "string",
+            "title": "Publisher"
+          },
+          "distributor": {
+            "type": "string",
+            "title": "Distributor"
+          },
+          "source_url": {
+            "type": "string",
+            "title": "Source Url"
+          },
+          "source_sha256": {
+            "type": "string",
+            "title": "Source Sha256"
+          },
+          "reference_year": {
+            "type": "integer",
+            "title": "Reference Year"
+          },
+          "price_basis": {
+            "type": "string",
+            "title": "Price Basis"
+          },
+          "unit": {
+            "type": "string",
+            "title": "Unit"
+          },
+          "sheet": {
+            "type": "string",
+            "title": "Sheet"
+          },
+          "classification": {
+            "type": "string",
+            "title": "Classification"
+          },
+          "limitations": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Limitations"
+          },
+          "event_id": {
+            "type": "string",
+            "title": "Event Id"
+          },
+          "industry_code": {
+            "type": "string",
+            "title": "Industry Code"
+          },
+          "industry_name": {
+            "type": "string",
+            "title": "Industry Name"
+          },
+          "is_mapped": {
+            "type": "boolean",
+            "title": "Is Mapped"
+          },
+          "id": {
+            "type": "string",
+            "title": "Id",
+            "readOnly": true
+          }
+        },
+        "type": "object",
+        "required": [
+          "publisher",
+          "distributor",
+          "source_url",
+          "source_sha256",
+          "reference_year",
+          "price_basis",
+          "unit",
+          "sheet",
+          "classification",
+          "limitations",
+          "event_id",
+          "industry_code",
+          "industry_name",
+          "is_mapped",
+          "id"
+        ],
+        "title": "IndustryNode"
+      },
+      "IndustryPath": {
+        "properties": {
+          "publisher": {
+            "type": "string",
+            "title": "Publisher"
+          },
+          "distributor": {
+            "type": "string",
+            "title": "Distributor"
+          },
+          "source_url": {
+            "type": "string",
+            "title": "Source Url"
+          },
+          "source_sha256": {
+            "type": "string",
+            "title": "Source Sha256"
+          },
+          "reference_year": {
+            "type": "integer",
+            "title": "Reference Year"
+          },
+          "price_basis": {
+            "type": "string",
+            "title": "Price Basis"
+          },
+          "unit": {
+            "type": "string",
+            "title": "Unit"
+          },
+          "sheet": {
+            "type": "string",
+            "title": "Sheet"
+          },
+          "classification": {
+            "type": "string",
+            "title": "Classification"
+          },
+          "limitations": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Limitations"
+          },
+          "event_id": {
+            "type": "string",
+            "title": "Event Id"
+          },
+          "anchor_industry_code": {
+            "type": "string",
+            "title": "Anchor Industry Code"
+          },
+          "direction": {
+            "type": "string",
+            "enum": [
+              "supply_downstream",
+              "demand_upstream",
+              "within_industry"
+            ],
+            "title": "Direction"
+          },
+          "hop_count": {
+            "type": "integer",
+            "enum": [
+              1,
+              2
+            ],
+            "title": "Hop Count"
+          },
+          "path_codes": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Path Codes"
+          },
+          "route_id": {
+            "type": "string",
+            "title": "Route Id"
+          },
+          "links": {
+            "items": {
+              "$ref": "#/components/schemas/TradeLink"
+            },
+            "type": "array",
+            "title": "Links"
+          }
+        },
+        "type": "object",
+        "required": [
+          "publisher",
+          "distributor",
+          "source_url",
+          "source_sha256",
+          "reference_year",
+          "price_basis",
+          "unit",
+          "sheet",
+          "classification",
+          "limitations",
+          "event_id",
+          "anchor_industry_code",
+          "direction",
+          "hop_count",
+          "path_codes",
+          "route_id",
+          "links"
+        ],
+        "title": "IndustryPath"
+      },
+      "IndustryProduct": {
+        "properties": {
+          "publisher": {
+            "type": "string",
+            "title": "Publisher"
+          },
+          "distributor": {
+            "type": "string",
+            "title": "Distributor"
+          },
+          "source_url": {
+            "type": "string",
+            "title": "Source Url"
+          },
+          "source_sha256": {
+            "type": "string",
+            "title": "Source Sha256"
+          },
+          "reference_year": {
+            "type": "integer",
+            "title": "Reference Year"
+          },
+          "price_basis": {
+            "type": "string",
+            "title": "Price Basis"
+          },
+          "unit": {
+            "type": "string",
+            "title": "Unit"
+          },
+          "sheet": {
+            "type": "string",
+            "title": "Sheet"
+          },
+          "classification": {
+            "type": "string",
+            "title": "Classification"
+          },
+          "limitations": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Limitations"
+          },
+          "industry_code": {
+            "type": "string",
+            "title": "Industry Code"
+          },
+          "industry_name": {
+            "type": "string",
+            "title": "Industry Name"
+          }
+        },
+        "type": "object",
+        "required": [
+          "publisher",
+          "distributor",
+          "source_url",
+          "source_sha256",
+          "reference_year",
+          "price_basis",
+          "unit",
+          "sheet",
+          "classification",
+          "limitations",
+          "industry_code",
+          "industry_name"
+        ],
+        "title": "IndustryProduct"
+      },
+      "IndustryProvenance": {
+        "properties": {
+          "publisher": {
+            "type": "string",
+            "title": "Publisher"
+          },
+          "distributor": {
+            "type": "string",
+            "title": "Distributor"
+          },
+          "source_url": {
+            "type": "string",
+            "title": "Source Url"
+          },
+          "source_sha256": {
+            "type": "string",
+            "title": "Source Sha256"
+          },
+          "reference_year": {
+            "type": "integer",
+            "title": "Reference Year"
+          },
+          "price_basis": {
+            "type": "string",
+            "title": "Price Basis"
+          },
+          "unit": {
+            "type": "string",
+            "title": "Unit"
+          },
+          "sheet": {
+            "type": "string",
+            "title": "Sheet"
+          }
+        },
+        "type": "object",
+        "required": [
+          "publisher",
+          "distributor",
+          "source_url",
+          "source_sha256",
+          "reference_year",
+          "price_basis",
+          "unit",
+          "sheet"
+        ],
+        "title": "IndustryProvenance"
+      },
+      "IndustryReady": {
+        "properties": {
+          "state": {
+            "type": "string",
+            "const": "ready",
+            "title": "State"
+          },
+          "generation": {
+            "type": "string",
+            "title": "Generation"
+          }
+        },
+        "type": "object",
+        "required": [
+          "state",
+          "generation"
+        ],
+        "title": "IndustryReady"
+      },
+      "Page_Document_": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/Document"
+            },
+            "type": "array",
+            "title": "Items"
+          },
+          "limit": {
+            "type": "integer",
+            "title": "Limit"
+          },
+          "offset": {
+            "type": "integer",
+            "title": "Offset"
+          },
+          "total": {
+            "type": "integer",
+            "title": "Total"
+          }
+        },
+        "type": "object",
+        "required": [
+          "items",
+          "limit",
+          "offset",
+          "total"
+        ],
+        "title": "Page[Document]"
+      },
+      "Page_EventOverview_": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/EventOverview"
+            },
+            "type": "array",
+            "title": "Items"
+          },
+          "limit": {
+            "type": "integer",
+            "title": "Limit"
+          },
+          "offset": {
+            "type": "integer",
+            "title": "Offset"
+          },
+          "total": {
+            "type": "integer",
+            "title": "Total"
+          }
+        },
+        "type": "object",
+        "required": [
+          "items",
+          "limit",
+          "offset",
+          "total"
+        ],
+        "title": "Page[EventOverview]"
+      },
+      "Page_IndustryProduct_": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/IndustryProduct"
+            },
+            "type": "array",
+            "title": "Items"
+          },
+          "limit": {
+            "type": "integer",
+            "title": "Limit"
+          },
+          "offset": {
+            "type": "integer",
+            "title": "Offset"
+          },
+          "total": {
+            "type": "integer",
+            "title": "Total"
+          }
+        },
+        "type": "object",
+        "required": [
+          "items",
+          "limit",
+          "offset",
+          "total"
+        ],
+        "title": "Page[IndustryProduct]"
+      },
+      "Page_TimelineWindow_": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/TimelineWindow"
+            },
+            "type": "array",
+            "title": "Items"
+          },
+          "limit": {
+            "type": "integer",
+            "title": "Limit"
+          },
+          "offset": {
+            "type": "integer",
+            "title": "Offset"
+          },
+          "total": {
+            "type": "integer",
+            "title": "Total"
+          }
+        },
+        "type": "object",
+        "required": [
+          "items",
+          "limit",
+          "offset",
+          "total"
+        ],
+        "title": "Page[TimelineWindow]"
+      },
+      "Page_TopicDocument_": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/TopicDocument"
+            },
+            "type": "array",
+            "title": "Items"
+          },
+          "limit": {
+            "type": "integer",
+            "title": "Limit"
+          },
+          "offset": {
+            "type": "integer",
+            "title": "Offset"
+          },
+          "total": {
+            "type": "integer",
+            "title": "Total"
+          }
+        },
+        "type": "object",
+        "required": [
+          "items",
+          "limit",
+          "offset",
+          "total"
+        ],
+        "title": "Page[TopicDocument]"
+      },
+      "Page_TopicOverview_": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/TopicOverview"
+            },
+            "type": "array",
+            "title": "Items"
+          },
+          "limit": {
+            "type": "integer",
+            "title": "Limit"
+          },
+          "offset": {
+            "type": "integer",
+            "title": "Offset"
+          },
+          "total": {
+            "type": "integer",
+            "title": "Total"
+          }
+        },
+        "type": "object",
+        "required": [
+          "items",
+          "limit",
+          "offset",
+          "total"
+        ],
+        "title": "Page[TopicOverview]"
+      },
+      "Page_TopicTimelineWindow_": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/TopicTimelineWindow"
+            },
+            "type": "array",
+            "title": "Items"
+          },
+          "limit": {
+            "type": "integer",
+            "title": "Limit"
+          },
+          "offset": {
+            "type": "integer",
+            "title": "Offset"
+          },
+          "total": {
+            "type": "integer",
+            "title": "Total"
+          }
+        },
+        "type": "object",
+        "required": [
+          "items",
+          "limit",
+          "offset",
+          "total"
+        ],
+        "title": "Page[TopicTimelineWindow]"
+      },
+      "SearchMatch": {
+        "properties": {
+          "key": {
+            "type": "string",
+            "title": "Key"
+          },
+          "document": {
+            "$ref": "#/components/schemas/Document"
+          },
+          "event_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Event Id"
+          },
+          "event_title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Event Title"
+          },
+          "cosine_similarity": {
+            "type": "number",
+            "title": "Cosine Similarity"
+          }
+        },
+        "type": "object",
+        "required": [
+          "key",
+          "document",
+          "event_id",
+          "event_title",
+          "cosine_similarity"
+        ],
+        "title": "SearchMatch"
+      },
+      "SearchReady": {
+        "properties": {
+          "state": {
+            "type": "string",
+            "const": "ready",
+            "title": "State"
+          },
+          "generation": {
+            "type": "string",
+            "title": "Generation"
+          },
+          "publication": {
+            "type": "string",
+            "title": "Publication"
+          }
+        },
+        "type": "object",
+        "required": [
+          "state",
+          "generation",
+          "publication"
+        ],
+        "title": "SearchReady"
+      },
+      "SearchRequest": {
+        "properties": {
+          "query": {
+            "type": "string",
+            "maxLength": 2000,
+            "minLength": 1,
+            "title": "Query"
+          },
+          "target": {
+            "type": "string",
+            "enum": [
+              "documents",
+              "events"
+            ],
+            "title": "Target",
+            "default": "documents"
+          },
+          "top_k": {
+            "type": "integer",
+            "maximum": 50.0,
+            "minimum": 1.0,
+            "title": "Top K",
+            "default": 10
+          },
+          "sources": {
+            "items": {
+              "type": "string",
+              "maxLength": 128,
+              "minLength": 1
+            },
+            "type": "array",
+            "maxItems": 10,
+            "title": "Sources",
+            "default": []
+          },
+          "event_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 128,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Event Id"
+          },
+          "industry_code": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 128,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Industry Code"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "query"
+        ],
+        "title": "SearchRequest"
+      },
+      "SearchResult": {
+        "properties": {
+          "target": {
+            "type": "string",
+            "enum": [
+              "documents",
+              "events"
+            ],
+            "title": "Target"
+          },
+          "policy": {
+            "type": "string",
+            "const": "cosine_similarity",
+            "title": "Policy",
+            "default": "cosine_similarity"
+          },
+          "matches": {
+            "items": {
+              "$ref": "#/components/schemas/SearchMatch"
+            },
+            "type": "array",
+            "title": "Matches"
+          }
+        },
+        "type": "object",
+        "required": [
+          "target",
+          "matches"
+        ],
+        "title": "SearchResult"
+      },
+      "Source": {
+        "properties": {
+          "source": {
+            "type": "string",
+            "title": "Source"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "dataset": {
+            "type": "string",
+            "enum": [
+              "real",
+              "mock"
+            ],
+            "title": "Dataset"
+          },
+          "collection_state": {
+            "type": "string",
+            "title": "Collection State"
+          },
+          "analysis_state": {
+            "type": "string",
+            "title": "Analysis State"
+          },
+          "embedding_state": {
+            "type": "string",
+            "title": "Embedding State"
+          },
+          "metadata_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Metadata Count"
+          },
+          "coverage_start": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Coverage Start"
+          },
+          "coverage_end": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Coverage End"
+          },
+          "source_reported_zero_days": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Reported Zero Days"
+          },
+          "used_calls": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Used Calls"
+          },
+          "remaining_calls": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Remaining Calls"
+          },
+          "source_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Url"
+          }
+        },
+        "type": "object",
+        "required": [
+          "source",
+          "name",
+          "dataset",
+          "collection_state",
+          "analysis_state",
+          "embedding_state"
+        ],
+        "title": "Source"
+      },
+      "Status": {
+        "properties": {
+          "data_state": {
+            "type": "string",
+            "enum": [
+              "ready",
+              "empty",
+              "unavailable",
+              "previous"
+            ],
+            "title": "Data State"
+          },
+          "active": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Generation"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "loading_failed": {
+            "type": "boolean",
+            "title": "Loading Failed"
+          },
+          "events": {
+            "type": "integer",
+            "title": "Events"
+          },
+          "industry_available": {
+            "type": "boolean",
+            "title": "Industry Available"
+          },
+          "search_state": {
+            "type": "string",
+            "enum": [
+              "index_unavailable",
+              "ai_unconfigured",
+              "ready_to_request"
+            ],
+            "title": "Search State"
+          }
+        },
+        "type": "object",
+        "required": [
+          "data_state",
+          "active",
+          "loading_failed",
+          "events",
+          "industry_available",
+          "search_state"
+        ],
+        "title": "Status"
+      },
+      "TimelineWindow": {
+        "properties": {
+          "event_id": {
+            "type": "string",
+            "title": "Event Id"
+          },
+          "event_window_id": {
+            "type": "string",
+            "title": "Event Window Id"
+          },
+          "window_start": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Window Start"
+          },
+          "window_end": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Window End"
+          },
+          "document_count": {
+            "type": "integer",
+            "title": "Document Count"
+          },
+          "source_count": {
+            "type": "integer",
+            "title": "Source Count"
+          },
+          "covered_sources": {
+            "type": "integer",
+            "title": "Covered Sources"
+          },
+          "source_cohort_size": {
+            "type": "integer",
+            "title": "Source Cohort Size"
+          },
+          "coverage_complete": {
+            "type": "boolean",
+            "title": "Coverage Complete"
+          },
+          "baseline_status": {
+            "type": "string",
+            "title": "Baseline Status"
+          },
+          "baseline_mean": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Baseline Mean"
+          },
+          "baseline_total_documents": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Baseline Total Documents"
+          },
+          "baseline_windows_observed": {
+            "type": "integer",
+            "title": "Baseline Windows Observed"
+          },
+          "volume_score": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Volume Score"
+          },
+          "growth_score": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Growth Score"
+          },
+          "growth_raw_ratio": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Growth Raw Ratio"
+          },
+          "diversity_score": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Diversity Score"
+          },
+          "persistence_score": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Persistence Score"
+          },
+          "recency_score": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Recency Score"
+          },
+          "confidence": {
+            "type": "number",
+            "title": "Confidence"
+          },
+          "analysis_status": {
+            "type": "string",
+            "title": "Analysis Status"
+          },
+          "trend_score": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Trend Score"
+          },
+          "sources": {
+            "items": {
+              "$ref": "#/components/schemas/WindowSource"
+            },
+            "type": "array",
+            "title": "Sources"
+          },
+          "weights": {
+            "additionalProperties": {
+              "type": "number"
+            },
+            "type": "object",
+            "title": "Weights"
+          }
+        },
+        "type": "object",
+        "required": [
+          "event_id",
+          "event_window_id",
+          "window_start",
+          "window_end",
+          "document_count",
+          "source_count",
+          "covered_sources",
+          "source_cohort_size",
+          "coverage_complete",
+          "baseline_status",
+          "baseline_windows_observed",
+          "confidence",
+          "analysis_status",
+          "sources",
+          "weights"
+        ],
+        "title": "TimelineWindow"
+      },
+      "TopicDetail": {
+        "properties": {
+          "topic_id": {
+            "type": "string",
+            "title": "Topic Id"
+          },
+          "status": {
+            "type": "string",
+            "title": "Status"
+          },
+          "catalog_document_count": {
+            "type": "integer",
+            "title": "Catalog Document Count"
+          },
+          "undated_eligible_document_count": {
+            "type": "integer",
+            "title": "Undated Eligible Document Count"
+          },
+          "first_dated_window": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "First Dated Window"
+          },
+          "latest_window": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TopicWindow"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "industry": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/IndustryMappingStatus"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "event_links_status": {
+            "type": "string",
+            "enum": [
+              "linked",
+              "not_linked"
+            ],
+            "title": "Event Links Status"
+          }
+        },
+        "type": "object",
+        "required": [
+          "topic_id",
+          "status",
+          "catalog_document_count",
+          "undated_eligible_document_count",
+          "first_dated_window",
+          "latest_window",
+          "industry",
+          "event_links_status"
+        ],
+        "title": "TopicDetail"
+      },
+      "TopicDocument": {
+        "properties": {
+          "source": {
+            "type": "string",
+            "title": "Source"
+          },
+          "doc_id": {
+            "type": "string",
+            "title": "Doc Id"
+          },
+          "revision_id": {
+            "type": "string",
+            "title": "Revision Id"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          },
+          "canonical_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Canonical Url"
+          }
+        },
+        "type": "object",
+        "required": [
+          "source",
+          "doc_id",
+          "revision_id",
+          "title",
+          "canonical_url"
+        ],
+        "title": "TopicDocument"
+      },
+      "TopicEnvelope_Annotated_Union_TopicSearchTopics__TopicSearchDocuments___FieldInfo_annotation_NoneType__required_True__discriminator__target____": {
+        "properties": {
+          "dataset": {
+            "type": "string",
+            "const": "mock",
+            "title": "Dataset"
+          },
+          "serving_generation": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Serving Generation"
+          },
+          "serving_publication": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^([0-9a-f]{64})-[0-9a-f]{32}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Serving Publication"
+          },
+          "topic_gold_generation": {
+            "type": "string",
+            "title": "Topic Gold Generation"
+          },
+          "topic_catalog_generation": {
+            "type": "string",
+            "title": "Topic Catalog Generation"
+          },
+          "topic_input_generation": {
+            "type": "string",
+            "title": "Topic Input Generation"
+          },
+          "silver_snapshot": {
+            "type": "string",
+            "title": "Silver Snapshot"
+          },
+          "analysis_as_of": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Analysis As Of"
+          },
+          "input_as_of": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Input As Of"
+          },
+          "published_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Published At"
+          },
+          "stale": {
+            "type": "boolean",
+            "title": "Stale"
+          },
+          "features": {
+            "$ref": "#/components/schemas/TopicFeatures"
+          },
+          "data": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/TopicSearchTopics"
+              },
+              {
+                "$ref": "#/components/schemas/TopicSearchDocuments"
+              }
+            ],
+            "title": "Data",
+            "discriminator": {
+              "propertyName": "target",
+              "mapping": {
+                "documents": "#/components/schemas/TopicSearchDocuments",
+                "topics": "#/components/schemas/TopicSearchTopics"
+              }
+            }
+          }
+        },
+        "type": "object",
+        "required": [
+          "dataset",
+          "serving_generation",
+          "serving_publication",
+          "topic_gold_generation",
+          "topic_catalog_generation",
+          "topic_input_generation",
+          "silver_snapshot",
+          "analysis_as_of",
+          "input_as_of",
+          "published_at",
+          "stale",
+          "features",
+          "data"
+        ],
+        "title": "TopicEnvelope[Annotated[Union[TopicSearchTopics, TopicSearchDocuments], FieldInfo(annotation=NoneType, required=True, discriminator='target')]]"
+      },
+      "TopicEnvelope_Page_TopicDocument__": {
+        "properties": {
+          "dataset": {
+            "type": "string",
+            "const": "mock",
+            "title": "Dataset"
+          },
+          "serving_generation": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Serving Generation"
+          },
+          "serving_publication": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^([0-9a-f]{64})-[0-9a-f]{32}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Serving Publication"
+          },
+          "topic_gold_generation": {
+            "type": "string",
+            "title": "Topic Gold Generation"
+          },
+          "topic_catalog_generation": {
+            "type": "string",
+            "title": "Topic Catalog Generation"
+          },
+          "topic_input_generation": {
+            "type": "string",
+            "title": "Topic Input Generation"
+          },
+          "silver_snapshot": {
+            "type": "string",
+            "title": "Silver Snapshot"
+          },
+          "analysis_as_of": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Analysis As Of"
+          },
+          "input_as_of": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Input As Of"
+          },
+          "published_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Published At"
+          },
+          "stale": {
+            "type": "boolean",
+            "title": "Stale"
+          },
+          "features": {
+            "$ref": "#/components/schemas/TopicFeatures"
+          },
+          "data": {
+            "$ref": "#/components/schemas/Page_TopicDocument_"
+          }
+        },
+        "type": "object",
+        "required": [
+          "dataset",
+          "serving_generation",
+          "serving_publication",
+          "topic_gold_generation",
+          "topic_catalog_generation",
+          "topic_input_generation",
+          "silver_snapshot",
+          "analysis_as_of",
+          "input_as_of",
+          "published_at",
+          "stale",
+          "features",
+          "data"
+        ],
+        "title": "TopicEnvelope[Page[TopicDocument]]"
+      },
+      "TopicEnvelope_Page_TopicOverview__": {
+        "properties": {
+          "dataset": {
+            "type": "string",
+            "const": "mock",
+            "title": "Dataset"
+          },
+          "serving_generation": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Serving Generation"
+          },
+          "serving_publication": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^([0-9a-f]{64})-[0-9a-f]{32}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Serving Publication"
+          },
+          "topic_gold_generation": {
+            "type": "string",
+            "title": "Topic Gold Generation"
+          },
+          "topic_catalog_generation": {
+            "type": "string",
+            "title": "Topic Catalog Generation"
+          },
+          "topic_input_generation": {
+            "type": "string",
+            "title": "Topic Input Generation"
+          },
+          "silver_snapshot": {
+            "type": "string",
+            "title": "Silver Snapshot"
+          },
+          "analysis_as_of": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Analysis As Of"
+          },
+          "input_as_of": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Input As Of"
+          },
+          "published_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Published At"
+          },
+          "stale": {
+            "type": "boolean",
+            "title": "Stale"
+          },
+          "features": {
+            "$ref": "#/components/schemas/TopicFeatures"
+          },
+          "data": {
+            "$ref": "#/components/schemas/Page_TopicOverview_"
+          }
+        },
+        "type": "object",
+        "required": [
+          "dataset",
+          "serving_generation",
+          "serving_publication",
+          "topic_gold_generation",
+          "topic_catalog_generation",
+          "topic_input_generation",
+          "silver_snapshot",
+          "analysis_as_of",
+          "input_as_of",
+          "published_at",
+          "stale",
+          "features",
+          "data"
+        ],
+        "title": "TopicEnvelope[Page[TopicOverview]]"
+      },
+      "TopicEnvelope_Page_TopicTimelineWindow__": {
+        "properties": {
+          "dataset": {
+            "type": "string",
+            "const": "mock",
+            "title": "Dataset"
+          },
+          "serving_generation": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Serving Generation"
+          },
+          "serving_publication": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^([0-9a-f]{64})-[0-9a-f]{32}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Serving Publication"
+          },
+          "topic_gold_generation": {
+            "type": "string",
+            "title": "Topic Gold Generation"
+          },
+          "topic_catalog_generation": {
+            "type": "string",
+            "title": "Topic Catalog Generation"
+          },
+          "topic_input_generation": {
+            "type": "string",
+            "title": "Topic Input Generation"
+          },
+          "silver_snapshot": {
+            "type": "string",
+            "title": "Silver Snapshot"
+          },
+          "analysis_as_of": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Analysis As Of"
+          },
+          "input_as_of": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Input As Of"
+          },
+          "published_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Published At"
+          },
+          "stale": {
+            "type": "boolean",
+            "title": "Stale"
+          },
+          "features": {
+            "$ref": "#/components/schemas/TopicFeatures"
+          },
+          "data": {
+            "$ref": "#/components/schemas/Page_TopicTimelineWindow_"
+          }
+        },
+        "type": "object",
+        "required": [
+          "dataset",
+          "serving_generation",
+          "serving_publication",
+          "topic_gold_generation",
+          "topic_catalog_generation",
+          "topic_input_generation",
+          "silver_snapshot",
+          "analysis_as_of",
+          "input_as_of",
+          "published_at",
+          "stale",
+          "features",
+          "data"
+        ],
+        "title": "TopicEnvelope[Page[TopicTimelineWindow]]"
+      },
+      "TopicEnvelope_TopicDetail_": {
+        "properties": {
+          "dataset": {
+            "type": "string",
+            "const": "mock",
+            "title": "Dataset"
+          },
+          "serving_generation": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Serving Generation"
+          },
+          "serving_publication": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^([0-9a-f]{64})-[0-9a-f]{32}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Serving Publication"
+          },
+          "topic_gold_generation": {
+            "type": "string",
+            "title": "Topic Gold Generation"
+          },
+          "topic_catalog_generation": {
+            "type": "string",
+            "title": "Topic Catalog Generation"
+          },
+          "topic_input_generation": {
+            "type": "string",
+            "title": "Topic Input Generation"
+          },
+          "silver_snapshot": {
+            "type": "string",
+            "title": "Silver Snapshot"
+          },
+          "analysis_as_of": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Analysis As Of"
+          },
+          "input_as_of": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Input As Of"
+          },
+          "published_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Published At"
+          },
+          "stale": {
+            "type": "boolean",
+            "title": "Stale"
+          },
+          "features": {
+            "$ref": "#/components/schemas/TopicFeatures"
+          },
+          "data": {
+            "$ref": "#/components/schemas/TopicDetail"
+          }
+        },
+        "type": "object",
+        "required": [
+          "dataset",
+          "serving_generation",
+          "serving_publication",
+          "topic_gold_generation",
+          "topic_catalog_generation",
+          "topic_input_generation",
+          "silver_snapshot",
+          "analysis_as_of",
+          "input_as_of",
+          "published_at",
+          "stale",
+          "features",
+          "data"
+        ],
+        "title": "TopicEnvelope[TopicDetail]"
+      },
+      "TopicEnvelope_TopicEventPage_": {
+        "properties": {
+          "dataset": {
+            "type": "string",
+            "const": "mock",
+            "title": "Dataset"
+          },
+          "serving_generation": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Serving Generation"
+          },
+          "serving_publication": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^([0-9a-f]{64})-[0-9a-f]{32}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Serving Publication"
+          },
+          "topic_gold_generation": {
+            "type": "string",
+            "title": "Topic Gold Generation"
+          },
+          "topic_catalog_generation": {
+            "type": "string",
+            "title": "Topic Catalog Generation"
+          },
+          "topic_input_generation": {
+            "type": "string",
+            "title": "Topic Input Generation"
+          },
+          "silver_snapshot": {
+            "type": "string",
+            "title": "Silver Snapshot"
+          },
+          "analysis_as_of": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Analysis As Of"
+          },
+          "input_as_of": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Input As Of"
+          },
+          "published_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Published At"
+          },
+          "stale": {
+            "type": "boolean",
+            "title": "Stale"
+          },
+          "features": {
+            "$ref": "#/components/schemas/TopicFeatures"
+          },
+          "data": {
+            "$ref": "#/components/schemas/TopicEventPage"
+          }
+        },
+        "type": "object",
+        "required": [
+          "dataset",
+          "serving_generation",
+          "serving_publication",
+          "topic_gold_generation",
+          "topic_catalog_generation",
+          "topic_input_generation",
+          "silver_snapshot",
+          "analysis_as_of",
+          "input_as_of",
+          "published_at",
+          "stale",
+          "features",
+          "data"
+        ],
+        "title": "TopicEnvelope[TopicEventPage]"
+      },
+      "TopicEnvelope_TopicIndustryGraph_": {
+        "properties": {
+          "dataset": {
+            "type": "string",
+            "const": "mock",
+            "title": "Dataset"
+          },
+          "serving_generation": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Serving Generation"
+          },
+          "serving_publication": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^([0-9a-f]{64})-[0-9a-f]{32}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Serving Publication"
+          },
+          "topic_gold_generation": {
+            "type": "string",
+            "title": "Topic Gold Generation"
+          },
+          "topic_catalog_generation": {
+            "type": "string",
+            "title": "Topic Catalog Generation"
+          },
+          "topic_input_generation": {
+            "type": "string",
+            "title": "Topic Input Generation"
+          },
+          "silver_snapshot": {
+            "type": "string",
+            "title": "Silver Snapshot"
+          },
+          "analysis_as_of": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Analysis As Of"
+          },
+          "input_as_of": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Input As Of"
+          },
+          "published_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Published At"
+          },
+          "stale": {
+            "type": "boolean",
+            "title": "Stale"
+          },
+          "features": {
+            "$ref": "#/components/schemas/TopicFeatures"
+          },
+          "data": {
+            "$ref": "#/components/schemas/TopicIndustryGraph"
+          }
+        },
+        "type": "object",
+        "required": [
+          "dataset",
+          "serving_generation",
+          "serving_publication",
+          "topic_gold_generation",
+          "topic_catalog_generation",
+          "topic_input_generation",
+          "silver_snapshot",
+          "analysis_as_of",
+          "input_as_of",
+          "published_at",
+          "stale",
+          "features",
+          "data"
+        ],
+        "title": "TopicEnvelope[TopicIndustryGraph]"
+      },
+      "TopicEventLink": {
+        "properties": {
+          "event_generation": {
+            "type": "string",
+            "title": "Event Generation"
+          },
+          "event_id": {
+            "type": "string",
+            "title": "Event Id"
+          },
+          "evidence": {
+            "items": {
+              "$ref": "#/components/schemas/DocumentReference"
+            },
+            "type": "array",
+            "title": "Evidence"
+          }
+        },
+        "type": "object",
+        "required": [
+          "event_generation",
+          "event_id",
+          "evidence"
+        ],
+        "title": "TopicEventLink"
+      },
+      "TopicEventPage": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/TopicEventLink"
+            },
+            "type": "array",
+            "title": "Items"
+          },
+          "limit": {
+            "type": "integer",
+            "title": "Limit"
+          },
+          "offset": {
+            "type": "integer",
+            "title": "Offset"
+          },
+          "total": {
+            "type": "integer",
+            "title": "Total"
+          },
+          "event_links_status": {
+            "type": "string",
+            "enum": [
+              "linked",
+              "not_linked"
+            ],
+            "title": "Event Links Status"
+          }
+        },
+        "type": "object",
+        "required": [
+          "items",
+          "limit",
+          "offset",
+          "total",
+          "event_links_status"
+        ],
+        "title": "TopicEventPage"
+      },
+      "TopicFeatures": {
+        "properties": {
+          "industry": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/IndustryReady"
+              },
+              {
+                "$ref": "#/components/schemas/FeatureUnavailable"
+              }
+            ],
+            "title": "Industry",
+            "discriminator": {
+              "propertyName": "state",
+              "mapping": {
+                "corrupt": "#/components/schemas/FeatureUnavailable",
+                "not_ready": "#/components/schemas/FeatureUnavailable",
+                "ready": "#/components/schemas/IndustryReady",
+                "stale_parent": "#/components/schemas/FeatureUnavailable",
+                "unavailable": "#/components/schemas/FeatureUnavailable"
+              }
+            }
+          },
+          "search": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SearchReady"
+              },
+              {
+                "$ref": "#/components/schemas/FeatureUnavailable"
+              }
+            ],
+            "title": "Search",
+            "discriminator": {
+              "propertyName": "state",
+              "mapping": {
+                "corrupt": "#/components/schemas/FeatureUnavailable",
+                "not_ready": "#/components/schemas/FeatureUnavailable",
+                "ready": "#/components/schemas/SearchReady",
+                "stale_parent": "#/components/schemas/FeatureUnavailable",
+                "unavailable": "#/components/schemas/FeatureUnavailable"
+              }
+            }
+          }
+        },
+        "type": "object",
+        "title": "TopicFeatures"
+      },
+      "TopicIndustryEdge": {
+        "properties": {
+          "source_sha256": {
+            "type": "string",
+            "title": "Source Sha256"
+          },
+          "cell": {
+            "type": "string",
+            "title": "Cell"
+          },
+          "supplier_code": {
+            "type": "string",
+            "title": "Supplier Code"
+          },
+          "using_code": {
+            "type": "string",
+            "title": "Using Code"
+          },
+          "amount_million_krw": {
+            "type": "integer",
+            "title": "Amount Million Krw"
+          },
+          "id": {
+            "type": "string",
+            "title": "Id",
+            "readOnly": true
+          },
+          "source": {
+            "type": "string",
+            "title": "Source",
+            "readOnly": true
+          },
+          "target": {
+            "type": "string",
+            "title": "Target",
+            "readOnly": true
+          }
+        },
+        "type": "object",
+        "required": [
+          "source_sha256",
+          "cell",
+          "supplier_code",
+          "using_code",
+          "amount_million_krw",
+          "id",
+          "source",
+          "target"
+        ],
+        "title": "TopicIndustryEdge"
+      },
+      "TopicIndustryEvidence": {
+        "properties": {
+          "source": {
+            "type": "string",
+            "title": "Source"
+          },
+          "doc_id": {
+            "type": "string",
+            "title": "Doc Id"
+          },
+          "revision_id": {
+            "type": "string",
+            "title": "Revision Id"
+          },
+          "document_relevance_score": {
+            "type": "number",
+            "title": "Document Relevance Score"
+          },
+          "evidence_rank": {
+            "type": "integer",
+            "title": "Evidence Rank"
+          }
+        },
+        "type": "object",
+        "required": [
+          "source",
+          "doc_id",
+          "revision_id",
+          "document_relevance_score",
+          "evidence_rank"
+        ],
+        "title": "TopicIndustryEvidence"
+      },
+      "TopicIndustryGraph": {
+        "properties": {
+          "status": {
+            "$ref": "#/components/schemas/IndustryMappingStatus"
+          },
+          "provenance": {
+            "$ref": "#/components/schemas/IndustryProvenance"
+          },
+          "mappings": {
+            "items": {
+              "$ref": "#/components/schemas/TopicIndustryMapping"
+            },
+            "type": "array",
+            "title": "Mappings"
+          },
+          "nodes": {
+            "items": {
+              "$ref": "#/components/schemas/TopicIndustryNode"
+            },
+            "type": "array",
+            "title": "Nodes"
+          },
+          "edges": {
+            "items": {
+              "$ref": "#/components/schemas/TopicIndustryEdge"
+            },
+            "type": "array",
+            "title": "Edges"
+          },
+          "paths": {
+            "items": {
+              "$ref": "#/components/schemas/TopicIndustryPath"
+            },
+            "type": "array",
+            "title": "Paths"
+          },
+          "max_hops": {
+            "type": "integer",
+            "title": "Max Hops"
+          },
+          "node_limit": {
+            "type": "integer",
+            "title": "Node Limit"
+          },
+          "edge_limit": {
+            "type": "integer",
+            "title": "Edge Limit"
+          },
+          "path_limit": {
+            "type": "integer",
+            "title": "Path Limit"
+          },
+          "total_nodes": {
+            "type": "integer",
+            "title": "Total Nodes"
+          },
+          "total_edges": {
+            "type": "integer",
+            "title": "Total Edges"
+          },
+          "total_paths": {
+            "type": "integer",
+            "title": "Total Paths"
+          },
+          "truncated": {
+            "type": "boolean",
+            "title": "Truncated"
+          }
+        },
+        "type": "object",
+        "required": [
+          "status",
+          "provenance",
+          "mappings",
+          "nodes",
+          "edges",
+          "paths",
+          "max_hops",
+          "node_limit",
+          "edge_limit",
+          "path_limit",
+          "total_nodes",
+          "total_edges",
+          "total_paths",
+          "truncated"
+        ],
+        "title": "TopicIndustryGraph"
+      },
+      "TopicIndustryMapping": {
+        "properties": {
+          "industry_code": {
+            "type": "string",
+            "title": "Industry Code"
+          },
+          "industry_name": {
+            "type": "string",
+            "title": "Industry Name"
+          },
+          "relevance_score": {
+            "type": "number",
+            "title": "Relevance Score"
+          },
+          "rank": {
+            "type": "integer",
+            "title": "Rank"
+          },
+          "evidence": {
+            "items": {
+              "$ref": "#/components/schemas/TopicIndustryEvidence"
+            },
+            "type": "array",
+            "title": "Evidence"
+          }
+        },
+        "type": "object",
+        "required": [
+          "industry_code",
+          "industry_name",
+          "relevance_score",
+          "rank",
+          "evidence"
+        ],
+        "title": "TopicIndustryMapping"
+      },
+      "TopicIndustryNode": {
+        "properties": {
+          "industry_code": {
+            "type": "string",
+            "title": "Industry Code"
+          },
+          "industry_name": {
+            "type": "string",
+            "title": "Industry Name"
+          },
+          "is_mapped": {
+            "type": "boolean",
+            "title": "Is Mapped"
+          },
+          "id": {
+            "type": "string",
+            "title": "Id",
+            "readOnly": true
+          }
+        },
+        "type": "object",
+        "required": [
+          "industry_code",
+          "industry_name",
+          "is_mapped",
+          "id"
+        ],
+        "title": "TopicIndustryNode"
+      },
+      "TopicIndustryPath": {
+        "properties": {
+          "route_id": {
+            "type": "string",
+            "title": "Route Id"
+          },
+          "anchor_industry_code": {
+            "type": "string",
+            "title": "Anchor Industry Code"
+          },
+          "direction": {
+            "type": "string",
+            "enum": [
+              "supply_downstream",
+              "demand_upstream",
+              "within_industry"
+            ],
+            "title": "Direction"
+          },
+          "hop_count": {
+            "type": "integer",
+            "enum": [
+              1,
+              2
+            ],
+            "title": "Hop Count"
+          },
+          "path_codes": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Path Codes"
+          },
+          "edge_ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Edge Ids"
+          }
+        },
+        "type": "object",
+        "required": [
+          "route_id",
+          "anchor_industry_code",
+          "direction",
+          "hop_count",
+          "path_codes",
+          "edge_ids"
+        ],
+        "title": "TopicIndustryPath"
+      },
+      "TopicOverview": {
+        "properties": {
+          "topic_id": {
+            "type": "string",
+            "title": "Topic Id"
+          },
+          "status": {
+            "type": "string",
+            "title": "Status"
+          },
+          "catalog_document_count": {
+            "type": "integer",
+            "title": "Catalog Document Count"
+          },
+          "undated_eligible_document_count": {
+            "type": "integer",
+            "title": "Undated Eligible Document Count"
+          },
+          "first_dated_window": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "First Dated Window"
+          },
+          "latest_window": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TopicWindow"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "type": "object",
+        "required": [
+          "topic_id",
+          "status",
+          "catalog_document_count",
+          "undated_eligible_document_count",
+          "first_dated_window",
+          "latest_window"
+        ],
+        "title": "TopicOverview"
+      },
+      "TopicSearchDocumentHit": {
+        "properties": {
+          "rank": {
+            "type": "integer",
+            "title": "Rank"
+          },
+          "cosine_similarity": {
+            "type": "number",
+            "title": "Cosine Similarity"
+          },
+          "document": {
+            "$ref": "#/components/schemas/TopicDocument"
+          }
+        },
+        "type": "object",
+        "required": [
+          "rank",
+          "cosine_similarity",
+          "document"
+        ],
+        "title": "TopicSearchDocumentHit"
+      },
+      "TopicSearchDocuments": {
+        "properties": {
+          "target": {
+            "type": "string",
+            "const": "documents",
+            "title": "Target"
+          },
+          "policy": {
+            "type": "string",
+            "const": "cosine_similarity",
+            "title": "Policy",
+            "default": "cosine_similarity"
+          },
+          "matches": {
+            "items": {
+              "$ref": "#/components/schemas/TopicSearchDocumentHit"
+            },
+            "type": "array",
+            "title": "Matches"
+          }
+        },
+        "type": "object",
+        "required": [
+          "target",
+          "matches"
+        ],
+        "title": "TopicSearchDocuments"
+      },
+      "TopicSearchRequest": {
+        "properties": {
+          "serving_generation": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[0-9a-f]{64}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Serving Generation"
+          },
+          "serving_publication": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^([0-9a-f]{64})-[0-9a-f]{32}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Serving Publication"
+          },
+          "query": {
+            "type": "string",
+            "maxLength": 2000,
+            "minLength": 1,
+            "title": "Query"
+          },
+          "target": {
+            "type": "string",
+            "enum": [
+              "documents",
+              "topics"
+            ],
+            "title": "Target",
+            "default": "documents"
+          },
+          "top_k": {
+            "type": "integer",
+            "maximum": 50.0,
+            "minimum": 1.0,
+            "title": "Top K",
+            "default": 10
+          },
+          "sources": {
+            "items": {
+              "type": "string",
+              "maxLength": 128,
+              "minLength": 1
+            },
+            "type": "array",
+            "maxItems": 10,
+            "title": "Sources",
+            "default": []
+          },
+          "topic_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 128,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Topic Id"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "query"
+        ],
+        "title": "TopicSearchRequest"
+      },
+      "TopicSearchTopicHit": {
+        "properties": {
+          "rank": {
+            "type": "integer",
+            "title": "Rank"
+          },
+          "cosine_similarity": {
+            "type": "number",
+            "title": "Cosine Similarity"
+          },
+          "topic_id": {
+            "type": "string",
+            "title": "Topic Id"
+          }
+        },
+        "type": "object",
+        "required": [
+          "rank",
+          "cosine_similarity",
+          "topic_id"
+        ],
+        "title": "TopicSearchTopicHit"
+      },
+      "TopicSearchTopics": {
+        "properties": {
+          "target": {
+            "type": "string",
+            "const": "topics",
+            "title": "Target"
+          },
+          "policy": {
+            "type": "string",
+            "const": "cosine_similarity",
+            "title": "Policy",
+            "default": "cosine_similarity"
+          },
+          "matches": {
+            "items": {
+              "$ref": "#/components/schemas/TopicSearchTopicHit"
+            },
+            "type": "array",
+            "title": "Matches"
+          }
+        },
+        "type": "object",
+        "required": [
+          "target",
+          "matches"
+        ],
+        "title": "TopicSearchTopics"
+      },
+      "TopicTimelineWindow": {
+        "properties": {
+          "topic_id": {
+            "type": "string",
+            "title": "Topic Id"
+          },
+          "topic_window_id": {
+            "type": "string",
+            "title": "Topic Window Id"
+          },
+          "window_start": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Window Start"
+          },
+          "window_end": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Window End"
+          },
+          "observed_document_count": {
+            "type": "integer",
+            "title": "Observed Document Count"
+          },
+          "document_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Document Count"
+          },
+          "observed_source_count": {
+            "type": "integer",
+            "title": "Observed Source Count"
+          },
+          "covered_sources": {
+            "type": "integer",
+            "title": "Covered Sources"
+          },
+          "source_cohort_size": {
+            "type": "integer",
+            "title": "Source Cohort Size"
+          },
+          "coverage_complete": {
+            "type": "boolean",
+            "title": "Coverage Complete"
+          },
+          "last_mention_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Mention At"
+          },
+          "baseline_windows_observed": {
+            "type": "integer",
+            "title": "Baseline Windows Observed"
+          },
+          "baseline_total_documents": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Baseline Total Documents"
+          },
+          "baseline_mean": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Baseline Mean"
+          },
+          "baseline_status": {
+            "type": "string",
+            "title": "Baseline Status"
+          },
+          "persistence_windows_observed": {
+            "type": "integer",
+            "title": "Persistence Windows Observed"
+          },
+          "active_windows": {
+            "type": "integer",
+            "title": "Active Windows"
+          },
+          "growth_raw_ratio": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Growth Raw Ratio"
+          },
+          "volume_score": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Volume Score"
+          },
+          "growth_score": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Growth Score"
+          },
+          "diversity_score": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Diversity Score"
+          },
+          "persistence_score": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Persistence Score"
+          },
+          "recency_score": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Recency Score"
+          },
+          "trend_score": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Trend Score"
+          },
+          "confidence": {
+            "type": "number",
+            "title": "Confidence"
+          },
+          "diversity_status": {
+            "type": "string",
+            "title": "Diversity Status"
+          },
+          "analysis_status": {
+            "type": "string",
+            "title": "Analysis Status"
+          },
+          "scoring_version": {
+            "type": "string",
+            "title": "Scoring Version"
+          },
+          "verified_publisher_count": {
+            "type": "integer",
+            "title": "Verified Publisher Count"
+          },
+          "participating_publisher_count": {
+            "type": "integer",
+            "title": "Participating Publisher Count"
+          },
+          "publisher_cohort_size": {
+            "type": "integer",
+            "title": "Publisher Cohort Size"
+          },
+          "publisher_participation_rate": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Publisher Participation Rate"
+          },
+          "publisher_participation_status": {
+            "type": "string",
+            "title": "Publisher Participation Status"
+          },
+          "sources": {
+            "items": {
+              "$ref": "#/components/schemas/TopicWindowSource"
+            },
+            "type": "array",
+            "title": "Sources"
+          },
+          "publishers": {
+            "items": {
+              "$ref": "#/components/schemas/TopicWindowPublisher"
+            },
+            "type": "array",
+            "title": "Publishers"
+          }
+        },
+        "type": "object",
+        "required": [
+          "topic_id",
+          "topic_window_id",
+          "window_start",
+          "window_end",
+          "observed_document_count",
+          "document_count",
+          "observed_source_count",
+          "covered_sources",
+          "source_cohort_size",
+          "coverage_complete",
+          "last_mention_at",
+          "baseline_windows_observed",
+          "baseline_total_documents",
+          "baseline_mean",
+          "baseline_status",
+          "persistence_windows_observed",
+          "active_windows",
+          "growth_raw_ratio",
+          "volume_score",
+          "growth_score",
+          "diversity_score",
+          "persistence_score",
+          "recency_score",
+          "trend_score",
+          "confidence",
+          "diversity_status",
+          "analysis_status",
+          "scoring_version",
+          "verified_publisher_count",
+          "participating_publisher_count",
+          "publisher_cohort_size",
+          "publisher_participation_rate",
+          "publisher_participation_status",
+          "sources",
+          "publishers"
+        ],
+        "title": "TopicTimelineWindow"
+      },
+      "TopicWindow": {
+        "properties": {
+          "topic_id": {
+            "type": "string",
+            "title": "Topic Id"
+          },
+          "topic_window_id": {
+            "type": "string",
+            "title": "Topic Window Id"
+          },
+          "window_start": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Window Start"
+          },
+          "window_end": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Window End"
+          },
+          "observed_document_count": {
+            "type": "integer",
+            "title": "Observed Document Count"
+          },
+          "document_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Document Count"
+          },
+          "observed_source_count": {
+            "type": "integer",
+            "title": "Observed Source Count"
+          },
+          "covered_sources": {
+            "type": "integer",
+            "title": "Covered Sources"
+          },
+          "source_cohort_size": {
+            "type": "integer",
+            "title": "Source Cohort Size"
+          },
+          "coverage_complete": {
+            "type": "boolean",
+            "title": "Coverage Complete"
+          },
+          "last_mention_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Mention At"
+          },
+          "baseline_windows_observed": {
+            "type": "integer",
+            "title": "Baseline Windows Observed"
+          },
+          "baseline_total_documents": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Baseline Total Documents"
+          },
+          "baseline_mean": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Baseline Mean"
+          },
+          "baseline_status": {
+            "type": "string",
+            "title": "Baseline Status"
+          },
+          "persistence_windows_observed": {
+            "type": "integer",
+            "title": "Persistence Windows Observed"
+          },
+          "active_windows": {
+            "type": "integer",
+            "title": "Active Windows"
+          },
+          "growth_raw_ratio": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Growth Raw Ratio"
+          },
+          "volume_score": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Volume Score"
+          },
+          "growth_score": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Growth Score"
+          },
+          "diversity_score": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Diversity Score"
+          },
+          "persistence_score": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Persistence Score"
+          },
+          "recency_score": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Recency Score"
+          },
+          "trend_score": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Trend Score"
+          },
+          "confidence": {
+            "type": "number",
+            "title": "Confidence"
+          },
+          "diversity_status": {
+            "type": "string",
+            "title": "Diversity Status"
+          },
+          "analysis_status": {
+            "type": "string",
+            "title": "Analysis Status"
+          },
+          "scoring_version": {
+            "type": "string",
+            "title": "Scoring Version"
+          },
+          "verified_publisher_count": {
+            "type": "integer",
+            "title": "Verified Publisher Count"
+          },
+          "participating_publisher_count": {
+            "type": "integer",
+            "title": "Participating Publisher Count"
+          },
+          "publisher_cohort_size": {
+            "type": "integer",
+            "title": "Publisher Cohort Size"
+          },
+          "publisher_participation_rate": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Publisher Participation Rate"
+          },
+          "publisher_participation_status": {
+            "type": "string",
+            "title": "Publisher Participation Status"
+          }
+        },
+        "type": "object",
+        "required": [
+          "topic_id",
+          "topic_window_id",
+          "window_start",
+          "window_end",
+          "observed_document_count",
+          "document_count",
+          "observed_source_count",
+          "covered_sources",
+          "source_cohort_size",
+          "coverage_complete",
+          "last_mention_at",
+          "baseline_windows_observed",
+          "baseline_total_documents",
+          "baseline_mean",
+          "baseline_status",
+          "persistence_windows_observed",
+          "active_windows",
+          "growth_raw_ratio",
+          "volume_score",
+          "growth_score",
+          "diversity_score",
+          "persistence_score",
+          "recency_score",
+          "trend_score",
+          "confidence",
+          "diversity_status",
+          "analysis_status",
+          "scoring_version",
+          "verified_publisher_count",
+          "participating_publisher_count",
+          "publisher_cohort_size",
+          "publisher_participation_rate",
+          "publisher_participation_status"
+        ],
+        "title": "TopicWindow"
+      },
+      "TopicWindowPublisher": {
+        "properties": {
+          "topic_window_id": {
+            "type": "string",
+            "title": "Topic Window Id"
+          },
+          "window_start": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Window Start"
+          },
+          "window_end": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Window End"
+          },
+          "publisher_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Publisher Id"
+          },
+          "publisher_observed_mentions": {
+            "type": "integer",
+            "title": "Publisher Observed Mentions"
+          },
+          "publisher_document_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Publisher Document Count"
+          },
+          "publisher_relative_rate": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Publisher Relative Rate"
+          }
+        },
+        "type": "object",
+        "required": [
+          "topic_window_id",
+          "window_start",
+          "window_end",
+          "publisher_id",
+          "publisher_observed_mentions",
+          "publisher_document_count",
+          "publisher_relative_rate"
+        ],
+        "title": "TopicWindowPublisher"
+      },
+      "TopicWindowSource": {
+        "properties": {
+          "topic_window_id": {
+            "type": "string",
+            "title": "Topic Window Id"
+          },
+          "window_start": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Window Start"
+          },
+          "window_end": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Window End"
+          },
+          "source": {
+            "type": "string",
+            "title": "Source"
+          },
+          "source_observed_mentions": {
+            "type": "integer",
+            "title": "Source Observed Mentions"
+          },
+          "source_document_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Document Count"
+          },
+          "source_relative_rate": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Relative Rate"
+          }
+        },
+        "type": "object",
+        "required": [
+          "topic_window_id",
+          "window_start",
+          "window_end",
+          "source",
+          "source_observed_mentions",
+          "source_document_count",
+          "source_relative_rate"
+        ],
+        "title": "TopicWindowSource"
+      },
+      "TradeLink": {
+        "properties": {
+          "supplier_code": {
+            "type": "string",
+            "title": "Supplier Code"
+          },
+          "using_code": {
+            "type": "string",
+            "title": "Using Code"
+          },
+          "amount_million_krw": {
+            "type": "integer",
+            "title": "Amount Million Krw"
+          },
+          "cell": {
+            "type": "string",
+            "title": "Cell"
+          }
+        },
+        "type": "object",
+        "required": [
+          "supplier_code",
+          "using_code",
+          "amount_million_krw",
+          "cell"
+        ],
+        "title": "TradeLink"
+      },
+      "Window": {
+        "properties": {
+          "event_id": {
+            "type": "string",
+            "title": "Event Id"
+          },
+          "event_window_id": {
+            "type": "string",
+            "title": "Event Window Id"
+          },
+          "window_start": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Window Start"
+          },
+          "window_end": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Window End"
+          },
+          "document_count": {
+            "type": "integer",
+            "title": "Document Count"
+          },
+          "source_count": {
+            "type": "integer",
+            "title": "Source Count"
+          },
+          "covered_sources": {
+            "type": "integer",
+            "title": "Covered Sources"
+          },
+          "source_cohort_size": {
+            "type": "integer",
+            "title": "Source Cohort Size"
+          },
+          "coverage_complete": {
+            "type": "boolean",
+            "title": "Coverage Complete"
+          },
+          "baseline_status": {
+            "type": "string",
+            "title": "Baseline Status"
+          },
+          "baseline_mean": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Baseline Mean"
+          },
+          "baseline_total_documents": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Baseline Total Documents"
+          },
+          "baseline_windows_observed": {
+            "type": "integer",
+            "title": "Baseline Windows Observed"
+          },
+          "volume_score": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Volume Score"
+          },
+          "growth_score": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Growth Score"
+          },
+          "growth_raw_ratio": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Growth Raw Ratio"
+          },
+          "diversity_score": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Diversity Score"
+          },
+          "persistence_score": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Persistence Score"
+          },
+          "recency_score": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Recency Score"
+          },
+          "confidence": {
+            "type": "number",
+            "title": "Confidence"
+          },
+          "analysis_status": {
+            "type": "string",
+            "title": "Analysis Status"
+          },
+          "trend_score": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Trend Score"
+          }
+        },
+        "type": "object",
+        "required": [
+          "event_id",
+          "event_window_id",
+          "window_start",
+          "window_end",
+          "document_count",
+          "source_count",
+          "covered_sources",
+          "source_cohort_size",
+          "coverage_complete",
+          "baseline_status",
+          "baseline_windows_observed",
+          "confidence",
+          "analysis_status"
+        ],
+        "title": "Window"
+      },
+      "WindowSource": {
+        "properties": {
+          "event_id": {
+            "type": "string",
+            "title": "Event Id"
+          },
+          "event_window_id": {
+            "type": "string",
+            "title": "Event Window Id"
+          },
+          "source": {
+            "type": "string",
+            "title": "Source"
+          },
+          "source_covered": {
+            "type": "boolean",
+            "title": "Source Covered"
+          },
+          "source_document_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Document Count"
+          },
+          "source_observed_mentions": {
+            "type": "integer",
+            "title": "Source Observed Mentions"
+          },
+          "source_feed_documents": {
+            "type": "integer",
+            "title": "Source Feed Documents"
+          },
+          "source_relative_rate": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Relative Rate"
+          },
+          "coverage_evidence_refs": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Coverage Evidence Refs",
+            "default": []
+          }
+        },
+        "type": "object",
+        "required": [
+          "event_id",
+          "event_window_id",
+          "source",
+          "source_covered",
+          "source_observed_mentions",
+          "source_feed_documents"
+        ],
+        "title": "WindowSource"
+      }
+    }
+  }
+}

@@ -4,7 +4,7 @@
 
 Spark 게시기 `jobs.batch.topic_serving`은 G01·I01 Parquet의 정렬된 행을 스트리밍해 검증 가능한 JSONL로 투영한다. G01은 Catalog 및 전체 고정 Topic Input을 함께 사용한다. F01은 원본 물리 게시물과 Spark 증거를 연결한다. 최초 연결에만 원본 교환본의 키·행·벡터 다이제스트를 읽어 Parquet 증거의 논리 모집단 해시를 대조한다. 조회 시에는 정확한 증거의 신원, 파일 무결성, 현재 분석·검색 권리를 검증한다.
 
-`TopicServingRepository.open_active(allow_fallback=True)`는 현 G01에서만 이전 후보를 확인한다. `open_exact()`와 `open_archive()`가 보관 결과를 읽으며 포인터는 이동하지 않는다. 뷰의 `overview()`, `read()`, `search()`는 반환 직전에도 같은 뷰의 적격성을 확인한다. A01 조합 응답은 하나의 뷰에서 캡처한 조각을 `finalize_response()`로 검증해 반환한다. Topic HTTP·텍스트 검색과 Vue 화면 전환은 A01·A02 범위다. [조합 실행](#a01-응답-검증-실습)
+`TopicServingRepository.open_active(allow_fallback=True)`는 현 G01에서만 이전 후보를 확인한다. `open_exact()`와 `open_archive()`가 보관 결과를 읽으며 포인터는 이동하지 않는다. 뷰의 `overview()`, `read()`, `search()`는 반환 직전에도 같은 뷰의 적격성을 확인한다. A01 조합 응답은 하나의 뷰에서 캡처한 조각을 `finalize_response()`로 검증해 반환한다. Topic HTTP·텍스트 검색은 A01에서 이 경계를 사용한다. Vue 화면 전환은 A02 범위다. [조합 실행](#a01-응답-검증-실습) · [A01 HTTP 재현](TOPIC_API.md)
 
 Linux 읽기 시험의 파일은 작성자와 같은 UID 10001이 소유하고 Backend 검증도 UID/GID 10001에서 수행했다. 기존 Event Compose 서비스의 기본 UID 1000은 0700 Topic 디렉터리를 읽을 수 없다. 실제 운영에서는 제한된 읽기 권한과 정확한 입력 마운트 경로를 별도 검증해야 한다. Silver 생성 시 사용한 절대 경로가 스냅샷 해시에 포함되며 Backend와 Spark는 그 경로를 동일하게 봐야 한다. 기존 Event Compose 설정을 유지한다. 새 잠금은 게시 단계에서 생성하고 Backend는 읽기 전용으로 연다. 스냅샷을 옮길 때 실제 F01 Manifest의 원본 스냅샷과 형제 `.topic-search-snapshots/verified-parquet/`의 정확한 증거를 함께 보존한다.
 
