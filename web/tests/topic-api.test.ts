@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import captures from '../../contracts/api/topic_examples/http.json' with { type: 'json' }
 import { TopicApiError, sameTopicSnapshot, topicCall, topicReference, type TopicRoute } from '../src/topic-api.ts'
+import { realTopicPreview, topicQueryEnabled, topicRuntimeDataset } from '../src/topic-mode.ts'
 
 const base = 'http://127.0.0.1'
 const listRoute = '/api/v1/topics'
@@ -64,6 +65,50 @@ test('the generation pair is sent on pinned GET and POST and a null publication 
     return Response.json(documentSearch)
   })
   await topicCall(searchRoute, { base, body: { query: '합성', serving_publication: v2.serving_publication }, expected: v1 })
+})
+
+test('a server preview marker accepts real responses and rejects mock fallback', async context => {
+  const real = { ...list, dataset: 'real' as const,
+    serving_publication: `${list.serving_generation}-${'a'.repeat(32)}` }
+  const fetch = context.mock.method(globalThis, 'fetch', async () => Response.json(real))
+  await assert.rejects(topicCall(listRoute, { base }), hasError('invalid_response', 200))
+
+  Object.defineProperty(globalThis, 'document', { configurable: true, value: {
+    querySelector: (selector: string) => selector === 'meta[name="nabi-topic-preview"][content="real"]' ? {} : null,
+  } })
+  try {
+    assert.deepEqual(await topicCall(listRoute, { base, expected: real }), real)
+    const [url] = fetch.mock.calls.at(-1)!.arguments
+    assert.equal(new URL(url).searchParams.get('serving_publication'), real.serving_publication)
+    context.mock.restoreAll()
+    context.mock.method(globalThis, 'fetch', async () => Response.json(list))
+    await assert.rejects(topicCall(listRoute, { base }), hasError('invalid_response', 200))
+  } finally {
+    Reflect.deleteProperty(globalThis, 'document')
+  }
+})
+
+test('an operational real Topic marker does not enter isolated preview and requires query opt-in', async context => {
+  const realMarker = 'meta[name="nabi-topic-dataset"][content="real"]'
+  const queryMarker = 'meta[name="nabi-topic-query"][content="enabled"]'
+  const markers = new Set([realMarker])
+  Object.defineProperty(globalThis, 'document', { configurable: true, value: {
+    querySelector: (selector: string) => markers.has(selector) ? {} : null,
+  } })
+  try {
+    const real = { ...list, dataset: 'real' as const }
+    context.mock.method(globalThis, 'fetch', async () => Response.json(real))
+    assert.equal(realTopicPreview(), false)
+    assert.equal(topicRuntimeDataset(), 'real')
+    assert.deepEqual(await topicCall(listRoute, { base }), real)
+    assert.equal(topicQueryEnabled(), false)
+    markers.add(queryMarker)
+    assert.equal(topicQueryEnabled(), true)
+    markers.add('meta[name="nabi-topic-preview"][content="real"]')
+    assert.equal(topicQueryEnabled(), false)
+  } finally {
+    Reflect.deleteProperty(globalThis, 'document')
+  }
 })
 
 test('a same-generation replacement in a successful pinned response invalidates the snapshot', async context => {

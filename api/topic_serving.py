@@ -5,6 +5,7 @@ from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 from threading import RLock
+from typing import Protocol
 from weakref import WeakValueDictionary
 
 from analysis.events import EmbeddingSpace, digest
@@ -106,6 +107,10 @@ class TopicServingPart:
     _view: "TopicServingView" = field(repr=False)
     _feature: str | None
     _value: dict = field(repr=False)
+
+
+class ActiveTopicRepository(Protocol):
+    def open_active(self, *, allow_fallback: bool = False) -> "TopicServingView | None": ...
 
 
 class TopicServingRepository:

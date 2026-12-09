@@ -1,6 +1,7 @@
 import { onMounted, onScopeDispose, shallowRef } from 'vue'
 import { ApiError } from './api.ts'
 import { sameTopicSnapshot, topicReference, type TopicSnapshotRef } from './topic-api.ts'
+import { topicRuntimeDataset } from './topic-mode.ts'
 
 export type TopicReference = TopicSnapshotRef
 type Anchor<A> = (expected: TopicReference | undefined, signal: AbortSignal) => Promise<A>
@@ -14,7 +15,7 @@ export function topicNavigation(reference: TopicReference | null) {
 
 export function linkedTopicReference(): TopicReference | undefined {
   const reference = window.history.state?.topicSnapshot
-  if (!reference || reference.dataset !== 'mock' || typeof reference.serving_generation !== 'string'
+  if (!reference || reference.dataset !== topicRuntimeDataset() || typeof reference.serving_generation !== 'string'
       || (reference.serving_publication !== null && typeof reference.serving_publication !== 'string')) return
   try {
     topicReference(reference)

@@ -4,7 +4,8 @@ import { RouterLink, useRoute } from 'vue-router'
 import { call } from '../api.ts'
 import { topicCall } from '../topic-api.ts'
 import { linkedTopicReference, topicNavigation, useTopicView, type TopicReference } from '../topic-view.ts'
-import { matchesLinkedEvent, requireTopicDemo, topicMetadata } from '../topic-display.ts'
+import { matchesLinkedEvent, requireTopicAccess, topicMetadata, topicSourceLabel } from '../topic-display.ts'
+import { realTopicPreview } from '../topic-mode.ts'
 import { generation, label, number, time } from '../format.ts'
 import type { TopicResponses } from '../generated/topic-api.ts'
 import Panel from '../components/Panel.vue'
@@ -37,7 +38,7 @@ type Part = (
 )
 const { core, part, error, partError, loading, partLoading, changed, refresh, run } = useTopicView(
   (expected, signal) => {
-    requireTopicDemo()
+    requireTopicAccess()
     return topicCall('/api/v1/topics/{topic_id}', { topicId: id, expected, signal })
   },
   () => { offset.value = 0; hops.value = 1 },
@@ -73,6 +74,7 @@ async function loadPart(expected: TopicReference, signal: AbortSignal): Promise<
     case 'events': {
       const response = await topicCall('/api/v1/topics/{topic_id}/events', { ...options, query: paging })
       const checked = await Promise.all(response.data.items.map(async event => {
+        if (realTopicPreview()) return { valid: false, title: null }
         try {
           const detail = await call('/api/v1/events/{event_id}', { eventId: event.event_id, signal })
           const valid = detail.dataset === response.dataset && matchesLinkedEvent(event.event_id, event.event_generation, detail)
@@ -156,7 +158,7 @@ function move(value: number) {
                   <td>{{ number(row.observed_document_count) }}</td><td>{{ row.document_count == null ? '미확인' : number(row.document_count) }}</td>
                   <td>{{ row.baseline_mean == null ? '미확인' : number(row.baseline_mean) }}</td><td>{{ row.trend_score == null ? label(row.analysis_status) : number(row.trend_score) }}</td>
                   <td>
-                    <div v-for="entry in row.sources" :key="entry.source">{{ entry.source }} · 관측 {{ number(entry.source_observed_mentions) }}건</div>
+                    <div v-for="entry in row.sources" :key="entry.source">{{ topicSourceLabel(entry.source) }} · 관측 {{ number(entry.source_observed_mentions) }}건</div>
                     <div v-for="publisher in row.publishers" :key="publisher.publisher_id ?? ''">{{ publisher.publisher_id ?? '미확인 발행기관' }} · 관측 {{ number(publisher.publisher_observed_mentions) }}건</div>
                   </td>
                 </tr></tbody>
@@ -175,7 +177,7 @@ function move(value: number) {
               <template v-if="part.checked[index]?.valid">
                 <RouterLink class="panel-link" :to="{ name:'event', params:{eventId:connection.event_id}, query:{catalog:connection.event_generation} }">{{ part.checked[index].title ?? connection.event_id }}</RouterLink>
                 <p class="muted mono wrap">Catalog {{ generation(connection.event_generation) }} · {{ connection.event_id }}</p>
-                <p v-for="proof in connection.evidence" :key="JSON.stringify([proof.source, proof.doc_id, proof.revision_id])" class="mono wrap">{{ proof.source }} · {{ proof.doc_id }} · {{ proof.revision_id }}</p>
+                <p v-for="proof in connection.evidence" :key="JSON.stringify([proof.source, proof.doc_id, proof.revision_id])" class="mono wrap">{{ topicSourceLabel(proof.source) }} · {{ proof.doc_id }} · {{ proof.revision_id }}</p>
                 <p v-if="!connection.evidence.length" class="muted">표시할 수 있는 근거가 없습니다.</p>
               </template>
               <p v-else data-testid="topic-event-mismatch" role="status">정확한 사건 세대를 확인할 수 없습니다.</p>

@@ -91,7 +91,7 @@ class TopicFeatures(TypedDict, total=False):
 
 
 class TopicEnvelope[T](Record):
-    dataset: Literal["mock"]
+    dataset: Literal["mock", "real"]
     serving_generation: ServingGeneration
     serving_publication: ServingPublication | None
     topic_gold_generation: str

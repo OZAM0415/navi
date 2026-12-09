@@ -4,7 +4,7 @@ import asyncio
 import logging
 import os
 from contextlib import asynccontextmanager, suppress
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from threading import BoundedSemaphore
 from typing import Annotated, Literal
@@ -16,15 +16,16 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, PlainTextResponse
 from pydantic import AwareDatetime
 from starlette.exceptions import HTTPException as StarletteHTTPException
+from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from ai.consumer import EmbeddingClient
 from analysis.topic_serving_store import INVALID as TOPIC_PROFILE_ERRORS
 from api import schemas as s
 from api import service
 from api.repository import ReadState, Repository
-from api.topic_profile import TopicProfile
+from api.topic_profile import RealTopicRepository, TopicProfile
 from api.topic_routes import TOPIC_SEARCH_PATH, TopicNoStore, is_topic_path, topic_router
-from api.topic_serving import TopicServingRepository
+from api.topic_serving import ActiveTopicRepository
 
 PREFIX = "/api/v1"
 MAX_SEARCH_BYTES = 32 * 1024
@@ -42,6 +43,9 @@ class Settings:
     ai_timeout: float = 5.0
     cors_origins: tuple[str, ...] = ()
     topic_profile: Path | None = None
+    topic_real_root: Path | None = None
+    real_query_origin: str | None = None
+    real_query_token: str | None = field(default=None, repr=False)
 
     def __post_init__(self) -> None:
         if not 0.05 <= self.refresh_seconds <= 3600 or not 0.05 <= self.ai_timeout <= 30:
@@ -58,12 +62,15 @@ class Settings:
     def from_env(cls) -> "Settings":
         search_root = os.getenv("NABI_API_SEARCH_ROOT")
         topic_profile = os.getenv("NABI_API_TOPIC_PROFILE")
+        real_root = os.getenv("NABI_API_TOPIC_REAL_ROOT")
         return cls(Path(os.getenv("NABI_API_SERVING_ROOT", ".data/serving")), Path(search_root) if search_root else None,
                    float(os.getenv("NABI_API_REFRESH_SECONDS", "5")), os.getenv("NABI_API_AI_ORIGIN"),
                    os.getenv("NABI_AI_TOKEN") if os.getenv("NABI_API_AI_ORIGIN") else None,
                    float(os.getenv("NABI_API_AI_TIMEOUT", "5")),
                    tuple(origin.strip() for origin in os.getenv("NABI_API_CORS_ORIGINS", "").split(",") if origin.strip()),
-                   Path(topic_profile) if topic_profile else None)
+                   Path(topic_profile) if topic_profile else None,
+                   Path(real_root) if real_root else None, os.getenv("NABI_API_REAL_QUERY_AI_ORIGIN"),
+                   os.getenv("NABI_AI_REAL_QUERY_TOKEN"))
 
 
 class SearchBodyLimit:
@@ -102,19 +109,39 @@ def envelope[T](state: ReadState, data: T) -> dict:
     return {**state.view.generation.model_dump(), "stale": state.previous, "data": data}
 
 
-def create_app(settings: Settings | None = None, *, topic_repository: TopicServingRepository | None = None) -> FastAPI:
+def create_app(settings: Settings | None = None, *, topic_repository: ActiveTopicRepository | None = None,
+               topic_preview: bool = False) -> FastAPI:
     settings = settings or Settings.from_env()
-    repo = Repository(settings.serving_root, settings.search_root)
-    if topic_repository is None and settings.topic_profile is not None:
+    topic_dataset = "real" if topic_preview or settings.topic_real_root is not None else "mock"
+    if not topic_preview and topic_repository is None:
         try:
-            topic_repository = TopicProfile.model_validate_json(settings.topic_profile.read_bytes()).repository()
+            if settings.topic_real_root is not None:
+                topic_repository = RealTopicRepository(settings.topic_real_root)
+            elif settings.topic_profile is not None:
+                topic_repository = TopicProfile.model_validate_json(settings.topic_profile.read_bytes()).repository()
         except TOPIC_PROFILE_ERRORS:
             LOG.warning("topic_profile_unavailable")
-    client = EmbeddingClient(settings.ai_origin, settings.ai_token, settings.ai_timeout) if settings.ai_origin else None
+    repo = None if topic_preview else Repository(settings.serving_root, settings.search_root)
+    client = (EmbeddingClient(settings.ai_origin, settings.ai_token, settings.ai_timeout)
+              if not topic_preview and settings.ai_origin else None)
+    topic_client = client if topic_dataset == "mock" else None
+    if topic_dataset == "real" and not topic_preview and (settings.real_query_origin or settings.real_query_token):
+        try:
+            if (not settings.real_query_origin or not settings.real_query_token
+                    or not settings.real_query_token.isascii()
+                    or any(char.isspace() for char in settings.real_query_token)
+                    or settings.real_query_token == settings.ai_token):
+                raise ValueError("Real query embedding requires a separate token and an explicit origin")
+            topic_client = EmbeddingClient(settings.real_query_origin, settings.real_query_token, settings.ai_timeout)
+        except ValueError:
+            LOG.warning("topic_real_query_ai_unavailable")
     search_slots = BoundedSemaphore(4)
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
+        if repo is None:
+            yield
+            return
         await asyncio.to_thread(repo.refresh)
 
         async def poll() -> None:
@@ -133,12 +160,14 @@ def create_app(settings: Settings | None = None, *, topic_repository: TopicServi
     app = FastAPI(title="NABI Backend", version="1.0", lifespan=lifespan, docs_url=None, redoc_url=None,
                   telemetry={"auto_configure": False, "tracing": False, "metrics": False, "logs": False})
     app.add_middleware(SearchBodyLimit)
-    if settings.cors_origins:
+    if topic_preview:
+        app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1"], www_redirect=False)
+    elif settings.cors_origins:
         app.add_middleware(CORSMiddleware, allow_origins=list(settings.cors_origins), allow_methods=["GET", "POST"],
                            allow_headers=["Content-Type"], expose_headers=["X-NABI-Serving-Generation"])
 
     app.add_middleware(TopicNoStore)
-    app.include_router(topic_router(topic_repository, client, search_slots))
+    app.include_router(topic_router(topic_repository, topic_client, search_slots, dataset=topic_dataset))
 
     @app.exception_handler(RequestValidationError)
     async def invalid_request(_request, _error):
@@ -161,6 +190,13 @@ def create_app(settings: Settings | None = None, *, topic_repository: TopicServi
         code = error.detail if isinstance(error.detail, str) and error.detail.isascii() and error.detail.isidentifier() else "http_error"
         return JSONResponse({"error": {"code": code}}, status_code=error.status_code, headers=error.headers)
 
+    @app.get("/health")
+    def health() -> s.Health:
+        return s.Health()
+
+    if repo is None:
+        return app
+
     def active(response: Response) -> ReadState:
         state = repo.state
         if state.view is None:
@@ -171,10 +207,6 @@ def create_app(settings: Settings | None = None, *, topic_repository: TopicServi
     Active = Annotated[ReadState, Depends(active)]
     Pagination = Annotated[s.Paging, Depends()]
     Sort = Literal["recent", "trend", "documents"]
-
-    @app.get("/health")
-    def health() -> s.Health:
-        return s.Health()
 
     def service_status(state: ReadState) -> s.Status:
         view = state.view

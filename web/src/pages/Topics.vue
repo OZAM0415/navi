@@ -4,7 +4,7 @@ import { RouterLink } from 'vue-router'
 import type { TopicResponses } from '../generated/topic-api.ts'
 import { topicCall } from '../topic-api.ts'
 import { topicNavigation, useTopicView } from '../topic-view.ts'
-import { requireTopicDemo, topicMetadata } from '../topic-display.ts'
+import { requireTopicAccess, topicMetadata } from '../topic-display.ts'
 import { number, time } from '../format.ts'
 import Panel from '../components/Panel.vue'
 import TopicMetadata from '../components/TopicMetadata.vue'
@@ -20,7 +20,7 @@ const industry = ref('')
 const applied = ref({ sort: 'trend', source: '', industry_code: '' })
 const { core, part, error, partError, loading, partLoading, changed, refresh, run } = useTopicView<TopicResponses['/api/v1/topics']>(
   (expected, signal) => {
-    requireTopicDemo()
+    requireTopicAccess()
     return topicCall('/api/v1/topics', { expected, signal, query: { limit, sort: applied.value.sort } })
   },
   () => { offset.value = 0 },

@@ -83,7 +83,7 @@ export type TopicDocument = {
 }
 
 export type TopicEnvelope_Annotated_Union_TopicSearchTopics__TopicSearchDocuments___FieldInfo_annotation_NoneType__required_True__discriminator__target____ = {
-  dataset: "mock"
+  dataset: "mock" | "real"
   serving_generation: string
   serving_publication: string | null
   topic_gold_generation: string
@@ -99,7 +99,7 @@ export type TopicEnvelope_Annotated_Union_TopicSearchTopics__TopicSearchDocument
 }
 
 export type TopicEnvelope_Page_TopicDocument__ = {
-  dataset: "mock"
+  dataset: "mock" | "real"
   serving_generation: string
   serving_publication: string | null
   topic_gold_generation: string
@@ -115,7 +115,7 @@ export type TopicEnvelope_Page_TopicDocument__ = {
 }
 
 export type TopicEnvelope_Page_TopicOverview__ = {
-  dataset: "mock"
+  dataset: "mock" | "real"
   serving_generation: string
   serving_publication: string | null
   topic_gold_generation: string
@@ -131,7 +131,7 @@ export type TopicEnvelope_Page_TopicOverview__ = {
 }
 
 export type TopicEnvelope_Page_TopicTimelineWindow__ = {
-  dataset: "mock"
+  dataset: "mock" | "real"
   serving_generation: string
   serving_publication: string | null
   topic_gold_generation: string
@@ -147,7 +147,7 @@ export type TopicEnvelope_Page_TopicTimelineWindow__ = {
 }
 
 export type TopicEnvelope_TopicDetail_ = {
-  dataset: "mock"
+  dataset: "mock" | "real"
   serving_generation: string
   serving_publication: string | null
   topic_gold_generation: string
@@ -163,7 +163,7 @@ export type TopicEnvelope_TopicDetail_ = {
 }
 
 export type TopicEnvelope_TopicEventPage_ = {
-  dataset: "mock"
+  dataset: "mock" | "real"
   serving_generation: string
   serving_publication: string | null
   topic_gold_generation: string
@@ -179,7 +179,7 @@ export type TopicEnvelope_TopicEventPage_ = {
 }
 
 export type TopicEnvelope_TopicIndustryGraph_ = {
-  dataset: "mock"
+  dataset: "mock" | "real"
   serving_generation: string
   serving_publication: string | null
   topic_gold_generation: string

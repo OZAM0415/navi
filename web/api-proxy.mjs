@@ -32,7 +32,7 @@ async function searchBody(request) {
   return Buffer.concat(chunks)
 }
 
-export function createApiProxy(origin) {
+export function createApiProxy(origin, { topicOnly = false } = {}) {
   const backend = new URL(origin)
   if (!['http:', 'https:'].includes(backend.protocol) || backend.pathname !== '/' || backend.search || backend.hash
       || backend.username || backend.password) throw new Error('NABI_WEB_BACKEND_ORIGIN must be an HTTP origin')
@@ -43,7 +43,8 @@ export function createApiProxy(origin) {
     if (!(path === '/api' || path.startsWith('/api/') || path === '/health' || path === '/ready')) return false
     response.setHeader('X-Content-Type-Options', 'nosniff')
     const url = new URL(target, backend)
-    const method = url.pathname === path ? expectedMethod(path) : undefined
+    const allowed = !topicOnly || path === '/health' || path === topicRoot || path.startsWith(`${topicRoot}/`)
+    const method = allowed && url.pathname === path ? expectedMethod(path) : undefined
     if (!method) {
       writeError(response, 404, 'not_found')
       return true

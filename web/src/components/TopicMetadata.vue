@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import type { TopicMetadata } from '../topic-display.ts'
 import { topicFeature } from '../topic-display.ts'
+import { topicRuntimeDataset } from '../topic-mode.ts'
 import { generation, time } from '../format.ts'
 import Badge from './Badge.vue'
 import DataState from './DataState.vue'
@@ -9,6 +10,7 @@ import TopicStaleNotice from './TopicStaleNotice.vue'
 
 defineProps<{ core: TopicMetadata | null; loading: boolean; error: string | null; changed: boolean }>()
 defineEmits<{ refresh: [] }>()
+const preview = topicRuntimeDataset() === 'real'
 </script>
 
 <template>
@@ -16,7 +18,10 @@ defineEmits<{ refresh: [] }>()
     <div v-if="changed" class="generation-warning" data-testid="topic-snapshot-changed" role="status">
       <Icon name="warning" /> 게시물이 변경되었습니다. 첫 조회부터 다시 시작합니다.
     </div>
-    <div v-if="core" class="demo-banner" data-testid="topic-demo-banner" role="status">
+    <div v-if="preview" class="generation-warning" data-testid="topic-real-preview-banner" role="status">
+      <Icon name="warning" /> <strong>실제 데이터 미리보기 · 품질 미검증</strong>
+    </div>
+    <div v-else-if="core?.dataset === 'mock'" class="demo-banner" data-testid="topic-demo-banner" role="status">
       <b>DEMO DATA</b><span>합성 Topic 게시물과 Mock 검색을 표시합니다.</span>
     </div>
     <TopicStaleNotice v-if="core?.stale" />

@@ -26,7 +26,7 @@ def semantic_search(
 
     space = view.embedding_space
     try:
-        vector = embed_query(space, client, request.query)
+        vector = embed_query(space, client, request.query, real_query=space.dataset == "real")
     except ContractError:
         context.finish({})
         raise HTTPException(422, "invalid_search_query") from None

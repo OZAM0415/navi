@@ -1,5 +1,6 @@
 import { ApiError } from './api.ts'
 import type { TopicFeatures } from './generated/topic-api.ts'
+import { topicRuntimeDataset } from './topic-mode.ts'
 import type { TopicReference } from './topic-view.ts'
 
 export type TopicMetadata = TopicReference & { analysis_as_of: string; stale: boolean; features: TopicFeatures }
@@ -15,8 +16,12 @@ export function topicMetadata(core: TopicMetadata | null, part: Pick<TopicMetada
 
 export const topicDemoAllowed = Boolean(import.meta.env?.DEV || import.meta.env?.VITE_ALLOW_DEMO === 'true')
 
-export function requireTopicDemo() {
-  if (!topicDemoAllowed) throw new ApiError('demo_disabled')
+export function requireTopicAccess() {
+  if (topicRuntimeDataset() === 'mock' && !topicDemoAllowed) throw new ApiError('demo_disabled')
+}
+
+export function topicSourceLabel(source: string) {
+  return source === 'policy-news' ? '정책브리핑 정책뉴스 (policy-news)' : source
 }
 
 export function topicFeature(feature: TopicFeatures[keyof TopicFeatures]) {

@@ -80,4 +80,8 @@ node web/scripts/browser-smoke.mjs http://127.0.0.1:18093 .data/frontend-screens
 
 별도 Topic 생성기와 런타임 검증은 A01 합본 OpenAPI를 사용한다. 같은 출처 프록시는 Vite와 정적 Node 서버에서 경로·메서드 및 검색 본문 제한을 공유한다. Topic 화면 데이터는 데이터셋, 논리 ID와 물리 ID로 고정된다. 409 재시작과 30초 적격성 갱신은 이전 결과를 비우며, 검색은 사용자 제출이 필요하다. [화면 계약](../contracts/ui/topic_dashboard_v1.md)
 
+로컬 D01 실제 미리보기는 일반 빌드 산출물을 `node web/serve.mjs --real-preview`로 실행한다. `127.0.0.1:18697`에서 전용 Backend `127.0.0.1:18696`으로 Topic 요청을 전달한다. 게시물이 준비될 때까지 미리보기와 품질 미검증 표지 아래에 게시물 없음 상태를 표시한다. [Backend 프로필과 실행 계약](../contracts/api/topic_v1.md#backend-프로필-설정)
+
+기존 Event 화면과 함께 D01 검증용 실제 Topic을 열려면 일반 정적 서버에 `NABI_WEB_TOPIC_DATASET=real`을 지정한다. Backend에도 실제 루트를 설정해야 한다. 정적 서버는 실행 시 HTML에 모드를 지정하고 같은 출처로 API를 전달한다. GPU 질의 승인 뒤에만 `NABI_WEB_ENABLE_REAL_QUERY=1`을 추가한다. 이 설정은 검색 폼을 표시하며 실제 요청 승인과 모델 검증은 Backend 및 GPU API가 수행한다. [Topic 검증 화면 계약](../contracts/ui/topic_dashboard_v1.md)
+
 산업 탭은 1홉으로 시작한다. 홉을 바꾸면 이전 근거를 비우고 새 응답에서 중심을 다시 확인한다. 같은 게시물의 조회 동안 전체 화면과 홉 제어의 초점을 유지하며, 기존 중심을 표시할 수 없으면 대체 결과를 안내한다. Topic 매핑은 무방향이고 거래는 공식 공급→사용 방향과 부호가 있는 거래 금액을 유지한다. 좁은 화면은 표시 이웃을 홉별 6개까지 제한한다. 텍스트 근거와 조작은 그래프와 함께 제공한다. Mac·Linux 실행과 Chrome CDP의 실제 HTTP 및 제어 응답, 스크린샷, 성능 조건은 A02 문서에 있다. [Topic 검증](../docs/TOPIC_DASHBOARD.md)

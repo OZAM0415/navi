@@ -2,7 +2,8 @@
 import { computed, ref, watch } from 'vue'
 import { RouterLink } from 'vue-router'
 import { topicCall } from '../topic-api.ts'
-import { requireTopicDemo, topicMetadata } from '../topic-display.ts'
+import { requireTopicAccess, topicMetadata } from '../topic-display.ts'
+import { topicQueryEnabled, topicRuntimeDataset } from '../topic-mode.ts'
 import { linkedTopicReference, topicNavigation, useTopicView } from '../topic-view.ts'
 import type { TopicResponses, TopicSearchRequest } from '../generated/topic-api.ts'
 import DataState from '../components/DataState.vue'
@@ -11,6 +12,8 @@ import TopicDocuments from '../components/TopicDocuments.vue'
 import TopicMetadata from '../components/TopicMetadata.vue'
 
 const props = defineProps<{ initialTopic: string }>()
+const queryEnabled = topicQueryEnabled()
+const real = topicRuntimeDataset() === 'real'
 const query = ref('')
 const target = ref<'documents' | 'topics'>('documents')
 const sources = ref('')
@@ -21,7 +24,7 @@ const submitted = ref(false)
 const { core, part, error, partError, loading, partLoading, changed, refresh, run } =
   useTopicView<TopicResponses['/api/v1/topics'], TopicResponses['/api/v1/topics/search']>(
     (expected, signal) => {
-      requireTopicDemo()
+      requireTopicAccess()
       return topicCall('/api/v1/topics', { expected, signal, query: { limit: 1, sort: 'trend' } })
     },
     () => {},
@@ -38,7 +41,7 @@ watch([query, target, sources, topicId, topK], () => {
 }, { flush: 'sync' })
 
 function search() {
-  if (!core.value) return
+  if (!queryEnabled || !core.value) return
   const term = query.value.trim()
   const documentSources = sources.value.split(',').map(source => source.trim()).filter(Boolean)
   if (!term || [...term].length > 2000 || !Number.isInteger(topK.value) || topK.value < 1 || topK.value > 50
@@ -62,13 +65,17 @@ function search() {
 <template>
   <div data-testid="topic-search">
     <div class="page-heading">
-      <div><h1>Topic 의미 검색</h1><p>문장을 입력해 의미가 가까운 Topic 또는 문서를 찾습니다.</p></div>
+      <div><h1>Topic 의미 검색</h1><p v-if="queryEnabled">문장을 입력해 의미가 가까운 Topic 또는 문서를 찾습니다.</p></div>
       <RouterLink class="button" to="/topics">Topic 목록</RouterLink>
     </div>
     <TopicMetadata :core="metadata" :error="error" :loading="loading" :changed="changed" @refresh="refresh()" />
-    <Panel v-if="error !== 'demo_disabled'" title="검색 조건">
+    <Panel v-if="!queryEnabled" title="검색 상태">
+      <DataState empty="실제 데이터 미리보기의 질의 임베딩은 비활성 상태입니다." />
+    </Panel>
+    <Panel v-else-if="error !== 'demo_disabled'" title="검색 조건">
       <form data-testid="topic-search-form" class="topic-search-form" role="search" aria-label="Topic 의미 검색" @submit.prevent="search">
         <label class="topic-search-field"><span>검색 문장</span><input v-model="query" required maxlength="2000" aria-label="검색 문장" placeholder="검색할 주제나 문장" /></label>
+        <p v-if="real" class="muted">검색 문장은 승인된 내부 CUDA 추론 API에서 처리됩니다.</p>
         <div class="topic-filters">
           <label>검색 대상<select v-model="target" aria-label="검색 대상"><option value="documents">문서</option><option value="topics">Topic</option></select></label>
           <label>결과 수<input v-model.number="topK" type="number" min="1" max="50" step="1" required aria-label="결과 수" /></label>

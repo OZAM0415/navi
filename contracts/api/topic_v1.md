@@ -1,6 +1,6 @@
 # Topic HTTP API v1
 
-A01-D01~D05에서 승인한 합성 `mock` 활성 프로필의 읽기 계약이다. 기존 [Event HTTP v1](backend_v1.md)과 같은 FastAPI 앱에서 제공하며 Event 상태, HTTP 스키마 및 Vue 계약을 유지한다. /health, /ready, /api/v1/status의 의미는 그대로다. 보관 프로필과 파일 경로는 공개 요청에서 선택할 수 없다.
+A01-D01~D05에서 승인한 합성 `mock`과 D01에서 명시적으로 설정한 `real` 활성 Topic 프로필의 읽기 계약이다. 일반 FastAPI 앱은 기존 [Event HTTP v1](backend_v1.md)을 유지하며 기본 Topic은 합성 프로필을 사용한다. `/health`는 프로세스, `/ready`와 `/api/v1/status`는 기존 Event 상태를 나타낸다. 실제 Topic의 준비 상태는 `GET /api/v1/topics?limit=1`의 응답으로 확인한다. 요청에서 데이터셋, 보관 프로필 및 파일 경로를 선택할 수 없다.
 
 ## 경로와 입력
 
@@ -18,7 +18,7 @@ A01-D01~D05에서 승인한 합성 `mock` 활성 프로필의 읽기 계약이�
 
 ## 공통 응답과 페이지
 
-성공 응답은 `dataset: "mock"`, `serving_generation`, `serving_publication`(v1은 null), `topic_gold_generation`, `topic_catalog_generation`, `topic_input_generation`, `silver_snapshot`, `analysis_as_of`, `input_as_of`, `published_at`, `stale`, `features`, `data`로 구성된다. 시각은 UTC다. `stale`은 S01 동일 G01 이전 사본을 선택할 때만 true다. 평가한 I01/F01의 상태는 `features.industry`/`features.search`에 담는다. 상태가 `ready`면 검증한 `generation` 및 F01 `publication`을 포함한다. 미평가 기능은 생략한다. 응답은 `Cache-Control: no-store`다.
+성공 응답은 `dataset`(`mock` 또는 `real`), `serving_generation`, `serving_publication`(v1은 null), `topic_gold_generation`, `topic_catalog_generation`, `topic_input_generation`, `silver_snapshot`, `analysis_as_of`, `input_as_of`, `published_at`, `stale`, `features`, `data`로 구성된다. 데이터셋은 서버 설정에 따라 고정된다. 시각은 UTC다. `stale`은 S01 동일 G01 이전 사본을 선택할 때만 true다. 새 활성 G01에 정상 S01이 게시되기 전에는 공통 조회가 503을 반환할 수 있다. 평가한 I01/F01의 상태는 `features.industry`/`features.search`에 담는다. 상태가 `ready`면 검증한 `generation` 및 F01 `publication`을 포함한다. 미평가 기능은 생략한다. 응답은 `Cache-Control: no-store`다.
 
 페이지는 `items, limit, offset, total`을 가진다. `limit`은 1~100(기본 20), `offset`은 0 이상(기본 0)이다. total은 현재 적격 결과에 필터를 적용한 뒤 페이지 제한 전에 센다. 페이지 외 경로에도 선택적으로 기대 참조를 전달할 수 있다. `serving_generation`은 64자리 소문자 16진수, `serving_publication`은 `<serving_generation>-<32자리 소문자 16진수>`다. offset이 0보다 크면 논리 ID가 필수다. 물리 ID만 전달하거나 형식/접두어가 맞지 않으면 422다. 논리 ID만 지정한 요청은 v1을 가리킨다. 적격 뷰의 논리·물리 조합이 기대와 다르면 409다. 같은 논리 세대의 새 물리 사본도 포함한다. 이후 첫 페이지부터 재시작한다.
 
@@ -40,6 +40,8 @@ I01이 준비됐지만 해당 Topic이 `inactive`, `no_match`, `insufficient_evi
 
 임베딩 응답의 신원·자료형·차원·정규화를 먼저 확인한다. Topic 검색은 F01의 float32 입력에서도 기존 L2 절대 오차 `1e-5`를 확인한다. 두 검증 중 하나라도 실패하면 `503 embedding_unavailable`이다. 공통 입력 최종 검증에 실패하면 `503 topic_serving_not_ready`를 우선한다. 정상 벡터는 기존 F01 순위 계산에 수신 값 그대로 전달한다.
 
+실제 질의 처리는 개발자가 승인한 사설 GPU Origin 및 별도 질의 토큰을 Backend에 설정한 경우에만 가능하다. 승인된 BGE-M3 CUDA 공간으로 사용자가 제출한 질의 한 건을 전송한다. 요청 식별자는 임의로 생성하며 원천 문서 ID, 제목·산업 설명, 벡터를 보존하는 저장소를 사용하지 않는다. 실제 출처 문서·산업 프로파일의 임베딩 권한과 질의 권한은 독립적이다. 전용 루프백 미리보기와 실데이터 조회 전용 구성은 `503 embedding_unavailable`을 반환한다. 공통 또는 F01 검증이 앞서 실패하면 해당 503을 반환한다.
+
 ## 오류와 부분 제공
 
 | HTTP | 코드와 처리 |
@@ -58,7 +60,11 @@ A02는 화면 묶음에 정확한 Serving 조합을 넘기고 409에서 묶음 �
 
 ## Backend 프로필 설정
 
-`NABI_API_TOPIC_PROFILE`은 서버 시작 시 읽는 JSON 설정 파일을 가리킨다. 필수 절대 경로는 `serving_root`, `topic_gold_profile`, `silver`, `collections`, `input`, `catalog`, `rights`, `space`, `policy`다. 선택 연결에는 `industry_profile`과 `industry_captures` 또는 `search_root`와 비어 있지 않은 `search_snapshots` 목록을 함께 지정한다. Snapshot 목록은 F01의 정확한 원본 Spark 교환본을 가리킨다. 설정은 합성 `v1/mock/active` G01 프로필 한 개를 연다. 설정이 없거나 파싱에 실패하면 Topic 경로에서 503을 반환하며 Event 설정은 별개다.
+`NABI_API_TOPIC_PROFILE`은 기본 프로필의 합성 `v1/mock/active` G01 JSON 설정 파일을 가리킨다. 필수 절대 경로는 `serving_root`, `topic_gold_profile`, `silver`, `collections`, `input`, `catalog`, `rights`, `space`, `policy`다. 선택 연결에는 `industry_profile`과 `industry_captures` 또는 `search_root`와 비어 있지 않은 `search_snapshots` 목록을 함께 지정한다. Snapshot 목록은 F01의 정확한 원본 Spark 교환본을 가리킨다. 설정을 열 수 없으면 Topic 경로에서 503을 반환한다.
+
+운영 검증용 `NABI_API_TOPIC_REAL_ROOT`는 동일한 스키마의 `topic-profile.json`을 전용 실제 데이터 루트에서 읽는다. 작성자는 S01 게시 성공 뒤 이 JSON을 원자적으로 교체한다. Backend는 요청 시작 시 파일을 읽어 내용이 달라진 경우에만 프로필을 다시 구성한다. 각 요청은 선택한 S01 뷰를 그대로 사용한다. 파일 누락·검증 실패 시 503을 반환한다. 기존 Event 설정은 독립적으로 유지한다. `NABI_API_REAL_QUERY_AI_ORIGIN` 및 `NABI_AI_REAL_QUERY_TOKEN`은 실제 질의 승인 이후 함께 설정한다. GPU 서비스의 질의 전용 토큰과 일치해야 한다.
+
+`python -B -m api.real_preview`는 `NABI_REAL_PREVIEW_ROOT` 아래의 `topic-profile.json`을 읽고 `127.0.0.1:18696`에서 Topic과 `/health`를 제공한다. 실제 프로필 경로는 전용 루트 내의 절대 경로이며 심볼릭 링크를 통과할 수 없다. 기존 수집 원장의 기준 경로인 `collections`는 전용 루트 자체도 허용한다. `silver`는 실제 `v1/real` 파티션을, `topic_gold_profile`은 `v1/real/active`의 G01 프로필을 가리킨다. 임베딩 공간은 문서용 BGE-M3의 고정 CUDA 공간이고 정책뉴스 출처 범위를 사용한다. 유효한 활성 게시물이 없으면 `503 topic_serving_not_ready`다.
 
 ## OpenAPI와 합성 예제
 

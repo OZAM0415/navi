@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import type { TopicDocument } from '../generated/topic-api.ts'
 import { externalLink } from '../format.ts'
+import { topicSourceLabel } from '../topic-display.ts'
 defineProps<{ items: Array<{ document: TopicDocument; rank?: number; cosine_similarity?: number }> }>()
 </script>
 
@@ -13,7 +14,7 @@ defineProps<{ items: Array<{ document: TopicDocument; rank?: number; cosine_simi
         <strong v-else>{{ document.title ?? '제목 미제공' }}</strong>
         <span v-if="cosine_similarity != null" class="topic-match">코사인 유사도 <strong>{{ cosine_similarity }}</strong></span>
       </div>
-      <dl class="topic-record-ids mono"><div><dt>출처</dt><dd>{{ document.source }}</dd></div><div><dt>문서</dt><dd>{{ document.doc_id }}</dd></div><div><dt>리비전</dt><dd>{{ document.revision_id }}</dd></div></dl>
+      <dl class="topic-record-ids mono"><div><dt>출처</dt><dd>{{ topicSourceLabel(document.source) }}</dd></div><div><dt>문서</dt><dd>{{ document.doc_id }}</dd></div><div><dt>리비전</dt><dd>{{ document.revision_id }}</dd></div></dl>
     </li>
   </ul>
 </template>

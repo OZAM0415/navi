@@ -3,6 +3,7 @@
 from collections import defaultdict
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from typing import Literal
 
 from fastapi import HTTPException
 
@@ -15,7 +16,7 @@ from api.topic_schemas import (
     TopicEventPage, TopicIndustryGraph, TopicIndustryQuery, TopicListQuery, TopicOverview, TopicPaging,
     TopicReference, TopicTimelineQuery, TopicTimelineWindow,
 )
-from api.topic_serving import TopicServingPart, TopicServingRepository
+from api.topic_serving import ActiveTopicRepository, TopicServingPart
 
 FEATURE_ERRORS = {"industry": "industry_not_ready", "search": "search_index_not_ready"}
 PARENT_FIELDS = ("dataset", "topic_gold_generation", "topic_catalog_generation", "topic_input_generation", "silver_snapshot")
@@ -53,9 +54,10 @@ class FinalizedTopic:
 
 
 class TopicRequest:
-    def __init__(self, repository: TopicServingRepository | None, reference: TopicReference) -> None:
+    def __init__(self, repository: ActiveTopicRepository | None, reference: TopicReference,
+                 dataset: Literal["mock", "real"]) -> None:
         view = repository.open_active(allow_fallback=True) if repository is not None else None
-        if view is None:
+        if view is None or view.embedding_space.dataset != dataset:
             raise HTTPException(503, "topic_serving_not_ready")
         self.view = view
         self._overview = view.overview_part()

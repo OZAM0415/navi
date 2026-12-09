@@ -7,6 +7,7 @@ import type { TopicIndustryResponse } from '../generated/topic-api.ts'
 import { externalLink, number, ratio } from '../format.ts'
 import { roleLabels, tradePath, type Direction } from '../industry-layout.ts'
 import { topicIndustryLayout, topicMappingLayout } from '../topic-graph-layout.ts'
+import { topicSourceLabel } from '../topic-display.ts'
 import DataState from './DataState.vue'
 import Icon from './Icon.vue'
 import TopicStaleNotice from './TopicStaleNotice.vue'
@@ -360,7 +361,7 @@ watch(view, () => {
                 <h4>의미 매핑 근거</h4>
                 <ul v-if="mapping.evidence.length" class="topic-graph-evidence-list">
                   <li v-for="evidence in mapping.evidence" :key="evidence.source + ':' + evidence.doc_id + ':' + evidence.revision_id">
-                    <strong>{{ evidence.source }} · 관련성 {{ ratio(evidence.document_relevance_score) }}</strong>
+                    <strong>{{ topicSourceLabel(evidence.source) }} · 관련성 {{ ratio(evidence.document_relevance_score) }}</strong>
                     <span class="mono">문서 {{ evidence.doc_id }}</span>
                     <span class="mono">리비전 {{ evidence.revision_id }}</span>
                   </li>

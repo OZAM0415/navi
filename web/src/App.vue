@@ -4,11 +4,13 @@ import { RouterLink, RouterView, useRoute, useRouter } from 'vue-router'
 import Icon from './components/Icon.vue'
 import { session } from './data.ts'
 import { colors, generation, label, time } from './format.ts'
+import { realTopicPreview } from './topic-mode.ts'
 
 const route = useRoute()
 const router = useRouter()
 const term = ref('')
-const isTopic = computed(() => route.meta.topic === true)
+const preview = realTopicPreview()
+const isTopic = computed(() => preview || route.meta.topic === true)
 const searchTopic = computed(() => {
   const topic = route.query.topic
   return typeof topic === 'string' ? topic.trim() : ''
@@ -28,7 +30,7 @@ const links = [
   { name: 'sources', to: '/sources', icon: 'sources', text: '데이터 출처' },
   { name: 'status', to: '/status', icon: 'status', text: '시스템 상태' },
   { name: 'topics', to: '/topics', icon: 'dashboard', text: 'Topic 탐색' },
-]
+].filter(link => !preview || link.name === 'topics')
 const activeLink = (name: string) => route.name === name || name === 'events' && route.name === 'event' || name === 'topics' && isTopic.value
 const active = session.active
 const stateText = computed(() => session.blockedDemo.value ? '실제 데이터 없음' : session.statusError.value

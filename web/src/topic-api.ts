@@ -1,6 +1,7 @@
 import spec from '../../contracts/api/openapi.topic.v1.json' with { type: 'json' }
 import { ApiError, type Query } from './api.ts'
 import type { TopicEnvelope, TopicResponses, TopicSearchRequest } from './generated/topic-api.ts'
+import { topicRuntimeDataset } from './topic-mode.ts'
 
 export { ApiError as TopicApiError }
 export type TopicRoute = keyof TopicResponses
@@ -80,7 +81,7 @@ function accepts(schema: Schema, value: unknown): boolean {
 
 function validReference(value: TopicSnapshotRef): boolean {
   const { dataset, serving_generation: generation, serving_publication: publication } = value
-  return dataset === 'mock' && generationPattern.test(generation)
+  return (dataset === 'mock' || dataset === 'real') && generationPattern.test(generation)
     && (publication === null || publicationPattern.test(publication) && publication.startsWith(`${generation}-`))
 }
 
@@ -108,6 +109,8 @@ export async function topicCall<R extends TopicRoute>(route: R, options: {
   topicId?: string; query?: Query; body?: TopicSearchRequest; expected?: TopicSnapshotRef; signal?: AbortSignal; base?: string
 } = {}): Promise<TopicResponses[R]> {
   const { topicId, query, expected, base = '' } = options
+  const dataset = topicRuntimeDataset()
+  if (expected && expected.dataset !== dataset) throw new ApiError('invalid_request', 422)
   const method = route === '/api/v1/topics/search' ? 'post' : 'get'
   const operation = operations[route][method]
   const reference = expected && { serving_publication: undefined, ...topicReference(expected) }
@@ -143,7 +146,7 @@ export async function topicCall<R extends TopicRoute>(route: R, options: {
   }
   if (!schema || !accepts(schema, result)) throw new ApiError('invalid_response', response.status)
   const envelope = result as TopicResponses[R]
-  if (!validReference(envelope)) throw new ApiError('invalid_response', response.status)
+  if (envelope.dataset !== dataset || !validReference(envelope)) throw new ApiError('invalid_response', response.status)
   if (expected && !sameTopicSnapshot(envelope, expected)) throw new ApiError('topic_snapshot_changed', 409)
   if (route === '/api/v1/topics/{topic_id}' && (envelope as TopicResponses['/api/v1/topics/{topic_id}']).data.topic_id !== topicId
       || route === '/api/v1/topics/{topic_id}/timeline'

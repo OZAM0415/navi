@@ -4684,7 +4684,10 @@
         "properties": {
           "dataset": {
             "type": "string",
-            "const": "mock",
+            "enum": [
+              "mock",
+              "real"
+            ],
             "title": "Dataset"
           },
           "serving_generation": {
@@ -4783,7 +4786,10 @@
         "properties": {
           "dataset": {
             "type": "string",
-            "const": "mock",
+            "enum": [
+              "mock",
+              "real"
+            ],
             "title": "Dataset"
           },
           "serving_generation": {
@@ -4867,7 +4873,10 @@
         "properties": {
           "dataset": {
             "type": "string",
-            "const": "mock",
+            "enum": [
+              "mock",
+              "real"
+            ],
             "title": "Dataset"
           },
           "serving_generation": {
@@ -4951,7 +4960,10 @@
         "properties": {
           "dataset": {
             "type": "string",
-            "const": "mock",
+            "enum": [
+              "mock",
+              "real"
+            ],
             "title": "Dataset"
           },
           "serving_generation": {
@@ -5035,7 +5047,10 @@
         "properties": {
           "dataset": {
             "type": "string",
-            "const": "mock",
+            "enum": [
+              "mock",
+              "real"
+            ],
             "title": "Dataset"
           },
           "serving_generation": {
@@ -5119,7 +5134,10 @@
         "properties": {
           "dataset": {
             "type": "string",
-            "const": "mock",
+            "enum": [
+              "mock",
+              "real"
+            ],
             "title": "Dataset"
           },
           "serving_generation": {
@@ -5203,7 +5221,10 @@
         "properties": {
           "dataset": {
             "type": "string",
-            "const": "mock",
+            "enum": [
+              "mock",
+              "real"
+            ],
             "title": "Dataset"
           },
           "serving_generation": {
