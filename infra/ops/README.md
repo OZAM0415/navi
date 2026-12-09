@@ -64,14 +64,16 @@ flowchart LR
 | Spark | Master RPC `7077`은 Compose 내부 이름을 사용한다. Master UI 기본 `127.0.0.1:18088`, Worker 등록과 Master `/json/`을 확인한다. 잔존 작업이 있는 경우 재제출 대신 대기한다. Master 복구 메타데이터는 `/nabi/data/spark-master-recovery`, Worker 작업은 `/nabi/data/worker`에 둔다. |
 | API·Vue | 호스트 기본 루프백 포트는 FastAPI 18092→8000, Vue 18093→8080이다. `/health`·`/healthz`와 데이터의 실제 Topic 응답을 각각 확인한다. Vue는 내부 `http://backend:8000`으로 전달한다. |
 | GPU | 기본 18091→8000. `/ready`로 CUDA 모델 공간이 준비됐는지 확인한다. 연결·추론 준비 지연이 수집과 Silver를 막지 않는다. |
-| 종료·재기동 | Compose의 init이 종료 신호를 전달하면 Cron 래퍼가 신규 실행을 차단하고 실행 중인 Job 래퍼에 종료를 알린다. 하위 Job은 자신의 프로세스 그룹을 종료하고 다음 확인에서 영속 상태·기존 잠금·실제 산출물을 대조한다. 컨테이너에는 `restart: unless-stopped`를 적용한다. Health Check는 상태 신호이며 실패 자체로 컨테이너가 재시작되는 동작에 의존하지 않는다. |
+| 종료·재기동 | Compose의 init이 종료 신호를 전달하면 Cron 래퍼가 실행 시작을 닫고 기동 Job과 정기 Job의 정리를 기다린다. Job 래퍼는 실행기에 SIGTERM을 전달하고 최대 24초를 기다린다. Cron 래퍼는 두 경로에 공통 30초 한도를 사용한다. Compose의 유예 시간은 기존 45초다. 제한 초과 시 해당 프로세스 그룹의 종료를 요청하고 124를 반환한다. 다음 기동에서 영속 실행 상태와 실제 산출물을 대조한다. `restart: unless-stopped`을 적용하며 Health Check로 서비스 상태를 확인한다. |
 
-유지보수 점검은 동일 설정으로 단발 실행할 수 있다. 아래 예에서 `data_compose`는 사용자가 선택한 기존 프로젝트, 설정 파일, Compose 파일을 보유한 Bash 배열이다.
+유지보수 점검은 동일 설정과 영속 Job 잠금을 사용한다. 아래 예에서 `data_compose`는 사용자가 선택한 기존 프로젝트, 설정 파일, Compose 파일을 보유한 Bash 배열이다. `entrypoint.py exec`는 명령을 실행하기 전에 `/nabi/data` 마운트와 볼륨 식별자를 검증한다.
 
 ```bash
-"${data_compose[@]}" exec -T spark-driver python -B -m jobs.operations_runner \
+"${data_compose[@]}" exec -T spark-driver python -B /opt/nabi/infra/ops/entrypoint.py \
+  exec python -B -m jobs.operations_runner \
   --config /run/nabi/operations.json status
-"${data_compose[@]}" exec -T spark-driver python -B -m jobs.operations_runner \
+"${data_compose[@]}" exec -T spark-driver python -B /opt/nabi/infra/ops/entrypoint.py \
+  exec python -B -m jobs.operations_runner \
   --config /run/nabi/operations.json process --job silver
 ```
 

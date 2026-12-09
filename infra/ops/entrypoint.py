@@ -1,6 +1,7 @@
 """Verify the persistent volume and run independent jobs from foreground Cron."""
 
 import argparse
+import fcntl
 import json
 import os
 import re
@@ -9,7 +10,9 @@ import signal
 import subprocess
 import sys
 import tempfile
+from contextlib import contextmanager
 from pathlib import Path
+from time import monotonic, sleep
 
 DATA = Path("/nabi/data")
 MOUNTINFO = Path("/proc/self/mountinfo")
@@ -17,6 +20,9 @@ CRON = "/usr/local/bin/supercronic"
 PID = Path("/tmp/nabi-cron.pid")
 BOOT = Path(__file__).resolve()
 SCHEDULES = {"collect": "*/30 * * * *", "process": "*/10 * * * *", "index": "*/10 * * * *"}
+JOB_STOP_SECONDS = 24
+CRON_STOP_SECONDS = 30
+EXIT_TIMEOUT = 124
 
 
 class VolumeError(ValueError):
@@ -61,10 +67,31 @@ class Stop:
 
 def wait_child(child: subprocess.Popen, *, seconds: float) -> int:
     try:
-        return child.wait(timeout=seconds)
+        return child.wait(timeout=max(0, seconds))
     except subprocess.TimeoutExpired:
-        child.kill()
-        return child.wait()
+        try:
+            os.killpg(child.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        try:
+            child.wait(timeout=1)
+        except subprocess.TimeoutExpired:
+            pass
+        return EXIT_TIMEOUT
+
+
+@contextmanager
+def launch_gate(marker: Path, until: float):
+    with marker.with_name("launch.lock").open("a") as lock:
+        while True:
+            try:
+                fcntl.flock(lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                if monotonic() >= until:
+                    raise TimeoutError("Cron launch gate did not close")
+                sleep(0.025)
+        yield
 
 
 def run_once(lane: str) -> int:
@@ -80,16 +107,25 @@ def run_once(lane: str) -> int:
         return 0
     config = os.environ.get("NABI_OPERATIONS_CONFIG", "/run/nabi/operations.json")
     command = [sys.executable, "-B", "-m", "jobs.operations_runner", "--config", config, lane]
-    with subprocess.Popen(command) as job:
-        while job.poll() is None and not halted():
-            try:
-                return job.wait(timeout=0.25)
-            except subprocess.TimeoutExpired:
-                pass
-        if job.poll() is not None:
-            return job.returncode
-        job.terminate()
-        return wait_child(job, seconds=24)
+    if marker is None:
+        job = subprocess.Popen(command, start_new_session=True)
+    else:
+        with launch_gate(marker, monotonic() + 1):
+            if halted():
+                return 0
+            job = subprocess.Popen(command, start_new_session=True)
+    while job.poll() is None and not halted():
+        try:
+            return job.wait(timeout=0.25)
+        except subprocess.TimeoutExpired:
+            pass
+    if job.poll() is not None:
+        return job.returncode
+    job.terminate()
+    code = wait_child(job, seconds=JOB_STOP_SECONDS)
+    if code not in (0, 143) and marker is not None:
+        marker.with_name("shutdown-incomplete").touch()
+    return code
 
 
 def cron(lane: str) -> int:
@@ -105,28 +141,41 @@ def cron(lane: str) -> int:
         environment = {**os.environ, "TZ": "UTC", "NABI_CRON_STOP_FILE": str(marker)}
         environment.pop("SENTRY_DSN", None)
         subprocess.run([*flags, "-test", str(crontab)], env=environment, check=True)
-        with subprocess.Popen([*flags, str(crontab)], env=environment) as service:
-            boot = None
+        service = subprocess.Popen([*flags, str(crontab)], env=environment, start_new_session=True)
+        boot = None
+        cleanup = []
+        try:
+            PID.write_text(f"{service.pid}\n")
+            if not stop.requested:
+                boot = subprocess.Popen([sys.executable, "-B", str(BOOT), "once", lane], env=environment,
+                                        start_new_session=True)
+            while service.poll() is None and not stop.requested:
+                if boot is not None and boot.poll() is not None:
+                    boot = None
+                try:
+                    service.wait(timeout=0.25)
+                except subprocess.TimeoutExpired:
+                    pass
+        finally:
+            deadline = monotonic() + CRON_STOP_SECONDS
             try:
-                PID.write_text(f"{service.pid}\n")
-                if not stop.requested:
-                    boot = subprocess.Popen([sys.executable, "-B", str(BOOT), "once", lane], env=environment)
-                while service.poll() is None and not stop.requested:
-                    if boot is not None and boot.poll() is not None:
-                        boot = None
-                    try:
-                        service.wait(timeout=0.25)
-                    except subprocess.TimeoutExpired:
-                        pass
-                return 0 if stop.requested else (service.returncode or 1)
-            finally:
+                with launch_gate(marker, monotonic() + 1):
+                    marker.touch()
+            except TimeoutError:
                 marker.touch()
-                if service.poll() is None:
-                    service.terminate()
-                wait_child(service, seconds=28)
-                if boot is not None:
-                    wait_child(boot, seconds=2)
-                PID.unlink(missing_ok=True)
+                cleanup.append(EXIT_TIMEOUT)
+            if service.poll() is None:
+                service.terminate()
+            cleanup.append(wait_child(service, seconds=deadline - monotonic()))
+            if boot is not None:
+                cleanup.append(wait_child(boot, seconds=deadline - monotonic()))
+            PID.unlink(missing_ok=True)
+        if EXIT_TIMEOUT in cleanup or marker.with_name("shutdown-incomplete").exists():
+            print(json.dumps({"event": "ops_cron_shutdown_incomplete", "lane": lane}), file=sys.stderr, flush=True)
+            return EXIT_TIMEOUT
+        if stop.requested:
+            return 0 if all(code in (0, 143) for code in cleanup) else 1
+        return service.returncode or 1
 
 
 def main() -> int:
