@@ -947,3 +947,9 @@ Mac·Linux ARM64에서 기존 활성 v1 합성 Topic·Event 게시물로 정상 
 OpenAPI 헤더·교차 필드 명세와 동시 실패 시 503 세부 코드 개선은 비차단 과제다. 실제 데이터·AI, 운영 AMD64, 대규모 보관·장시간 부하, 완전 무캐시 이미지 빌드는 미검증이다. 이번 루프백은 동작 재검증용이며 기존 성능 기록을 유지한다.
 
 검토 시점에 `main`과 `origin/main`은 `194360a`였으며 갱신 후보는 5커밋 앞서 있었다. 개발자는 A01-D01~D05의 최종 수용 판정과 로컬 `main` fast-forward 통합을 승인했다. 승인된 실행 후보에 수용 문서만 더하며 기존 검토 이력과 A02 전달 메모를 보존한다.
+
+## A02a · Topic 화면 계약과 API 연결
+
+`feat/topic-dashboard`의 기준은 A01 수용 기록 `c1e2935`다. [ADR 0011](adr/0011-topic-dashboard.md)과 [Topic 화면 계약](../contracts/ui/topic_dashboard_v1.md)에 승인된 화면·프록시·게시물 정책과 네 구현 단위를 기록했다. 합본 OpenAPI에서 Topic 생성 타입을 따로 관리한다. 개발·정적 서버는 같은 프록시로 Topic 요청의 경로, 메서드, 본문 한도와 오류를 처리한다. 화면 상태는 논리·물리 게시물을 고정하고 409, 권리 갱신, 늦은 요청 및 기능별 장애를 처리한다.
+
+저장 HTTP 예제 14개, 잘못된 응답 형태, v1·v2 기대 참조, 경합 및 409 1회 재시작을 기존 Node 회귀로 검증했다. `npm --prefix web run contracts` 후 Event 생성 타입은 기준 커밋과 동일하다. 커밋 메시지는 `feat(web): connect topic API and snapshot contracts`다. P0 상태는 유지한다.

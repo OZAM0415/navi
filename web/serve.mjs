@@ -2,61 +2,22 @@ import { createServer } from 'node:http'
 import { readFile, stat } from 'node:fs/promises'
 import { extname, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { createApiProxy, writeError as error } from './api-proxy.mjs'
 
 const dist = fileURLToPath(new URL('./dist', import.meta.url))
-const backend = new URL(process.env.NABI_WEB_BACKEND_ORIGIN || 'http://127.0.0.1:18092')
-if (!['http:', 'https:'].includes(backend.protocol) || backend.pathname !== '/' || backend.search || backend.hash
-    || backend.username || backend.password) throw new Error('NABI_WEB_BACKEND_ORIGIN must be an HTTP origin')
+const proxy = createApiProxy(process.env.NABI_WEB_BACKEND_ORIGIN || 'http://127.0.0.1:18092')
 
 const mime = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
   '.ico': 'image/x-icon', '.svg': 'image/svg+xml' }
-const allowedApi = /^\/api\/v1\/(?:status|events(?:\/[a-zA-Z0-9_%.-]+(?:\/(?:timeline|industries|documents))?)?|trends|industries|sources|search)$/
-
-function error(response, status, code) {
-  response.writeHead(status, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' })
-  response.end(JSON.stringify({ error: { code } }))
-}
-
-async function proxy(request, response, url) {
-  const method = request.method
-  if (method !== (url.pathname === '/api/v1/search' ? 'POST' : 'GET')) return error(response, 405, 'method_not_allowed')
-  let body
-  if (method === 'POST') {
-    const chunks = []
-    let bytes = 0
-    for await (const part of request) {
-      bytes += part.length
-      if (bytes > 32 * 1024) return error(response, 413, 'search_body_too_large')
-      chunks.push(part)
-    }
-    body = Buffer.concat(chunks)
-  }
-  const timeout = AbortSignal.timeout(13_000)
-  try {
-    const upstream = await fetch(new URL(`${url.pathname}${url.search}`, backend), {
-      method, signal: timeout, body, redirect: 'error',
-      headers: body ? { 'Content-Type': 'application/json', Accept: 'application/json' } : { Accept: 'application/json' },
-    })
-    const data = await upstream.arrayBuffer()
-    const headers = { 'Cache-Control': 'no-store', 'Content-Type': upstream.headers.get('content-type') || 'application/json' }
-    const generation = upstream.headers.get('x-nabi-serving-generation')
-    if (generation) headers['X-NABI-Serving-Generation'] = generation
-    response.writeHead(upstream.status, headers)
-    response.end(Buffer.from(data))
-  } catch {
-    error(response, timeout.aborted ? 504 : 503, timeout.aborted ? 'request_timeout' : 'backend_connection_failed')
-  }
-}
 
 async function serve(request, response) {
   response.setHeader('X-Content-Type-Options', 'nosniff')
+  if (await proxy(request, response)) return
   const url = new URL(request.url, 'http://localhost')
   if (url.pathname === '/healthz' && request.method === 'GET') {
     response.writeHead(200, { 'Content-Type': 'text/plain', 'Cache-Control': 'no-store' })
     return response.end('ok')
   }
-  if (allowedApi.test(url.pathname) || url.pathname === '/health' || url.pathname === '/ready') return proxy(request, response, url)
-  if (url.pathname.startsWith('/api/')) return error(response, 404, 'not_found')
   if (!['GET', 'HEAD'].includes(request.method)) return error(response, 405, 'method_not_allowed')
   let file = resolve(dist, `.${decodeURIComponent(url.pathname)}`)
   if (file !== resolve(dist) && !file.startsWith(`${resolve(dist)}${sep}`)) return error(response, 404, 'not_found')
