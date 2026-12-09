@@ -1,0 +1,667 @@
+"""Reconcile the existing NABI real-data jobs using their artifact contracts."""
+
+import fcntl
+import json
+import os
+import sys
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from pathlib import Path
+from urllib.error import URLError
+from urllib.parse import unquote, urlsplit
+from urllib.request import HTTPRedirectHandler, ProxyHandler, build_opener
+from uuid import uuid4
+
+from ai.contract import DIMENSION, model_for
+from analysis.event_catalog import atomic_json
+from analysis.events import digest
+from analysis.real_preview import validate_topic_space
+from analysis.search_contract import HASH, checksum, fsync_directory
+from analysis.source_rights import RightsStore, unique_fields
+from analysis.topic_catalog import TopicCatalog
+from analysis.topic_serving_store import check_files, pointer as serving_pointer, read_manifest
+from analysis.topics import load_policy, load_space
+from jobs.batch import topic_gold_publication as gold
+from jobs.batch.topic_gold_inputs import generation_identity, read_capture, scoring_settings, window_bounds
+from jobs.batch.topic_input import TopicInputs
+from jobs.operations_runner import Job, Runner
+from jobs.silver_snapshot import BATCH_TABLES, PROCESSING_VERSION, batch_directories
+
+EXPECTED = (OSError, ValueError, KeyError, TypeError, RuntimeError)
+PROCESS_JOBS = ("silver", "embedding", "topic_input", "catalog", "industry_profiles", "gold_capture",
+                "gold", "industry", "search_export", "serving")
+RETRY_CODES = (1, 75)  # Internal batch failures are bounded, with no provider request replay.
+
+
+@dataclass(frozen=True)
+class Config:
+    data_root: Path
+    collections: Path
+    silver: Path
+    checkpoint: Path
+    state_root: Path
+    workspace: Path
+    rights: Path
+    space: Path
+    policy: Path
+    scoring: Path
+    spark_status_url: str
+    ai_origin: str | None = None
+    enable_document_embedding: bool = False
+    search: bool = False
+    corroboration: Path | None = None
+    industry_workbook: Path | None = None
+    industry_profiles: Path | None = None
+    industry_settings: Path | None = None
+    industry_profile_source: Path | None = None
+    collection_approval: Path | None = None
+    dataset: str = "real"
+
+    @property
+    def silver_real(self):
+        return self.silver / "v1/real"
+
+    @property
+    def bronze(self):
+        return self.collections / "bronze/v1"
+
+
+def read(path: Path) -> dict:
+    value = json.loads(path.read_bytes(), object_pairs_hook=unique_fields)
+    if not isinstance(value, dict):
+        raise ValueError("Expected a configuration or receipt object")
+    return value
+
+
+def load(path: Path) -> Config:
+    raw = read(path)
+    if type(raw.get("schema_version")) is not int or raw.pop("schema_version") != 1:
+        raise ValueError("Unsupported operations configuration")
+    path_fields = (
+        "data_root", "collections", "silver", "checkpoint", "state_root", "workspace", "rights", "space", "policy",
+        "scoring", "corroboration", "industry_workbook", "industry_profiles", "industry_settings",
+        "industry_profile_source", "collection_approval",
+    )
+    for field in path_fields:
+        if field in raw and raw[field] is not None:
+            raw[field] = Path(raw[field])
+            if not raw[field].is_absolute() or raw[field].resolve() != raw[field]:
+                raise ValueError(f"Expected a canonical absolute path for {field}")
+    config = Config(**raw)
+    if config.dataset != "real" or any(
+        type(getattr(config, flag)) is not bool for flag in ("enable_document_embedding", "search")
+    ):
+        raise ValueError("Operations requires the explicitly selected real profile")
+    for field in path_fields[1:]:
+        value = getattr(config, field)
+        if value and config.data_root not in value.parents and not (field == "collections" and value == config.data_root):
+            raise ValueError(f"Path outside the configured data volume: {field}")
+    output = (config.silver, config.checkpoint, config.state_root, config.workspace)
+    for field in path_fields[1:]:
+        value = getattr(config, field)
+        if field == "collections":
+            collection_paths = (value / "bronze", value / "state", value / "staging", value / "collection-runs")
+            if any(path == other or path in other.parents or other in path.parents
+                   for path in collection_paths for other in output):
+                raise ValueError("Overlapping collection and analysis paths")
+        elif value and any(value != other and (value in other.parents or other in value.parents) for other in output):
+            raise ValueError(f"Overlapping mutable data path: {field}")
+    if len(set(output)) != len(output):
+        raise ValueError("Mutable data paths must be distinct")
+    if config.industry_profiles and config.industry_profile_source:
+        raise ValueError("Choose approved precomputed industry profiles or reviewed source text")
+    if bool(config.industry_workbook) != bool(config.industry_settings) or bool(config.industry_workbook) != bool(
+        config.industry_profiles or config.industry_profile_source
+    ):
+        raise ValueError("Industry requires a workbook, profiles and settings together")
+    return config
+
+
+class NoRedirect(HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):
+        return None
+
+
+def local_status(url: str) -> dict:
+    peer = urlsplit(url)
+    if (peer.scheme not in ("https", "http") or not peer.hostname or peer.username or peer.password
+            or peer.query or peer.fragment or peer.path not in ("/json/", "/ready")):
+        raise ValueError("Invalid service readiness endpoint")
+    with build_opener(ProxyHandler({}), NoRedirect()).open(url, timeout=3) as response:
+        body = response.read(1_048_577)
+    if len(body) > 1_048_576:
+        raise ValueError("Readiness response too large")
+    value = json.loads(body)
+    if not isinstance(value, dict):
+        raise ValueError("Expected readiness object")
+    return value
+
+
+def spark_probe(config):
+    try:
+        status = local_status(config.spark_status_url)
+        if status.get("status") != "ALIVE" or not any(w.get("state") == "ALIVE" for w in status["workers"]):
+            return "spark_unavailable"
+        if status["activeapps"] or status.get("activedrivers"):
+            return "spark_active_application"
+    except (*EXPECTED, URLError):
+        return "spark_unavailable"
+    return None
+
+
+def gpu_ready(config, token_name):
+    if not config.ai_origin or not os.getenv(token_name):
+        return False
+    try:
+        expected = {**model_for("cuda").identity(), "status": "ready", "dimension": DIMENSION,
+                    "inference_mode": "cuda"}
+        status = local_status(config.ai_origin.rstrip("/") + "/ready")
+        return all(status.get(key) == value for key, value in expected.items())
+    except (*EXPECTED, URLError):
+        return False
+
+
+def files_ref(paths):
+    return [(str(path), path.stat().st_size, path.stat().st_mtime_ns) for path in sorted(paths)]
+
+
+def run_job(runner, name, evidence, module, *args, verify=None, spark=None, probe_existing=False):
+    reference = digest(evidence)
+    command = (sys.executable, "-B", "-m", module, *(str(value) for value in args))
+
+    def checked(value):
+        try:
+            return verify(value) if verify else value
+        except EXPECTED:
+            return None
+
+    def ready():
+        if not spark:
+            return None
+        reason = spark_probe(spark)
+        return reason
+
+    return runner.execute(Job(
+        name, reference, command, verify=checked, retry_codes=RETRY_CODES, preflight=ready,
+        probe_existing=probe_existing,
+    ))
+
+
+def result(row):
+    return row.get("receipt") if row["status"] in ("succeeded", "skipped") else None
+
+
+def receipt_fields(*fields):
+    def verify(value):
+        return {key: value[key] for key in fields if key in value} if value else None
+    return verify
+
+
+def silver_reference(config):
+    metrics = list(config.silver_real.glob("batches/*/metrics.json"))
+    return files_ref(metrics + list(config.silver_real.glob("_stream.json")))
+
+
+def _last_checkpoint_log(directory):
+    return max(
+        (int(path.name) for path in directory.iterdir()
+         if path.is_file() and not path.is_symlink() and path.name.isascii() and path.name.isdecimal()),
+        default=-1,
+    )
+
+
+def _checkpoint_rows(path):
+    with path.open() as stream:
+        if stream.readline().rstrip("\n") != "v1":
+            raise ValueError("Unsupported Spark checkpoint log version")
+        for line in stream:
+            value = json.loads(line, object_pairs_hook=unique_fields)
+            if not isinstance(value, dict):
+                raise ValueError("Expected Spark checkpoint log records")
+            yield value
+
+
+def _source_logs(directory, through):
+    sources = {}
+    for path in directory.iterdir():
+        name = path.name.removesuffix(".compact")
+        if (not path.is_symlink() and path.is_file() and name.isascii() and name.isdecimal()
+                and int(name) <= through
+                and (path.name.endswith(".compact") or int(name) not in sources)):
+            sources[int(name)] = path
+    return sources
+
+
+def _has_bronze_commits(logs, through, expected_bronze):
+    remaining = {path: mtime // 1_000_000 for path, _, mtime in expected_bronze}
+    compact = max((index for index, path in logs.items() if path.name.endswith(".compact")), default=0)
+    for index, path in sorted(logs.items()):
+        if index < compact:
+            continue
+        for row in _checkpoint_rows(path):
+            uri = urlsplit(row["path"])
+            filename = unquote(uri.path)
+            if (uri.scheme == "file" and not uri.netloc and not uri.query and not uri.fragment
+                    and type(row["batchId"]) is int and row["batchId"] <= through
+                    and type(row["timestamp"]) is int and remaining.get(filename) == row["timestamp"]):
+                del remaining[filename]
+        if not remaining:
+            return True
+    return not remaining
+
+
+def _silver_receipt(config, checkpoint, expected_bronze, previous):
+    offset = _last_checkpoint_log(checkpoint / "offsets")
+    if offset < 0 or offset != _last_checkpoint_log(checkpoint / "commits"):
+        return None
+    commit_path = checkpoint / "commits" / str(offset)
+    offset_path = checkpoint / "offsets" / str(offset)
+    committed, = _checkpoint_rows(commit_path)
+    if type(committed.get("nextBatchWatermarkMs")) is not int:
+        return None
+    _, source = _checkpoint_rows(offset_path)
+    source_offset = source["logOffset"]
+    if type(source_offset) is not int or source_offset < 0:
+        return None
+    source_logs = _source_logs(checkpoint / "sources/0", source_offset)
+    if source_offset not in source_logs:
+        return None
+    metadata = read(checkpoint / "metadata")
+    binding = read(config.silver_real / "_stream.json")
+    if (not isinstance(metadata.get("id"), str) or not metadata["id"] or binding != {
+        "spark_query_id": metadata["id"], "bronze_path": str(config.bronze),
+        "dataset": config.dataset, "processing_version": PROCESSING_VERSION,
+    } or (checkpoint / "_silver_target").read_text() != str(config.silver_real)):
+        return None
+    batches = batch_directories(config.silver_real)
+    if len(batches) != offset + 1 or any(int(path.name) != index for index, path in enumerate(batches)):
+        return None
+    artifacts = [config.silver_real / "_stream.json"]
+    counts = {"input_count": 0, "document_revision_count": 0, "quarantine_count": 0}
+    for index, batch in enumerate(batches):
+        metrics_file = batch / "metrics.json"
+        metrics = read(metrics_file)
+        if (batch.is_symlink() or metrics_file.is_symlink()
+                or type(metrics["batch_id"]) is not int or metrics["batch_id"] != index
+                or metrics["dataset"] != config.dataset or metrics["processing_version"] != PROCESSING_VERSION):
+            return None
+        for field in counts:
+            value = metrics.get(field, 0)
+            if type(value) is not int or value < 0:
+                return None
+            counts[field] += value
+        artifacts.append(metrics_file)
+        for name in BATCH_TABLES:
+            table = batch / name
+            marker = table / "_SUCCESS"
+            parts = list(table.glob("*.parquet"))
+            if (table.is_symlink() or not parts
+                    or any(path.is_symlink() or not path.is_file() for path in (marker, *parts))):
+                return None
+            artifacts.extend((marker, *parts))
+    if (files_ref(config.bronze.glob("source=policy-news/ingest_date=*/*.jsonl")) != expected_bronze
+            or any(Path(path).is_symlink() for path, _, _ in expected_bronze)):
+        return None
+    receipt = {
+        "bronze_ref": digest(expected_bronze), "silver_ref": digest(files_ref(artifacts)),
+        "checkpoint_ref": digest([metadata, checksum(commit_path), checksum(offset_path),
+                                   files_ref([source_logs[source_offset]])]),
+        "offset": offset, "batches": len(batches), **counts,
+    }
+    # Spark may compact old source entries. A previously verified receipt for precisely
+    # these inputs, checkpoint and output retains its proof after log housekeeping.
+    return receipt if previous == receipt or _has_bronze_commits(source_logs, source_offset, expected_bronze) else None
+
+
+def verified_silver(config, expected_bronze, previous=None):
+    checkpoint = config.checkpoint / "silver-v1/real"
+    try:
+        with ((config.silver_real / ".writer.lock").open("rb") as output_lock,
+              (checkpoint / ".writer.lock").open("rb") as checkpoint_lock):
+            fcntl.flock(output_lock.fileno(), fcntl.LOCK_SH | fcntl.LOCK_NB)
+            fcntl.flock(checkpoint_lock.fileno(), fcntl.LOCK_SH | fcntl.LOCK_NB)
+            return _silver_receipt(config, checkpoint, expected_bronze, previous)
+    except EXPECTED:
+        return None
+
+
+def model_inputs(config):
+    space = load_space(config.space)
+    validate_topic_space(space)
+    if space.dataset != config.dataset:
+        raise ValueError("Operations does not mix real and Mock inputs")
+    source = TopicInputs(config.workspace / "input", RightsStore(config.rights), space)
+    catalog = TopicCatalog(config.workspace / "catalog", space, load_policy(config.policy))
+    return source, catalog
+
+
+def serving_refs(directory, parent):
+    state = serving_pointer(directory)
+    if state is None or state["parent"] != parent:
+        return None
+    current = state["current"]
+    folder, manifest = read_manifest(directory, current.generation, current.publication)
+    check_files(folder, manifest, manifest["identity"]["tables"])
+    return {"generation": current.generation, "publication": current.publication,
+            "features": {name: item["state"] for name, item in manifest["identity"]["features"].items()}}
+
+
+def current_exchange(snapshots: Path, generation: str, value: dict | None) -> dict | None:
+    from jobs.batch.topic_search_inputs import read_snapshot
+
+    paths = sorted(snapshots.glob("*/snapshot.json"), reverse=True)
+    if value and value.get("snapshot"):
+        prior = Path(value["snapshot"])
+        if prior.parent == snapshots:
+            paths.insert(0, prior / "snapshot.json")
+    for manifest in paths:
+        try:
+            if read_snapshot(manifest.parent)["bindings"]["topic_gold_generation"] == generation:
+                return {"snapshot": str(manifest.parent)}
+        except EXPECTED:
+            continue
+    return None
+
+
+def prepare_industry(config, runner, common):
+    if config.industry_workbook is None:
+        return None
+    profiles = config.industry_profiles
+    workbook, settings = config.industry_workbook, config.industry_settings
+    if config.industry_profile_source:
+        evidence = [checksum(config.industry_profile_source), checksum(workbook), checksum(config.space)]
+        profiles = config.workspace / "product-vectors" / (digest(evidence) + ".json")
+        if not profiles.is_file():
+            if not gpu_ready(config, "NABI_AI_REAL_PROFILE_TOKEN"):
+                runner.blocked("industry_profiles", digest(evidence), "profile_gpu_unavailable", retryable=True)
+                return None
+            job = run_job(
+                runner, "industry_profiles", [*evidence, *common], "jobs.batch.topic_industry_embeddings",
+                "--workbook", workbook, "--profiles", config.industry_profile_source, "--space", config.space,
+                "--rights", config.rights, "--endpoint", config.ai_origin, "--output", profiles,
+                verify=lambda _: {"sha256": checksum(profiles)} if profiles.is_file() else None,
+            )
+            if result(job) is None:
+                return None
+    args = ("--workbook", workbook, "--profiles", profiles, "--settings", settings, "--space", config.space)
+    # Source validation and the model/profile rights checks run in the existing capture command.
+    captures = config.workspace / "industry-captures"
+    receipt = run_job(runner, "industry_capture", [checksum(profiles), checksum(settings), *common],
+                      "jobs.batch.topic_industry_gold", "capture", *args, "--rights", config.rights,
+                      "--capture-root", captures,
+                      verify=lambda value: value if value and Path(value["capture"]).is_file() else None)
+    info = result(receipt)
+    return (args, captures, Path(info["capture"])) if info else None
+
+
+def process(config: Config, runner: Runner, only: str | None) -> int:
+    now = runner.clock()
+    root = config.workspace
+    bronze = files_ref(config.bronze.glob("source=policy-news/ingest_date=*/*.jsonl"))
+    if bronze and (only is None or only == "silver"):
+        row = run_job(
+            runner, "silver", bronze, "jobs.streaming.bronze_to_silver", "--bronze-root", config.bronze,
+            "--silver-root", config.silver, "--checkpoint-root", config.checkpoint, "--dataset", "real", "--available-now",
+            spark=config, verify=lambda value: verified_silver(config, bronze, value), probe_existing=True,
+        )
+        if only or result(row) is None:
+            return row["exit_code"]
+    elif only == "silver":
+        return runner.skipped("silver", digest(bronze), "no_bronze")["exit_code"]
+    elif verified_silver(config, bronze) is None:
+        return runner.blocked(only or "silver", digest(bronze), "silver_not_ready", retryable=True)["exit_code"]
+
+    src, catalog = model_inputs(config)
+    rights = src.rights.load()
+    eligibility = [rule["policy_id"] for rule in rights.policies if datetime.fromisoformat(rule["effective_from"]) <= now
+                   and (rule["expires_at"] is None or now < datetime.fromisoformat(rule["expires_at"]))]
+    common = [rights.generation, eligibility, checksum(config.space)]
+    silver = silver_reference(config)
+    state = root / "embeddings"
+    vector_paths = tuple((state / "v1/real/cuda").glob("*/*.json"))
+    retry_windows = []
+    for path in vector_paths:
+        row = read(path)
+        if row["status"] in {"retryable_error", "in_progress"} and row.get("next_attempt_at_epoch", 0) <= now.timestamp():
+            retry_windows.append([path.stem, row.get("attempt", 0)])
+    if (only is None or only == "embedding") and config.enable_document_embedding:
+        embed_evidence = [silver, common, sorted(retry_windows)]
+        if gpu_ready(config, "NABI_AI_REAL_PREVIEW_TOKEN"):
+            row = run_job(
+                runner, "embedding", embed_evidence, "jobs.embedding_pending", "--enable-real-preview",
+                "--silver-root", config.silver, "--state-root", state, "--dataset", "real",
+                "--inference-mode", "cuda", "--rights", config.rights, "--endpoint", config.ai_origin,
+                spark=config, verify=receipt_fields("embedded", "already_final", "blocked_source_rights",
+                                                    "delivery_blocked_source_rights", "retryable_error"),
+            )
+            if only:
+                return row["exit_code"]
+        elif only:
+            return runner.blocked("embedding", digest(embed_evidence), "document_gpu_unavailable", retryable=True)["exit_code"]
+        else:
+            runner.blocked("embedding", digest(embed_evidence), "document_gpu_unavailable", retryable=True)
+    elif only == "embedding":
+        return runner.blocked("embedding", digest(common), "document_embedding_disabled")["exit_code"]
+
+    def verify_input(value):
+        result = src.read_current()
+        return {"generation": result["generation"]} if result and value and result["generation"] == value["generation"] else None
+
+    def verify_catalog(value):
+        current = catalog.pointers().get("current")
+        if value and current == value["generation"]:
+            item = catalog.read(current)
+            return value if item["input_generation"] == current_input else None
+        return None
+
+    scoped = ("--silver-root", config.silver, "--collection-root", config.collections, "--input-root", root / "input",
+              "--catalog", root / "catalog", "--rights", config.rights, "--space", config.space, "--policy", config.policy)
+    as_of = max(read(path / "metrics.json")["processed_at"] for path in batch_directories(config.silver_real))
+    if only is None or only == "topic_input":
+        row = run_job(
+            runner, "topic_input", [silver, common, files_ref(state.glob("v1/real/cuda/*/*.json"))],
+            "jobs.batch.topic_input", "--silver-root", config.silver, "--embedding-state", state,
+            "--rights", config.rights, "--space", config.space, "--as-of", as_of, "--output", root / "input",
+            spark=config, verify=verify_input,
+        )
+        if only or not result(row):
+            return row["exit_code"]
+    current_input = src.read_current()["generation"]
+    corroboration = ("--corroboration", config.corroboration) if config.corroboration else ()
+    if only is None or only == "catalog":
+        row = run_job(
+            runner, "catalog", [current_input, checksum(config.policy),
+                                 checksum(config.corroboration) if config.corroboration else None],
+            "jobs.batch.topic_catalog", "--input-root", root / "input", "--catalog", root / "catalog",
+            "--rights", config.rights, "--space", config.space, "--policy", config.policy, "--unit", current_input,
+            *corroboration, spark=config, verify=verify_catalog,
+        )
+        if only or not result(row):
+            return row["exit_code"]
+    current_catalog = catalog.pointers()["current"]
+    industry = None
+    if only in (None, "industry_profiles", "industry"):
+        try:
+            industry = prepare_industry(config, runner, common)
+        except EXPECTED:
+            runner.blocked("industry_profiles", digest(common), "industry_inputs_unavailable")
+    if only == "industry_profiles":
+        return 0 if industry else 78
+
+    search_capture = None
+    if config.search:
+        from jobs.batch.topic_search_inputs import profile_capture
+        search_capture = profile_capture(root / "search-settings")
+
+    normalized = scoring_settings(read(config.scoring), "real")
+    floor, cutoff = window_bounds(now, normalized)
+    capture_key = digest([current_input, current_catalog, common, checksum(config.scoring), floor, cutoff,
+                          checksum(industry[2]) if industry else None, str(search_capture)])
+    captures = root / "gold-captures" / capture_key
+
+    def verify_capture(value):
+        candidates = sorted(captures.glob("*.json"))
+        for candidate in candidates:
+            try:
+                fixed = read_capture(candidate)
+                if (fixed["topic_input_generation"] == current_input and fixed["topic_catalog_generation"] == current_catalog
+                        and fixed["rights_generation"] == rights.generation):
+                    return {"capture": str(candidate)}
+            except EXPECTED:
+                continue
+        return None
+
+    if only in (None, "gold_capture", "gold"):
+        row = run_job(runner, "gold_capture", capture_key, "jobs.batch.topic_gold", "capture", *scoped,
+                      "--profile", config.scoring, "--capture-root", captures, verify=verify_capture)
+        if only == "gold_capture" or not result(row):
+            return row["exit_code"]
+    capture = verify_capture(None)
+    if not capture:
+        raise ValueError("Run the fixed Gold capture before its dependent job")
+    gold_capture = capture["capture"]
+    identity = generation_identity(read_capture(Path(gold_capture)), "pit", True)
+    generation = digest(identity)
+    gold_profile = root / "gold/v1/real/active" / identity["settings_id"]
+
+    def verify_gold(_):
+        if gold.pointer(gold_profile)[0] != generation:
+            return None
+        return {"generation": gold.read_generation(gold_profile, generation)["generation"]}
+
+    if only in (None, "gold"):
+        row = run_job(runner, "gold", generation, "jobs.batch.topic_gold", "run", *scoped, "--capture", gold_capture,
+                      "--gold-root", root / "gold", "--mode", "pit", "--active", spark=config, verify=verify_gold)
+        if only or not result(row):
+            return row["exit_code"]
+    scope = ("--silver", config.silver_real, "--collections", config.collections, "--input", root / "input",
+             "--catalog", root / "catalog", "--rights", config.rights, "--space", config.space, "--policy", config.policy,
+             "--topic-gold-profile", gold_profile, "--topic-gold-generation", generation, "--mode", "pit", "--active")
+    profile = {"silver": config.silver_real, "collections": config.collections, "input": root / "input",
+               "catalog": root / "catalog", "rights": config.rights, "space": config.space, "policy": config.policy,
+               "topic_gold_profile": gold_profile, "serving_root": root / "serving"}
+    options = []
+    if industry and only in (None, "industry"):
+        from jobs.batch import topic_industry_publication as ipub
+        args, industry_captures, capture_path = industry
+        industry_identity = ipub.generation_identity_for(identity, generation, read(capture_path), True)
+        iroot = root / "industry"
+        idir = ipub.output_profile(iroot, industry_identity)
+        iid = digest(industry_identity)
+        row = run_job(
+            runner, "industry", iid, "jobs.batch.topic_industry_gold", "run", *args, *scoped[:-2],
+            "--policy", config.policy, "--topic-gold-profile", gold_profile, "--output-root", iroot,
+            "--topic-gold-generation", generation, "--mode", "pit", "--active", "--capture", capture_path,
+            spark=config, verify=lambda _: {"generation": ipub.read_manifest(idir, iid)["generation"]},
+        )
+        if only:
+            return row["exit_code"]
+        if result(row):
+            profile.update(industry_profile=idir, industry_captures=industry_captures)
+            options.extend(("--industry-profile", idir, "--industry-captures", industry_captures, "--industry-generation", iid))
+    elif only == "industry":
+        return runner.blocked("industry", generation, "industry_not_ready")["exit_code"]
+
+    snapshots = root / "search-snapshots" / generation
+    handoff_path = root / "search-handoff.json"
+    if search_capture and only in (None, "search_export"):
+        row = run_job(
+            runner, "search_export", generation, "jobs.batch.topic_search_snapshot", "export", *scope,
+            "--capture", search_capture, "--snapshot", snapshots / uuid4().hex, spark=config,
+            verify=lambda value: current_exchange(snapshots, generation, value),
+        )
+        if exported := result(row):
+            publish(handoff_path, {"generation": generation, "gold_profile": gold_profile, **exported})
+        if only:
+            return row["exit_code"]
+    elif only == "search_export":
+        return runner.blocked("search_export", generation, "search_disabled")["exit_code"]
+    if config.search:
+        try:
+            indexed = read(root / "search-receipts" / (generation + ".json"))
+            snapshot = Path(indexed["snapshot"])
+            if (snapshot.parent == snapshots and indexed["generation"] == generation
+                    and read(handoff_path)["snapshot"] == str(snapshot)):
+                profile.update(search_root=root / "search", search_snapshots=[snapshot])
+                options.extend(("--search-root", root / "search", "--search-snapshot", snapshot,
+                                "--search-publication", indexed["publication"]))
+        except EXPECTED:
+            pass
+
+    directory = root / "serving/v1/real/active" / identity["settings_id"]
+
+    def verify_serving(value):
+        current = serving_refs(directory, generation)
+        if value and current and all(value.get(field) == current[field] for field in ("generation", "publication")):
+            return current
+        return None
+
+    row = run_job(runner, "serving", [generation, list(map(str, options))], "jobs.batch.topic_serving", *scope,
+                  "--serving-root", root / "serving", *options, spark=config,
+                  verify=verify_serving)
+    if result(row):
+        publish(config.data_root / "topic-profile.json", profile)
+    return row["exit_code"]
+
+
+def publish(path, value):
+    normalized = {key: [str(p) for p in val] if isinstance(val, list) else str(val) for key, val in value.items()}
+    if path.is_file() and read(path) == normalized:
+        return
+    atomic_json(path, normalized)
+    fsync_directory(path.parent)
+
+
+def index(config: Config, runner: Runner) -> int:
+    root = config.workspace
+    path = root / "search-handoff.json"
+    if not config.search or not path.is_file():
+        return runner.blocked("search_index", digest([config.search]), "search_export_not_ready", retryable=True)["exit_code"]
+    handoff = read(path)
+    generation = handoff["generation"]
+    gold_profile = Path(handoff["gold_profile"])
+    snapshot = Path(handoff["snapshot"])
+    if (not HASH.fullmatch(generation) or snapshot.parent != root / "search-snapshots" / generation
+            or snapshot.resolve() != snapshot
+            or root not in gold_profile.parents or gold.pointer(gold_profile)[0] != generation):
+        return runner.blocked("search_index", digest(handoff), "search_export_stale", retryable=True)["exit_code"]
+
+    def verify(value):
+        if not value or not isinstance(value.get("publication"), str):
+            return None
+        from jobs.batch.topic_search import open_search
+        from jobs.batch.topic_search_inputs import Scope
+        from jobs.batch.topic_gold_inputs import Inputs
+        src, catalog = model_inputs(config)
+        scope = Scope(Inputs(config.silver_real, config.collections, src, catalog), gold_profile, generation, "pit", True)
+        found = open_search(scope, root / "search", publication=value["publication"])
+        return {"publication": value["publication"]} if found and (
+            found.selection.manifest["snapshot_sha256"] == digest(read(snapshot / "snapshot.json"))
+        ) else None
+
+    row = run_job(
+        runner, "search_index", [generation, str(snapshot)], "jobs.batch.topic_search", "build", "--silver", config.silver_real,
+        "--collections", config.collections, "--input", root / "input", "--catalog", root / "catalog",
+        "--rights", config.rights, "--space", config.space, "--policy", config.policy, "--topic-gold-profile", gold_profile,
+        "--topic-gold-generation", generation, "--mode", "pit", "--active", "--snapshot", snapshot, "--search-root", root / "search",
+        verify=verify,
+    )
+    if info := result(row):
+        publish(root / "search-receipts" / (generation + ".json"),
+                {**info, "generation": generation, "snapshot": snapshot})
+    return row["exit_code"]
+
+
+def plan(config: Config, lane: str, runner: Runner, only: str | None) -> int:
+    if lane == "collect":
+        from jobs.operations_collection import collect
+        if only not in (None, "collect"):
+            raise ValueError("Unknown collection job")
+        return collect(config, runner)
+    if lane == "index":
+        if only not in (None, "search_index"):
+            raise ValueError("Unknown index job")
+        return index(config, runner)
+    if only is not None and only not in PROCESS_JOBS:
+        raise ValueError("Unknown processing job")
+    return process(config, runner, only)

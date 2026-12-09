@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "dataset": "real",
+  "data_root": "/nabi/data",
+  "collections": "/nabi/data",
+  "silver": "/nabi/data/silver",
+  "checkpoint": "/nabi/data/checkpoints",
+  "state_root": "/nabi/data/operations",
+  "workspace": "/nabi/data/topic-real",
+  "rights": "/nabi/data/config/rights.json",
+  "space": "/nabi/data/config/space.json",
+  "policy": "/nabi/data/config/topic-policy.json",
+  "scoring": "/nabi/data/config/topic-scoring.json",
+  "spark_status_url": "http://spark-master:8080/json/",
+  "enable_document_embedding": false,
+  "search": false
+}

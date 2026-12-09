@@ -1,0 +1,113 @@
+from datetime import UTC, datetime
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+from jobs import operations_collection as collection
+from jobs import operations_pipeline as pipeline
+from jobs.operations_runner import Runner
+
+
+def test_spark_readiness_blocks_while_a_driver_is_registered(monkeypatch):
+    config = SimpleNamespace(spark_status_url="http://spark-master:8080/json/")
+    monkeypatch.setattr(pipeline, "local_status", lambda _: {
+        "status": "ALIVE", "workers": [{"state": "ALIVE"}], "activeapps": [{"name": "previous"}],
+    })
+    assert pipeline.spark_probe(config) == "spark_active_application"
+
+
+def test_unapproved_collection_never_launches_a_provider_command(tmp_path, monkeypatch):
+    config = SimpleNamespace(collection_approval=None)
+
+    def forbidden(*_):
+        pytest.fail("No provider command may run without affirmative collection approval")
+
+    monkeypatch.setattr(Runner, "execute", forbidden)
+    with Runner(tmp_path, "collect", "real", emit=lambda _: None) as runner:
+        assert pipeline.plan(config, "collect", runner, None) == 78
+        assert runner.status()[0]["reason"] == "collection_disabled"
+
+
+def test_operation_template_requires_inputs_and_outputs_under_data_volume(tmp_path):
+    import json
+
+    source = Path("infra/ops/operations.example.json")
+    raw = json.loads(source.read_bytes())
+    volume = tmp_path.resolve()
+    for key, value in raw.items():
+        if isinstance(value, str) and value.startswith("/nabi/data"):
+            raw[key] = str(volume) + value.removeprefix("/nabi/data")
+    path = volume / "configuration.json"
+    path.write_text(json.dumps(raw))
+    config = pipeline.load(path)
+    assert config.collections == volume
+    assert config.silver_real == volume / "silver/v1/real"
+    assert not config.enable_document_embedding and config.collection_approval is None
+
+    raw["workspace"] = str(volume / "bronze/real-topic")
+    path.write_text(json.dumps(raw))
+    with pytest.raises(ValueError, match="Overlapping"):
+        pipeline.load(path)
+
+
+def test_collection_budget_is_distinct_from_other_account_usage(tmp_path):
+    import json
+
+    now = datetime(2026, 12, 10, tzinfo=UTC)
+    config = {
+        "schema_version": 1, "source": "policy-news", "forward_only": True,
+        "evidence_ref": "synthetic:approval", "provider_conditions_ref": "synthetic:provider",
+        "effective_from": "2026-12-09T00:00:00+00:00", "expires_at": "2026-12-11T00:00:00+00:00",
+        "daily_calls": 4, "other_account_calls_reserved": 996, "quota_timezone": "Asia/Seoul",
+    }
+    path = tmp_path / "approval.json"
+    path.write_text(json.dumps(config))
+    assert collection.approved(path, now)[0]["daily_calls"] == 4
+    path.write_text(json.dumps({**config, "daily_calls": 5}))
+    with pytest.raises(ValueError, match="invalid"):
+        collection.approved(path, now)
+
+
+def test_forward_collection_rejects_incomplete_response_and_never_duplicates_slot(tmp_path, monkeypatch):
+    import json
+    from datetime import timedelta
+
+    from analysis.source_rights import RightsStore
+    from collectors.nabi_collector.policy_news import IncompleteResponse
+
+    now = datetime.now(UTC)
+    approval = tmp_path / "approval.json"
+    approval.write_text(json.dumps({
+        "schema_version": 1, "source": "policy-news", "forward_only": True,
+        "evidence_ref": "synthetic:approval", "provider_conditions_ref": "synthetic:provider",
+        "effective_from": (now - timedelta(days=1)).isoformat(),
+        "expires_at": (now + timedelta(days=1)).isoformat(), "daily_calls": 2,
+        "other_account_calls_reserved": 0, "quota_timezone": "UTC",
+    }))
+    store = RightsStore(tmp_path / "rights.json")
+    store.replace({"schema_version": 1, "policies": [{
+        "dataset": "real", "source": "policy-news", "policy_id": "fixture", "evidence_ref": "synthetic:policy",
+        "effective_from": (now - timedelta(days=1)).isoformat(), "expires_at": None,
+        "permissions": {"collect": list(collection.METADATA), "persist_metadata": list(collection.METADATA)},
+    }]})
+    monkeypatch.setenv("NABI_POLICY_NEWS_END_POINT", "https://example.invalid")
+    monkeypatch.setenv("NABI_POLICY_NEWS_SERVICE_KEY", "synthetic-token")
+    calls = []
+
+    def receive(_, day, audit):
+        calls.append(day)
+        return b"<response><header><resultCode>00</resultCode></header><body><totalCount>1</totalCount></body></response>"
+
+    target = tmp_path / "collection"
+    evidence = tmp_path / "state/request.json"
+    arguments = approval, store.path, target, "fixture", now.date(), evidence
+    with pytest.raises(IncompleteResponse):
+        collection.one_slot(*arguments, receive=receive)
+    with pytest.raises(FileExistsError):
+        collection.one_slot(*arguments, receive=receive)
+    assert calls == [now.date()]
+    assert not target.exists()
+    record = pipeline.read(evidence)
+    assert record["status"] == "failed" and record["reason"] == "incomplete_response"
+    assert [record["audit"][field] for field in ("declared_count", "returned_count")] == [1, 0]
