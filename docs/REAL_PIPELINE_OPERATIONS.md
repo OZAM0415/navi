@@ -99,3 +99,11 @@ python -B -m tests.operations_scenario "$SYNTHETIC_OPERATIONS" "$SYNTHETIC_PREVI
 ```
 
 [개발 장부의 실행 증거](DEVELOPMENT_STATUS.md#d01-실제-데이터-파이프라인과-cron-준비)
+
+### 독립 검토 후 확정 경계
+
+정책뉴스 제목·산업 프로파일 설명의 소켓 쓰기 직전에 권리를 확인하고 정책 공유 잠금 안에서 전송을 시작한다. 응답 대기는 잠금 밖에서 진행하며 벡터 저장 권리를 별도로 확인한다. Collector는 원천 작성자 잠금 아래에서 Bronze와 완료 기록 각각의 이름 교체 직전에 저장 권리를 확인한다. 이미 확정한 전송과 원자 게시의 순서는 보존한다. 실제 Topic의 Catalog는 독립 기원 판단에 적용한 문서·리비전·필드에 고정되며 해당 권리가 철회되면 Catalog를 재평가한다. [이용 권한 계약](../contracts/input/source_rights_v1.md) · [Catalog 계약](../contracts/topics/catalog_v1.md)
+
+Silver는 완료 표지와 네 테이블의 실제 바이트를 체크포인트 커밋과 대조한다. 증거 도입 이전 배치는 필요한 Spark 입력 로그와 Bronze 원본이 남아 있으면 원본으로부터 재검증하고 별도 경로에 증거를 기록한다. 원본이 손상됐거나 복원에 필요한 증거가 부족하면 기존 데이터와 체크포인트를 보존한 채 해당 처리 단계를 차단한다. Topic Input은 같은 실행 참조로 검증된 완료 게시물이 있으면 추가 Spark 실행 없이 남은 실행 기록을 복구한다. F01 교환본을 재사용할 때는 정확한 G01의 독립 Parquet 읽기 증거까지 대조한다. 새 교환본과 검색 게시물은 손상 사본과 구별되는 물리 경로를 쓴다. [Silver 계약](../contracts/silver/bronze_to_silver_v1.md) · [F01 계약](../contracts/search/topic_faiss_v1.md)
+
+`process --job serving`과 `process --job search_export`는 이미 활성화된 동일한 G01 캡처를 검증하여 사용한다. I01 상태가 달라져도 현재 공통 입력과 일치하는 G01에서 검색과 코어 제공을 계속 검증한다. 상위 Topic Input·Catalog·권리·설정이 다르면 해당 수동 Job을 차단한다. Cron은 종료 시 기동·정기 Job을 함께 기다리며 유예 시간 초과를 오류로 기록한다. 수동 명령과 Cron의 마운트 전제조건은 배포 안내를 따른다. [배포 인계와 종료 시간](../infra/ops/README.md#기동과-복구)
