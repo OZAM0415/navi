@@ -5,12 +5,19 @@ import fcntl
 import json
 import os
 import tempfile
+from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
+from urllib.parse import unquote, urlsplit
 
 from pyspark.sql import Column, DataFrame, SparkSession, Window, functions as F
 
-from jobs.silver_snapshot import BATCH_TABLES, PROCESSING_VERSION, batch_directories
+from analysis.event_catalog import atomic_json
+from analysis.search_contract import fsync_directory
+from jobs.silver_snapshot import (
+    ARTIFACTS, BATCH_TABLES, PROCESSING_VERSION, batch_directories, batch_inventory, batch_proof,
+    check_batch_proof, checkpoint_rows, proof_path, source_logs,
+)
 from jobs.streaming.bronze_decode import DECODED_SCHEMA, decode_bronze
 
 VERSION = 1
@@ -125,8 +132,12 @@ class SilverWriter:
             raise RuntimeError("A Spark checkpoint commit is missing its Silver batch")
         if published and (min(published) != 0 or max(published) + 1 != len(published)):
             raise RuntimeError("Silver batch history has a gap")
-        if any(not (batch / member).exists() for batch in batches for member in BATCH_MEMBERS):
-            raise RuntimeError("A published Silver batch is incomplete")
+        for batch in batches:
+            if any(not (batch / member).exists() for member in BATCH_MEMBERS):
+                raise RuntimeError("A published Silver batch is incomplete")
+            proof = batch / ARTIFACTS
+            if proof.exists() or proof.is_symlink():
+                check_batch_proof(batch, self.binding(), None)
         if ledger.is_file():
             if not (self.checkpoint / "metadata").is_file():
                 raise RuntimeError("The Silver output is bound to a missing checkpoint")
@@ -139,28 +150,14 @@ class SilverWriter:
                 marker.write(str(self.target))
             os.rename(marker.name, checkpoint_target)
 
-    def publish(self, batch: DataFrame, batch_id: int) -> None:
-        final = self.target / "batches" / f"{batch_id:020d}"
-        if final.is_dir():
-            print(json.dumps({"event": "silver_batch_reused", "dataset": self.dataset, "batch_id": batch_id}), flush=True)
-            return
-
-        staging = self.target / ".staging"
-        staging.mkdir(mode=0o700, parents=True, exist_ok=True)
-        stage = Path(tempfile.mkdtemp(prefix=f"{batch_id:020d}-", dir=staging))
-        binding_file = self.target / "_stream.json"
-        if not binding_file.exists():
-            temporary_binding = stage / "_stream.json"
-            temporary_binding.write_text(json.dumps(self.binding(), sort_keys=True), encoding="utf-8")
-            temporary_binding.chmod(0o600)
-            os.rename(temporary_binding, binding_file)
-
-        processed_at = datetime.now(UTC)
+    @contextmanager
+    def _batch_contents(self, batch: DataFrame, batch_id: int, processed_at: datetime):
+        """Produce the same Silver rows for publication and legacy read-back."""
         rows = decoded_rows(batch, self.dataset).persist()
         classified = None
         try:
             session = batch.sparkSession
-            previous_paths = [str(path / "documents") for path in batch_directories(self.target)]
+            previous_paths = [str(path / "documents") for path in batch_directories(self.target) if int(path.name) < batch_id]
             previous = session.read.parquet(*previous_paths) if previous_paths else None
             valid = identify_documents(rows.where("error_code IS NULL"), self.dataset, batch_id, processed_at)
             classified = classify_revisions(valid, previous).persist()
@@ -189,17 +186,108 @@ class SilverWriter:
                 "quarantine_count": rejected, "error_counts": errors, "embedding_queue_count": inserted,
             }
 
-            for name, output in (
+            yield metrics, (
                 ("documents", accepted), ("quarantine", quarantine), ("lineage", lineage), ("embedding_pending", pending)
-            ):
-                output.write.parquet(str(stage / name))
-            (stage / "metrics.json").write_text(json.dumps(metrics, sort_keys=True) + "\n", encoding="utf-8")
-            os.rename(stage, final)
-            print(json.dumps(metrics, sort_keys=True), flush=True)
+            )
         finally:
             if classified is not None:
                 classified.unpersist()
             rows.unpersist()
+
+    def _committed_bronze(self, batch_id: int) -> list[str]:
+        def offset_for(number: int) -> int:
+            _, record = checkpoint_rows(self.checkpoint / "offsets" / str(number))
+            offset = record["logOffset"]
+            if type(offset) is not int or offset < 0:
+                raise ValueError("Invalid Silver Bronze source offset")
+            return offset
+
+        first = offset_for(batch_id - 1) + 1 if batch_id else 0
+        end = offset_for(batch_id)
+        logs = source_logs(self.checkpoint / "sources/0", end)
+        compact = max((number for number, path in logs.items() if path.name.endswith(".compact")), default=-1)
+        covered = set()
+        paths = set()
+        for number, log in logs.items():
+            if number < max(first, compact):
+                continue
+            for row in checkpoint_rows(log):
+                value = row["batchId"]
+                if type(value) is not int or not 0 <= value <= number:
+                    raise ValueError("Invalid Silver Bronze source batch")
+                if not first <= value <= end:
+                    continue
+                uri = urlsplit(row["path"])
+                path = Path(unquote(uri.path))
+                timestamp = row["timestamp"]
+                if (uri.scheme != "file" or uri.netloc or uri.query or uri.fragment or path.is_symlink()
+                        or not path.is_relative_to(self.source) or path.resolve() != path or path.suffix != ".jsonl"
+                        or type(timestamp) is not int or path.stat().st_mtime_ns // 1_000_000 != timestamp):
+                    raise ValueError("Silver legacy verification requires unchanged checkpoint Bronze inputs")
+                if path in paths:
+                    raise ValueError("Duplicate Silver Bronze source file")
+                covered.add(value)
+                paths.add(path)
+        if not paths or covered != set(range(first, end + 1)):
+            raise ValueError("Silver legacy verification requires the complete checkpoint source range")
+        return [str(path) for path in sorted(paths)]
+
+    def verify_legacy(self, session: SparkSession, verification_root: Path) -> None:
+        for batch in batch_directories(self.target):
+            binding = self.binding()
+            proof = proof_path(batch, binding, verification_root)
+            if proof.exists() or proof.is_symlink():
+                check_batch_proof(batch, binding, verification_root)
+                continue
+            before = batch_inventory(batch)
+            batch_id = int(batch.name)
+            stored_metrics = json.loads((batch / "metrics.json").read_bytes())
+            processed_at = datetime.fromisoformat(stored_metrics["processed_at"])
+            bronze = session.read.text(self._committed_bronze(batch_id)).select(
+                "value", F.input_file_name().alias("bronze_file"),
+            )
+            with self._batch_contents(bronze, batch_id, processed_at) as (metrics, tables):
+                if stored_metrics != metrics:
+                    raise ValueError("Legacy Silver metrics differ from committed Bronze")
+                for name, expected in tables:
+                    actual = session.read.parquet(str(batch / name))
+                    if (actual.schema.simpleString() != expected.schema.simpleString()
+                            or expected.exceptAll(actual).union(actual.exceptAll(expected)).limit(1).count()):
+                        raise ValueError(f"Legacy Silver {name} differs from committed Bronze")
+            if batch_inventory(batch) != before:
+                raise ValueError("Legacy Silver changed during verification")
+            atomic_json(proof, batch_proof(binding, batch_id, before))
+            for directory in (proof.parent, verification_root, verification_root.parent):
+                fsync_directory(directory)
+            print(json.dumps({"event": "legacy_silver_verified", "dataset": self.dataset, "batch_id": batch_id}),
+                  flush=True)
+
+    def publish(self, batch: DataFrame, batch_id: int) -> None:
+        final = self.target / "batches" / f"{batch_id:020d}"
+        binding = self.binding()
+        if final.is_dir():
+            if (final / ARTIFACTS).exists():
+                check_batch_proof(final, binding, None)
+            print(json.dumps({"event": "silver_batch_reused", "dataset": self.dataset, "batch_id": batch_id}), flush=True)
+            return
+
+        staging = self.target / ".staging"
+        staging.mkdir(mode=0o700, parents=True, exist_ok=True)
+        stage = Path(tempfile.mkdtemp(prefix=f"{batch_id:020d}-", dir=staging))
+        binding_file = self.target / "_stream.json"
+        if not binding_file.exists():
+            atomic_json(binding_file, binding)
+            fsync_directory(self.target)
+
+        with self._batch_contents(batch, batch_id, datetime.now(UTC)) as (metrics, tables):
+            for name, output in tables:
+                output.write.parquet(str(stage / name))
+            atomic_json(stage / "metrics.json", metrics)
+            atomic_json(stage / ARTIFACTS, batch_proof(binding, batch_id, batch_inventory(stage, sync=True)))
+            fsync_directory(stage)
+            os.rename(stage, final)
+            fsync_directory(final.parent)
+            print(json.dumps(metrics, sort_keys=True), flush=True)
 
 
 def main() -> None:
@@ -209,12 +297,14 @@ def main() -> None:
     parser.add_argument("--checkpoint-root", type=Path, required=True)
     parser.add_argument("--dataset", choices=("real", "mock"), required=True)
     parser.add_argument("--available-now", action="store_true", help="drain available files and exit")
+    parser.add_argument("--verification-root", type=Path, help="separate proof directory for legacy Silver batches")
     args = parser.parse_args()
 
     source = args.bronze_root.resolve()
     target = (args.silver_root / f"v{VERSION}" / args.dataset).resolve()
     checkpoint = (args.checkpoint_root / f"silver-v{VERSION}" / args.dataset).resolve()
-    roots = (source, target, checkpoint)
+    verification_root = args.verification_root.resolve() if args.verification_root is not None else None
+    roots = (source, target, checkpoint) + ((verification_root,) if verification_root is not None else ())
     if any(
         path.is_relative_to(other) or other.is_relative_to(path)
         for index, path in enumerate(roots) for other in roots[index + 1:]
@@ -234,6 +324,8 @@ def main() -> None:
         session = SparkSession.builder.appName(f"nabi-bronze-to-silver-{args.dataset}").getOrCreate()
         session.conf.set("spark.sql.session.timeZone", "UTC")
         try:
+            if verification_root is not None:
+                writer.verify_legacy(session, verification_root)
             bronze = (
                 session.readStream.schema("value STRING").format("text")
                 .option("recursiveFileLookup", "true").option("pathGlobFilter", "*.jsonl")

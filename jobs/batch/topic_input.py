@@ -17,6 +17,7 @@ from analysis.events import EmbeddingSpace, canonical, digest, utc
 from analysis.real_preview import topic_source, validate_topic_space
 from analysis.search_contract import HASH, checksum, fsync_directory, private_publication_stage, read_topic_pointer
 from analysis.source_rights import RightsSnapshot, RightsStore, nonempty, unique_fields
+from jobs.silver_snapshot import select_silver, verified_silver_content
 
 PURPOSES = ("persist_vector", "analyze")
 DOCUMENT_FIELDS = ("doc_id", "revision_id", "source", "source_record_id", "collection_id", "bronze_sha256")
@@ -26,6 +27,16 @@ ROW_FIELDS = {
     "changes": {"change_id", "dataset", "source", "doc_id", "kind", "previous_revision_id", "revision_id"},
 }
 TABLES = tuple(ROW_FIELDS)
+
+
+def operation_input_evidence(silver_ref: str, rights: RightsSnapshot, state: Path, space: EmbeddingSpace,
+                             cutoff: str, at: datetime) -> list:
+    active = [rule["policy_id"] for rule in rights.policies
+              if datetime.fromisoformat(rule["effective_from"]) <= at
+              and (rule["expires_at"] is None or at < datetime.fromisoformat(rule["expires_at"]))]
+    space_state = state / "v1" / space.dataset / space.inference_mode
+    files = {path.relative_to(space_state).as_posix(): checksum(path) for path in space_state.glob("*/*.json")}
+    return [silver_ref, rights.generation, active, asdict(space), files, utc(cutoff)]
 
 
 def decisions(snapshot: RightsSnapshot, member: dict, at: datetime) -> dict | None:
@@ -189,6 +200,8 @@ class TopicInputs:
             raise ValueError("Invalid Topic input manifest identity fields")
         space, parent, cutoff = identity["space"], identity["parent"], identity["silver_as_of"]
         references = [identity[field] for field in hash_fields]
+        if "operation_input_ref" in identity:
+            references.append(identity["operation_input_ref"])
         if parent is not None:
             references.append(parent)
         if (not isinstance(space, dict) or type(space.get("dimension")) is not int or space != asdict(self.space)
@@ -246,6 +259,7 @@ class TopicInputs:
 
     def publish(
         self, silver_snapshot: str, silver_as_of: str, snapshot: RightsSnapshot, members: list[dict], vectors: list[dict],
+        *, operation_input_ref: str | None = None,
     ) -> dict:
         if not isinstance(silver_snapshot, str) or not HASH.fullmatch(silver_snapshot):
             raise ValueError("Expected a committed Silver snapshot")
@@ -258,6 +272,10 @@ class TopicInputs:
             "space": asdict(self.space), "silver_snapshot": silver_snapshot, "silver_as_of": utc(silver_as_of),
             "rights_generation": snapshot.generation, "members_sha256": digest(members), "vectors_sha256": digest(vectors),
         }
+        if operation_input_ref is not None:
+            if not HASH.fullmatch(operation_input_ref):
+                raise ValueError("Invalid Topic Input operation reference")
+            identity["operation_input_ref"] = operation_input_ref
         generations = self.root / "generations"
         generations.mkdir(mode=0o700, parents=True, exist_ok=True)
         with (self.root / ".writer.lock").open("a") as writer:
@@ -269,7 +287,7 @@ class TopicInputs:
                 old_identity = parent["identity"]
                 if identity["silver_as_of"] < old_identity["silver_as_of"]:
                     raise ValueError("Cannot replace Topic inputs with an earlier Silver cutoff")
-                if identity == {key: old_identity[key] for key in identity}:
+                if identity == {key: old_identity.get(key) for key in identity}:
                     with self.rights.locked():
                         self._check_rights(snapshot.generation, members)
                     return parent
@@ -348,6 +366,8 @@ def main() -> None:
         parser.add_argument(f"--{name}", type=Path, required=True)
     parser.add_argument("--as-of", required=True, help="Silver cutoff with UTC offset")
     parser.add_argument("--max-rows", type=int, default=1000)
+    parser.add_argument("--operation-input-ref")
+    parser.add_argument("--silver-verification-root", type=Path)
     args = parser.parse_args()
     space = EmbeddingSpace(**json.loads(args.space.read_bytes()))
     if not 1 <= args.max_rows <= 1000:
@@ -361,19 +381,34 @@ def main() -> None:
 
     from pyspark.sql import SparkSession
 
-    from jobs.batch.trends import select_silver
-
     snapshot = rights.load()
     started = datetime.now(UTC)
     cutoff = utc(args.as_of)
     silver = args.silver_root.resolve() / "v1" / space.dataset
     batches, reference = select_silver(silver, cutoff)
+
+    def validate_operation_inputs() -> None:
+        if args.operation_input_ref is None:
+            return
+        with (silver / ".writer.lock").open("rb") as lock:
+            fcntl.flock(lock.fileno(), fcntl.LOCK_SH | fcntl.LOCK_NB)
+            if select_silver(silver, cutoff) != (batches, reference):
+                raise ValueError("Committed Silver selection changed during Topic Input")
+            current_silver = verified_silver_content(silver, batches, args.silver_verification_root)
+            actual = operation_input_evidence(
+                current_silver, rights.load(), args.embedding_state, space, cutoff, datetime.now(UTC),
+            )
+            if digest(actual) != args.operation_input_ref:
+                raise ValueError("Topic Input operation inputs no longer match the scheduled reference")
+
+    validate_operation_inputs()
     spark = SparkSession.builder.appName("nabi-topic-input").getOrCreate()
     spark.conf.set("spark.sql.session.timeZone", "UTC")
     try:
         rows = spark_rows(spark, batches, silver, args.embedding_state, space, cutoff, args.max_rows)
         members, vectors = eligible_members(rows, space, snapshot, started)
-        manifest = store.publish(reference, cutoff, snapshot, members, vectors)
+        validate_operation_inputs()
+        manifest = store.publish(reference, cutoff, snapshot, members, vectors, operation_input_ref=args.operation_input_ref)
         print(json.dumps({"generation": manifest["generation"], "documents": len(members)}), flush=True)
     finally:
         spark.stop()

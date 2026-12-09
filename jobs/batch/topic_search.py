@@ -17,8 +17,8 @@ from analysis.vector_search import unit_float32
 from jobs.batch.build_topic_faiss import load_indexes
 from jobs.batch.topic_gold_inputs import collection_paths
 from jobs.batch.topic_search_inputs import (
-    DOCUMENT_FIELDS, LINK_FIELDS, REVISION_KEY, Scope, add_scope_arguments, catalog_members, eligible_projection, instant,
-    population_signatures, projected_rows, read_snapshot, require_parquet_verification, scope_from_arguments,
+    DOCUMENT_FIELDS, LINK_FIELDS, REVISION_KEY, Scope, add_scope_arguments, catalog_members, eligible_projection,
+    expected_population, instant, read_snapshot, require_parquet_verification, scope_from_arguments,
     search_allowed,
 )
 
@@ -112,10 +112,7 @@ def build(scope: Scope, snapshot: Path, root: Path) -> dict:
     output = scope.output_profile(isolated_root(root, scope, snapshot, source["bindings"].get("dataset")), parent)
     started = perf_counter()
     _, members, catalog = scope.pinned(parent)
-    prior = RightsSnapshot.parse(parent["input_capture"]["rights"])
-    with scope.guard(parent, require_head=scope.active) as current:
-        expected = population_signatures(projected_rows(*eligible_projection(
-            members, catalog, prior, current, instant(parent["input_as_of"]), datetime.now(UTC))))
+    expected = expected_population(scope, parent, members, catalog)
     require_parquet_verification(snapshot, source, expected)
     expected_seconds = perf_counter() - started
     started = perf_counter()

@@ -281,6 +281,13 @@ def population_signatures(rows: dict) -> dict:
     return signatures
 
 
+def expected_population(scope: Scope, parent: dict, members: list[dict], catalog: dict) -> dict:
+    prior = RightsSnapshot.parse(parent["input_capture"]["rights"])
+    with scope.guard(parent, require_head=scope.active) as current:
+        return population_signatures(projected_rows(*eligible_projection(
+            members, catalog, prior, current, instant(parent["input_as_of"]), datetime.now(UTC))))
+
+
 def parquet_proof_location(snapshot: Path, manifest: dict) -> tuple[Path, dict]:
     """Locate the Spark read-back proof independently of the exchange."""
     files = {name: value for name, value in manifest["files"].items() if name.startswith("parquet/")}

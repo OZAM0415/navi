@@ -65,6 +65,11 @@ def scenario(root, synthetic):
             stages = [json.loads(line) for line in checked.splitlines()]
             assert not any(item.get("status") == "running" for item in stages)
             assert any(item.get("job") == "serving" and item["status"] == "skipped" for item in stages)
+            for manual in ("search_export", "serving"):
+                output = subprocess.check_output([*command, "process", "--job", manual], text=True, env=env)
+                records = [json.loads(line) for line in output.splitlines()]
+                assert [(record["job"], record["status"]) for record in records] == [(manual, "skipped")]
+                assert (root / "topic-profile.json").read_bytes() == second
 
             # Damage an exchange file in the fixture. Recover with a different physical snapshot.
             old_snapshot = Path(handoff["snapshot"])

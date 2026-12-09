@@ -31,4 +31,6 @@ Bronze Collector는 실행 ID에 따른 파일 재게시를 방지한다. Silver
 
 체크포인트는 `<checkpoint-root>/silver-v1/<dataset>/`에 영속 저장한다. 배치는 Spark 쓰기가 모두 끝난 뒤 같은 파일시스템의 staging에서 한 번의 디렉터리 rename으로 게시한다. 출력과 체크포인트에 각각 단일 작성자 잠금을 적용한다. 체크포인트에는 출력 경로를, Silver에는 Spark 쿼리 ID·입력 URI·정제 버전을 기록한다. Spark가 같은 batch를 재요청하면 이미 게시된 batch를 재사용한다. 바인딩 불일치나 게시 배치 유실이 발견되면 실행을 중단한다. 이 규칙은 로컬 파일 게시와 재시작을 다룬다.
 
+새 배치의 `artifacts.json`에는 스트림 바인딩과 배치 번호, 네 Parquet 테이블의 데이터 파일·`_SUCCESS`·`metrics.json`의 SHA-256이 포함된다. 자동화는 체크포인트 커밋과 파일 증거를 모두 확인하며 검증한 바이트를 Topic Input 실행 참조에 포함한다. 과거 배치에 파일 증거가 없으면 Spark가 남아 있는 체크포인트의 정확한 Bronze 입력을 다시 읽어 기존 지표·문서·계보·격리·Pending을 대조한다. 성공 증거는 지정된 별도 `--verification-root`에 기록한다. 원본 Bronze, Silver 및 체크포인트는 그대로 보존하며 기존 결과나 입력을 확인할 수 없는 배치는 자동 분석을 차단한다.
+
 파일 입력의 기본 처리 트리거는 60초이고 검증 실행은 AvailableNow로 배수할 수 있다. 원천 시각 의미와 지연 분포 확인 전에는 watermark와 분석 창을 지정하지 않는다.

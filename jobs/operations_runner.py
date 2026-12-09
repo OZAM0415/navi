@@ -297,9 +297,11 @@ class Runner:
             })
         if before == "failed" and not previous.get("retryable") and previous.get("reason") != "output_unverified":
             reason = "attempts_exhausted" if count >= job.attempts else "terminal_failure"
-            return self._record({**previous, "status": "blocked", "reason": reason})
-        if before != "succeeded" and count >= job.attempts:
-            return self._record({**previous, "status": "blocked", "reason": "attempts_exhausted"})
+            return self._record({**previous, "status": "blocked", "reason": reason, "exit_code": EXIT_BLOCKED})
+        if count >= job.attempts:
+            return self._record({**previous, "status": "blocked", "reason": "attempts_exhausted",
+                                 "exit_code": EXIT_BLOCKED, "finished_at": now.isoformat(), "retryable": False,
+                                 "next_attempt_at": None})
         retry_at = previous.get("next_attempt_at")
         if retry_at and now < datetime.fromisoformat(retry_at):
             return self._record({
@@ -311,7 +313,7 @@ class Runner:
             return self.blocked(job.name, job.input_ref, reason, retryable=True)
 
         started = {
-            **identity, "attempt": (0 if before == "succeeded" else count) + 1,
+            **identity, "attempt": count + 1,
             "attempt_id": uuid4().hex, "status": "running", "started_at": now.isoformat(),
         }
         self._record(started, attempt=True)

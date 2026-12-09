@@ -9,6 +9,7 @@ import pytest
 
 from jobs.operations_pipeline import files_ref, process, verified_silver
 from jobs.operations_runner import Runner
+from jobs.silver_snapshot import ARTIFACTS, batch_inventory, batch_proof
 
 
 def write(path: Path, text: str) -> None:
@@ -37,17 +38,20 @@ def silver_state(tmp_path):
     write(checkpoint / "offsets/0", 'v1\n{}\n{"logOffset":0}\n')
     source_log = checkpoint / "sources/0/0"
     write(source_log, f"v1\n{json.dumps(tracked_file(bronze, 0))}\n")
-    write(config.silver_real / "_stream.json", json.dumps({
+    binding = {
         "bronze_path": str(config.bronze), "spark_query_id": "example-query",
         "dataset": "real", "processing_version": "bronze-to-silver-v1",
-    }))
+    }
+    write(config.silver_real / "_stream.json", json.dumps(binding))
     write(batch / "metrics.json", json.dumps({
         "dataset": "real", "batch_id": 0, "input_count": 1, "document_revision_count": 1,
         "processing_version": "bronze-to-silver-v1", "processed_at": "2026-12-09T15:00:00+00:00",
     }))
     for name in ("documents", "lineage", "quarantine", "embedding_pending"):
         write(batch / name / "_SUCCESS", "")
-        write(batch / name / "part-0000.parquet", "fixture")
+        # This unit fixture tests the journal and byte proof. The Silver scenario reads real Spark Parquet.
+        (batch / name / "part-0000.parquet").write_bytes(b"PAR1fixture\x01\x00\x00\x00PAR1")
+    write(batch / ARTIFACTS, json.dumps(batch_proof(binding, 0, batch_inventory(batch))))
     return config, bronze, checkpoint, batch
 
 
@@ -121,3 +125,116 @@ def test_silver_incomplete_artifact_does_not_adopt_previous_receipt(silver_state
     previous = verified_silver(config, bronze_inputs(config))
     (batch / "embedding_pending/_SUCCESS").unlink()
     assert verified_silver(config, bronze_inputs(config), previous) is None
+
+
+@pytest.mark.parametrize("table", ("documents", "lineage", "embedding_pending"))
+def test_damaged_silver_is_not_readopted_from_bronze_logs(silver_state, table):
+    config, _, _, batch = silver_state
+    previous = verified_silver(config, bronze_inputs(config))
+    assert previous is not None
+    artifact = batch / table / "part-0000.parquet"
+    artifact.write_bytes(b"PAR1damaged\x01\x00\x00\x00PAR1")
+    assert verified_silver(config, bronze_inputs(config), previous) is None
+    assert artifact.read_bytes() == b"PAR1damaged\x01\x00\x00\x00PAR1"
+
+
+@pytest.mark.parametrize("damage", (False, True))
+def test_last_interrupted_topic_input_attempt_reconciles_only_intact_output(silver_state, monkeypatch, damage):
+    from datetime import UTC, datetime, timedelta
+
+    from analysis.events import utc
+    from analysis.source_rights import RightsStore
+    from jobs.operations_pipeline import model_inputs
+    from jobs.silver_snapshot import select_silver
+
+    config, _, _, _ = silver_state
+    config.space = config.workspace / "space.json"
+    config.rights = config.workspace / "rights.json"
+    config.policy = Path("analysis/topic_policy.synthetic.json")
+    config.collections = config.bronze
+    write(config.space, Path("infra/ops/space.example.json").read_text())
+    store = RightsStore(config.rights)
+    store.replace({"schema_version": 1, "policies": []})
+    inputs, _ = model_inputs(config)
+    assert inputs.read_current() is None
+    clock = datetime(2026, 12, 10, tzinfo=UTC)
+    attempts = 0
+
+    def finish(self, job):
+        nonlocal attempts
+        attempts += 1
+        if attempts < 3:
+            return 1, "child_exit", None
+        if attempts > 3:
+            pytest.fail("An exhausted job must not start a new child")
+        cutoff = utc(job.command[job.command.index("--as-of") + 1])
+        _, snapshot = select_silver(config.silver_real, cutoff)
+        options = {}
+        if "--operation-input-ref" in job.command:
+            options["operation_input_ref"] = job.command[job.command.index("--operation-input-ref") + 1]
+        manifest = inputs.publish(snapshot, cutoff, store.load(), [], [], **options)
+        if damage:
+            (inputs.root / "generations" / manifest["generation"] / "vectors.jsonl").write_text("corrupt")
+        # Interrupt after the child published, before there was any output/receipt in the journal.
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(Runner, "_invoke", finish)
+    monkeypatch.setattr("jobs.operations_pipeline.spark_probe", lambda _: None)
+    runs = config.workspace / "runs"
+    for attempt in range(3):
+        with Runner(runs, "process", "real", clock=lambda: clock) as runner:
+            if attempt == 2:
+                with pytest.raises(KeyboardInterrupt):
+                    process(config, runner, "topic_input")
+            else:
+                assert process(config, runner, "topic_input") == 1
+        clock += timedelta(minutes=10)
+    with Runner(runs, "process", "real", clock=lambda: clock) as runner:
+        result = process(config, runner, "topic_input")
+        row, = runner.status()
+    assert attempts == row["attempt"] == 3
+    if damage:
+        assert row["status"] == "blocked" and row["reason"] == "attempts_exhausted"
+    else:
+        assert result == 0 and row["status"] == "succeeded"
+        assert row["reason"] == "recovered_artifact"
+
+
+def test_legacy_silver_attestation_replays_bronze_and_preserves_batches(tmp_path, monkeypatch):
+    import sys
+
+    pyspark = pytest.importorskip("pyspark")
+    from jobs.streaming import bronze_to_silver
+    from test_real_preview_pending import publish_fixture_bronze
+
+    bronze = publish_fixture_bronze(tmp_path, "fixture", [("article", "원본 제목", 0)])
+    silver, checkpoint, verification = (tmp_path / name for name in ("silver", "checkpoint", "verification"))
+    arguments = ["bronze_to_silver", "--bronze-root", str(bronze), "--silver-root", str(silver),
+                 "--checkpoint-root", str(checkpoint), "--dataset", "real", "--available-now"]
+    monkeypatch.setattr(sys, "argv", arguments)
+    bronze_to_silver.main()
+
+    batch, = (silver / "v1/real/batches").iterdir()
+    (batch / ARTIFACTS).rename(tmp_path / "fixture-original-proof.json")
+    before = batch_inventory(batch)
+    monkeypatch.setattr(sys, "argv", [*arguments, "--verification-root", str(verification)])
+    bronze_to_silver.main()
+    assert batch_inventory(batch) == before and not (batch / ARTIFACTS).exists()
+    attestation, = verification.glob("*/*.json")
+    assert json.loads(attestation.read_bytes())["files"] == before
+
+    # The candidate replacement is readable Parquet with the same schema and row count.
+    attestation.rename(tmp_path / "fixture-previous-attestation.json")
+    original = tmp_path / "fixture-original-documents"
+    (batch / "documents").rename(original)
+    spark = pyspark.sql.SparkSession.builder.getOrCreate()
+    try:
+        spark.read.parquet(str(original)).withColumn(
+            "title", pyspark.sql.functions.lit("다른 제목"),
+        ).write.parquet(str(batch / "documents"))
+    finally:
+        spark.stop()
+    damaged = batch_inventory(batch)
+    with pytest.raises(ValueError, match="documents differs from committed Bronze"):
+        bronze_to_silver.main()
+    assert not attestation.exists() and batch_inventory(batch) == damaged
