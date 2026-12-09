@@ -808,3 +808,10 @@ nabi_runtime=/absolute/path/to/navi/.data
 - Mac ARM64 집중 회귀 133개에 신규 복구 8개가 포함된다. 전체 Python은 Collector·Spark·S01 273개, Backend·분석·FAISS 78개, AI 25개로 합계 376개가 통과했다. Vue 9개도 통과했다. 실패와 skip은 0건이고 기존 PySpark UDF 및 OpenTelemetry 경고 각 1건이 있었다. 기존 Mac 합성 Fixture의 v1 읽기 전용 검증도 통과했다.
 - Mac 합성 JSONL 재생 측정의 모드별 p50은 정상 재사용 76.056–76.712 ms, 손상 사본 확인 0.744–0.796 ms, 복구본 생성·1차 검증 51.398–52.299 ms, 최종 게시 11.934–12.064 ms, 첫 산업 조회 28.441–29.195 ms였다. 기존 재게시 거부 기록은 복구 완료 비용과 구분한다. [단계별 실측과 재현](TOPIC_SERVING.md#손상된-선택-파일의-물리-게시물-복구)
 - 로컬 커밋 메시지는 `fix(serving): separate logical generations and physical publications`다. v2 프로필은 Reader부터 전환한다. v2 운영 검증, 장기 사본 보존·용량 실측 및 A01은 후속이다. `main` 병합 보류와 기존 P0 판정을 유지한다.
+
+## S01 · Topic–Event 최초 읽기와 캡처 일관성
+
+- `feat/topic-serving`의 기준은 `79432e3`이다. `api/topic_serving.py`에서 파싱 캐시를 복사한 Topic–Event의 행에 기존 표시 필터를 적용한 뒤 반환한다. 리비전 단위로 표시할 수 있는 근거만 캡처한다. 모든 근거가 제한되면 Event 연결과 `linked`를 유지하고 `evidence`는 빈 목록으로 제공한다. 최종 검증은 캡처한 결과와 같은 뷰를 사용한다. 권리가 회복되면 새 요청에서 해당 근거를 다시 판정한다. [Serving·A01 계약](../contracts/serving/topic_v1.md#최종-응답-검증-경계)
+- `tests/test_topic_serving_response.py -k topic_event`로 최초 읽기의 정확한 리비전, 근거 전부 제한 및 캡처 후 권리 복원 사례를 검증했다. 기준에서는 세 건 모두 실패했다. 수정 후 세 건 모두 통과했고 같은 논리 세대·물리 사본의 새 요청은 두 근거를 반환했다. 별도 점검에서 기존 문서·I01 근거·F01 조각도 최초 제한 범위를 유지했다. 실제 FAISS 합성 검색의 문서 5건과 Topic 1건은 키·순위·점수가 일치했다. [실행과 테스트](TOPIC_SERVING.md#a01-응답-검증-실습)
+- Mac ARM64에서 기존 합성 Fixture의 읽기 전용 Active·PIT·Backfill, 집중 회귀 136개, 전체 Python 379개와 Vue 9개가 통과했다. Python 전체는 Collector·Spark·S01 276개, Backend·분석·FAISS 78개, AI 25개다. 기존 Event HTTP 회귀를 포함한다. 실패와 skip은 0건이다. 기존 PySpark UDF 및 OpenTelemetry 경고는 각 1건이다.
+- 로컬 커밋 메시지는 `fix(serving): preserve topic event capture consistency`다. v2 게시 재시도 내구성, 게시 최종 가드, 셸 예제 점검이 후속으로 남았다. S01 수용과 `main` 병합은 보류 상태이며 기존 P0 판정을 유지한다.

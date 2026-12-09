@@ -73,12 +73,13 @@ Manifest 포함 활성 결과는 18개 파일, 2,459,769 B다. 같은 활성 입
 
 ## A01 응답 검증 실습
 
-요청에서 한 번 연 `view`로 응답의 조각을 캡처한다. 반환 직전에 조각을 검증하고, 응답은 최종 결과에 남은 조각에서 구성한다. 이 호출은 기존 문서 및 산업 근거 읽기를 재사용한다.
+요청에서 한 번 연 `view`로 응답의 조각을 캡처한다. 문서 필드와 산업·Topic–Event 근거는 해당 읽기에서 허용된 범위로 캡처한다. 반환 직전에 조각을 검증하고, 응답은 최종 결과에 남은 조각에서 구성한다.
 
 ```python
 parts = {
     "overview": view.overview_part(),
     "documents": view.read_part("documents"),
+    "topic_events": view.read_part("topic_events", topic_id=topic_id),
     "industry_evidence": view.read_part("topic_industry_evidence", topic_id=topic_id),
 }
 checked = view.finalize_response(parts)
@@ -87,6 +88,13 @@ checked = view.finalize_response(parts)
 `checked["status"]`가 `unavailable`이면 응답 조각이 없다. `ready`이면 `checked["parts"]`에 남은 조각을 사용한다. 선택 기능이 부적격하면 해당 조각이 빠지고 `checked["features"]`에 상태가 남는다. 정상 빈 결과는 빈 목록을 제공한다. 검색을 포함하는 요청은 같은 뷰의 `search_part()`에서 얻은 조각을 전달한다. [A01 내부 계약](../contracts/serving/topic_v1.md#최종-응답-검증-경계)
 
 회귀는 임시 Serving 게시물의 정확한 리비전과 합성 `RightsSnapshot`을 사용한다. 첫 읽기와 최종 검증 사이에 제목, URL, 근거 식별자, 산업 또는 검색의 적격 여부를 각각 바꾼다. 기존 Mac 합성 게시물은 정책 읽기만 메모리에서 대체해 실제 I01과 F01 결과를 확인했다. [집중 회귀](../tests/test_topic_serving_response.py)
+
+Topic–Event 실습은 아래 명령으로 실행한다. 두 근거 중 한 리비전만 제한하거나 둘 다 제한한다. 첫 읽기와 캡처는 허용된 근거만 담는다. 모든 근거가 제한되면 연결 상태는 `linked`이며 `evidence`는 빈 목록이다. 권리를 회복한 뒤 기존 조각을 최종 검증해도 그 근거가 추가되지 않는다. 같은 물리 사본을 새 요청에서 열면 두 근거를 다시 표시한다.
+
+```bash
+"$nabi_runtime/spark-dev/.venv/bin/python" -B -m pytest -q -p no:cacheprovider \
+  tests/test_topic_serving_response.py -k topic_event
+```
 
 ## 게시 확정 경계 실습
 

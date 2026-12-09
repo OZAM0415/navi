@@ -81,7 +81,7 @@ def _evidence_allowed(rights: RightsSnapshot, row: dict, now: datetime) -> bool:
 
 
 def _restrict_response_display(part: dict, rights: RightsSnapshot, now: datetime) -> None:
-    """Apply display rights to a detached copy of one captured result."""
+    """Apply display rights to a detached result."""
     table = part.get("table")
     if table == "documents":
         part["rows"] = [present_document(rights, row, now) for row in part["rows"]]
@@ -397,6 +397,7 @@ class TopicServingView:
                 else:
                     output["rows"] = deepcopy(rows)
                 if table == "topic_events":
+                    _restrict_response_display(output, rights, now)
                     output["event_links_status"] = "linked" if rows else "not_linked"
                 return output
 

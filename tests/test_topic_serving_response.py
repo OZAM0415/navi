@@ -115,6 +115,44 @@ def test_final_response_rechecks_exact_document_fields_and_evidence(repository, 
     assert view.finalize_response(parts) == baseline
 
 
+@pytest.mark.parametrize("deny_both", [False, True])
+def test_topic_event_read_filters_exact_evidence_and_preserves_link(repository, deny_both):
+    view = repository.open_active()
+    permissions = {**PERMISSIONS, "display_evidence": ["source", "doc_id"]}
+    other_revision = OTHER_KEY["revision_id"] if deny_both else "rev-0"
+    repository.authority.rights = rights(
+        {**DOC_KEY, "policy_id": "deny-doc-revision", "permissions": permissions},
+        {**OTHER_KEY, "revision_id": other_revision, "policy_id": "deny-other-revision",
+         "permissions": permissions},
+    )
+
+    result = view.read("topic_events", topic_id="t")
+
+    assert result["status"] == "ready"
+    assert result["event_links_status"] == "linked"
+    assert result["rows"] == [{"topic_id": "t", "event_generation": "g", "event_id": "event",
+                               "evidence": [] if deny_both else [OTHER_KEY]}]
+
+
+def test_topic_event_capture_keeps_initial_evidence_when_rights_change(repository):
+    view = repository.open_active()
+    repository.authority.rights = rights(
+        {**DOC_KEY, "policy_id": "deny-doc-display", "permissions": {**PERMISSIONS, "display_evidence": None}},
+    )
+    parts = {"events": view.read_part("topic_events")}
+    repository.authority.rights = rights()
+
+    checked = view.finalize_response(parts)
+
+    assert checked["status"] == "ready"
+    assert (checked["serving_generation"], checked["serving_publication"]) == (view.generation, view.publication)
+    assert checked["parts"]["events"]["rows"][0]["evidence"] == [OTHER_KEY]
+    new_view = repository.open_active()
+    assert (new_view.generation, new_view.publication) == (view.generation, view.publication)
+    fresh = new_view.finalize_response({"events": new_view.read_part("topic_events")})
+    assert fresh["parts"]["events"]["rows"][0]["evidence"] == [DOC_KEY, OTHER_KEY]
+
+
 @pytest.mark.parametrize("lost", ["industry", "search"])
 def test_final_response_omits_only_lost_feature(repository, lost):
     view = repository.open_active()
