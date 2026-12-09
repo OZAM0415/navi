@@ -13,6 +13,9 @@ from threading import Thread
 
 from api.real_preview import create_real_preview_app
 from api.tests.http_runtime import request, running
+from api.topic_profile import RealTopicRepository
+from jobs.batch.topic_search_inputs import parquet_proof_location, read_snapshot
+from jobs.operations_runner import EXIT_TEMPORARY
 
 
 def scenario(root, synthetic):
@@ -83,11 +86,50 @@ def scenario(root, synthetic):
             subprocess.run([*command, "process"], env=env, check=True)
             profile = json.loads((root / "topic-profile.json").read_bytes())
             assert profile["search_snapshots"] == [repaired["snapshot"]]
+
+            # Losing only the separate proof must block reuse by the independent CPU lane.
+            serving = RealTopicRepository(root)
+            view = serving.open_active()
+            before_loss = view.overview()
+            f01 = before_loss["features"]["search"]["reference"]
+            space = view.embedding_space
+            query = [1.0] + [0.0] * (space.dimension - 1)
+            before_search = view.search(space, "documents", query, 3)
+            assert before_search["status"] == "ready" and len(before_search["matches"]) == 3
+            prior_snapshot = Path(repaired["snapshot"])
+            prior_manifest = (prior_snapshot / "snapshot.json").read_bytes()
+            proof, _ = parquet_proof_location(prior_snapshot, read_snapshot(prior_snapshot))
+            proof.unlink()
+            blocked = subprocess.run([*command, "index", "--job", "search_index"], env=env, text=True, capture_output=True)
+            assert blocked.returncode == EXIT_TEMPORARY, blocked.stdout
+            assert json.loads(blocked.stdout)["reason"] == "search_export_unverified"
+            same_publication = serving.open_active().overview()
+            assert same_publication["serving_publication"] == before_loss["serving_publication"]
+            assert same_publication["topics"] == before_loss["topics"]
+            assert same_publication["features"]["search"]["state"] == "corrupt"
+            assert view.search(space, "documents", query, 3)["status"] == "corrupt"
+
+            subprocess.run([*command, "process", "--job", "serving"], env=env, check=True)
+            assert "search_snapshots" not in json.loads((root / "topic-profile.json").read_bytes())
+            subprocess.run([*command, "process", "--job", "search_export"], env=env, check=True)
+            reexported = json.loads((target / "search-handoff.json").read_bytes())
+            assert reexported["generation"] == repaired["generation"] and reexported["snapshot"] != repaired["snapshot"]
+            assert not proof.exists() and (prior_snapshot / "snapshot.json").read_bytes() == prior_manifest
+            subprocess.run([*command, "index"], env=env, check=True)
+            subprocess.run([*command, "process", "--job", "serving"], env=env, check=True)
+            view = serving.open_active()
+            recovered = view.overview()
+            exact = recovered["features"]["search"]["reference"]
+            assert recovered["topics"] == before_loss["topics"]
+            assert exact["generation"] == f01["generation"] and exact["publication"] != f01["publication"]
+            assert exact["snapshot_sha256"] != f01["snapshot_sha256"]
+            assert view.search(space, "documents", query, 3)["matches"] == before_search["matches"]
             with running(create_real_preview_app(root)) as base:
                 status, payload, headers = request(base, "/api/v1/topics")
                 assert status == 200 and payload["dataset"] == "real" and headers["cache-control"] == "no-store"
-            print(json.dumps({"event": "operations_synthetic_complete", "gpu_unavailable": True, "search_repaired": True, "http": status,
-                              "gold": handoff["generation"], "reused_jobs": sum(item["status"] == "skipped" for item in stages)}))
+            print(json.dumps({"event": "operations_synthetic_complete", "gpu_unavailable": True, "search_repaired": True,
+                              "parquet_proof_recovered": True, "http": status, "gold": handoff["generation"],
+                              "reused_jobs": sum(item["status"] == "skipped" for item in stages)}))
         finally:
             server.shutdown()
             thread.join()

@@ -306,7 +306,7 @@ def parquet_verification(snapshot: Path, manifest: dict, expected: dict) -> tupl
     }
 
 
-def require_parquet_verification(snapshot: Path, manifest: dict, expected: dict) -> None:
+def require_parquet_verification(snapshot: Path, manifest: dict, expected: dict) -> dict:
     path, verification = parquet_verification(snapshot, manifest, expected)
     try:
         if any(parent.stat().st_mode & 0o077 for parent in (path.parent, path.parent.parent)):
@@ -316,3 +316,15 @@ def require_parquet_verification(snapshot: Path, manifest: dict, expected: dict)
         raise ValueError("No Spark read-back proof for these Parquet artifacts; re-export the snapshot") from error
     if digest(recorded) != digest(verification):
         raise ValueError("Topic search Parquet read-back proof differs from the pinned population")
+    return recorded
+
+
+def verified_snapshot(snapshot: Path, scope: Scope, parent: dict, *, expected: dict | None = None) -> tuple[dict, dict]:
+    """Verify one physical exchange against its exact G01 and independent Spark read-back."""
+    source = read_snapshot(snapshot)
+    if digest(source["bindings"]) != digest(scope.bindings(parent, source["capture"])):
+        raise ValueError("Spark search snapshot binds different G01 inputs")
+    if expected is None:
+        _, members, catalog = scope.pinned(parent)
+        expected = expected_population(scope, parent, members, catalog)
+    return source, require_parquet_verification(snapshot, source, expected)

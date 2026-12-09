@@ -326,6 +326,10 @@ def verify_physical_mapping(folder: Path, expected: dict) -> None:
 
 
 def verify_physical_vectors(source: SearchSource, indexes: "TopicIndexes") -> None:
+    verify_index_vectors(source.folder, source.snapshot, source.exchange, source.proof, indexes)
+
+
+def verify_index_vectors(folder: Path, snapshot: Path, exchange: dict, proof: dict, indexes: "TopicIndexes") -> None:
     """Match each original exchange vector to the actual float32 bytes of its posting."""
     from analysis.vector_search import unit_float32, vector_signature
 
@@ -348,15 +352,15 @@ def verify_physical_vectors(source: SearchSource, indexes: "TopicIndexes") -> No
         if mismatch is None and physical[name].pop(key, None) != vector_signature(unit_float32(vector)):
             mismatch = name
 
-    expected = exchange_signatures(source.snapshot, source.exchange, check_vector=check)
-    if digest(source.proof) != digest(parquet_verification(source.snapshot, source.exchange, expected)[1]):
+    expected = exchange_signatures(snapshot, exchange, check_vector=check)
+    if digest(proof) != digest(parquet_verification(snapshot, exchange, expected)[1]):
         raise ValueError("F01 proof differs from the population of its original exchange")
     # Only a mismatch against the confirmed proof can be cached as permanent for this binding.
     if mismatch is not None:
         raise PhysicalVectorMismatch(f"F01 physical vector differs from its certified Spark exchange in {mismatch}")
     if any(physical.values()):
         raise PhysicalVectorMismatch("F01 physical vectors include keys outside the certified Spark exchange")
-    verify_physical_mapping(source.folder, expected)
+    verify_physical_mapping(folder, expected)
 
 
 def validate_search_rights(folder: Path, parent: dict, rights: RightsSnapshot, members: list[dict]) -> None:

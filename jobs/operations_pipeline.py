@@ -22,8 +22,9 @@ from analysis.topic_catalog import TopicCatalog
 from analysis.topic_serving_store import check_files, pointer as serving_pointer, read_manifest
 from analysis.topics import load_policy, load_space
 from jobs.batch import topic_gold_publication as gold
-from jobs.batch.topic_gold_inputs import capture_profile, generation_identity, read_capture, scoring_settings, window_bounds
+from jobs.batch.topic_gold_inputs import Inputs, capture_profile, generation_identity, read_capture, scoring_settings, window_bounds
 from jobs.batch.topic_input import TopicInputs, operation_input_evidence
+from jobs.batch.topic_search_inputs import expected_population, verified_snapshot
 from jobs.operations_runner import Job, Runner
 from jobs.silver_snapshot import (
     PROCESSING_VERSION, batch_directories, checkpoint_rows, select_silver, source_logs, verified_silver_content,
@@ -313,8 +314,6 @@ def serving_refs(directory, parent):
 
 
 def current_exchange(snapshots: Path, scope, value: dict | None) -> dict | None:
-    from jobs.batch.topic_search_inputs import expected_population, read_snapshot, require_parquet_verification
-
     paths = sorted(snapshots.glob("*/snapshot.json"), reverse=True)
     if value and value.get("snapshot"):
         prior = Path(value["snapshot"])
@@ -327,10 +326,7 @@ def current_exchange(snapshots: Path, scope, value: dict | None) -> dict | None:
     expected = expected_population(scope, parent, members, catalog)
     for manifest in paths:
         try:
-            source = read_snapshot(manifest.parent)
-            if source["bindings"] != scope.bindings(parent, source["capture"]):
-                continue
-            require_parquet_verification(manifest.parent, source, expected)
+            verified_snapshot(manifest.parent, scope, parent, expected=expected)
             return {"snapshot": str(manifest.parent)}
         except EXPECTED:
             continue
@@ -588,11 +584,11 @@ def process(config: Config, runner: Runner, only: str | None) -> int:
 
     snapshots = root / "search-snapshots" / generation
     handoff_path = root / "search-handoff.json"
-    if search_capture and only in (None, "search_export"):
-        from jobs.batch.topic_gold_inputs import Inputs
+    if config.search:
         from jobs.batch.topic_search_inputs import Scope
 
         exchange_scope = Scope(Inputs(config.silver_real, config.collections, src, catalog), gold_profile, generation, "pit", True)
+    if search_capture and only in (None, "search_export"):
         row = run_job(
             runner, "search_export", generation, "jobs.batch.topic_search_snapshot", "export", *scope,
             "--capture", search_capture, "--snapshot", snapshots / uuid4().hex, spark=config,
@@ -608,8 +604,10 @@ def process(config: Config, runner: Runner, only: str | None) -> int:
         try:
             indexed = read(root / "search-receipts" / (generation + ".json"))
             snapshot = Path(indexed["snapshot"])
-            if (snapshot.parent == snapshots and indexed["generation"] == generation
-                    and read(handoff_path)["snapshot"] == str(snapshot)):
+            if (snapshot.parent == snapshots and snapshot.resolve() == snapshot and indexed["generation"] == generation
+                    and read(handoff_path) == {"generation": generation, "gold_profile": str(gold_profile),
+                                               "snapshot": str(snapshot)}):
+                verified_snapshot(snapshot, exchange_scope, exchange_scope.parent())
                 profile.update(search_root=root / "search", search_snapshots=[snapshot])
                 options.extend(("--search-root", root / "search", "--search-snapshot", snapshot,
                                 "--search-publication", indexed["publication"]))
@@ -641,34 +639,51 @@ def publish(path, value):
 
 
 def index(config: Config, runner: Runner) -> int:
+    from analysis.topic_search_artifacts import manifest_for
+    from analysis.topic_serving_inputs import verify_index_vectors
+    from jobs.batch.topic_search import open_search
+    from jobs.batch.topic_search_inputs import Scope
+
     root = config.workspace
     path = root / "search-handoff.json"
     if not config.search or not path.is_file():
         return runner.blocked("search_index", digest([config.search]), "search_export_not_ready", retryable=True)["exit_code"]
-    handoff = read(path)
-    generation = handoff["generation"]
-    gold_profile = Path(handoff["gold_profile"])
-    snapshot = Path(handoff["snapshot"])
-    if (not HASH.fullmatch(generation) or snapshot.parent != root / "search-snapshots" / generation
-            or snapshot.resolve() != snapshot
-            or root not in gold_profile.parents or gold.pointer(gold_profile)[0] != generation):
+    handoff = None
+    try:
+        handoff = read(path)
+        generation = handoff["generation"]
+        gold_profile = Path(handoff["gold_profile"])
+        snapshot = Path(handoff["snapshot"])
+        if (not HASH.fullmatch(generation) or snapshot.parent != root / "search-snapshots" / generation
+                or snapshot.resolve() != snapshot or root not in gold_profile.parents or gold_profile.resolve() != gold_profile
+                or gold.pointer(gold_profile)[0] != generation):
+            raise ValueError("Search handoff does not bind the exact active Gold generation")
+    except EXPECTED:
         return runner.blocked("search_index", digest(handoff), "search_export_stale", retryable=True)["exit_code"]
-
-    def verify(value):
-        if not value or not isinstance(value.get("publication"), str):
-            return None
-        from jobs.batch.topic_search import open_search
-        from jobs.batch.topic_search_inputs import Scope
-        from jobs.batch.topic_gold_inputs import Inputs
+    evidence = [generation, str(snapshot)]
+    try:
         src, catalog = model_inputs(config)
         scope = Scope(Inputs(config.silver_real, config.collections, src, catalog), gold_profile, generation, "pit", True)
+        verified_snapshot(snapshot, scope, scope.parent())
+    except EXPECTED:
+        return runner.blocked("search_index", digest(evidence), "search_export_unverified", retryable=True)["exit_code"]
+
+    def verify(value):
+        if not isinstance(value, dict) or not isinstance(value.get("publication"), str):
+            return None
+        parent = scope.parent()
+        source, proof = verified_snapshot(snapshot, scope, parent)
         found = open_search(scope, root / "search", publication=value["publication"])
-        return {"publication": value["publication"]} if found and (
-            found.selection.manifest["snapshot_sha256"] == digest(read(snapshot / "snapshot.json"))
-        ) else None
+        if not found or found.selection.manifest["snapshot_sha256"] != digest(source):
+            return None
+        folder, manifest = manifest_for(scope.output_profile(root / "search", parent), value["publication"])
+        if manifest != found.selection.manifest:
+            return None
+        verify_index_vectors(folder, snapshot, source, proof, found.selection.indexes)
+        return {"publication": value["publication"]}
 
     row = run_job(
-        runner, "search_index", [generation, str(snapshot)], "jobs.batch.topic_search", "build", "--silver", config.silver_real,
+        runner, "search_index", evidence, "jobs.batch.topic_search", "build", "--silver", config.silver_real,
         "--collections", config.collections, "--input", root / "input", "--catalog", root / "catalog",
         "--rights", config.rights, "--space", config.space, "--policy", config.policy, "--topic-gold-profile", gold_profile,
         "--topic-gold-generation", generation, "--mode", "pit", "--active", "--snapshot", snapshot, "--search-root", root / "search",
