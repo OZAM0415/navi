@@ -5,6 +5,7 @@ import { generation, time } from '../format.ts'
 import Badge from './Badge.vue'
 import DataState from './DataState.vue'
 import Icon from './Icon.vue'
+import TopicStaleNotice from './TopicStaleNotice.vue'
 
 defineProps<{ core: TopicMetadata | null; loading: boolean; error: string | null; changed: boolean }>()
 defineEmits<{ refresh: [] }>()
@@ -18,9 +19,7 @@ defineEmits<{ refresh: [] }>()
     <div v-if="core" class="demo-banner" data-testid="topic-demo-banner" role="status">
       <b>DEMO DATA</b><span>합성 Topic 게시물과 Mock 검색을 표시합니다.</span>
     </div>
-    <div v-if="core?.stale" class="generation-warning" data-testid="topic-stale" role="status">
-      <Icon name="warning" /> 같은 Topic Gold 세대의 이전 정상 게시물을 표시합니다.
-    </div>
+    <TopicStaleNotice v-if="core?.stale" />
     <dl v-if="core" class="topic-metadata" data-testid="topic-metadata">
       <div><dt>분석 기준 · UTC</dt><dd>{{ time(core.analysis_as_of) }}</dd></div>
       <div><dt>논리 세대</dt><dd :title="core.serving_generation" class="mono">{{ generation(core.serving_generation) }}</dd></div>

@@ -4,7 +4,7 @@ import { resolve } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 
 const [base = 'http://127.0.0.1:18093', folder = '.data/topic-browser', mode = 'http'] = process.argv.slice(2)
-const regression = /^p2-0[12]$/.test(mode)
+const regression = /^(?:p2-0[12]|stale(?:-http)?)$/.test(mode)
   ? await import(`./topic-browser-${mode}.mjs`).catch(error => {
     if (error.code === 'ERR_MODULE_NOT_FOUND') throw new Error(`Unavailable mode ${mode}`, { cause: error })
     throw error
@@ -107,6 +107,13 @@ function send(method, params = {}) {
     pending.set(id, { done, fail, timeout })
     socket.send(JSON.stringify({ id, method, params }))
   })
+}
+
+async function responseJson(request) {
+  const match = [...requests].find(([, entry]) => entry === request)
+  assert.ok(match, 'Expected a recorded CDP request')
+  const { body, base64Encoded } = await send('Network.getResponseBody', { requestId: match[0] })
+  return JSON.parse(base64Encoded ? Buffer.from(body, 'base64').toString('utf8') : body)
 }
 
 async function evaluate(expression) {
@@ -738,7 +745,7 @@ try {
     assert.ok(topic, 'The synthetic browser fixture must contain a Topic')
     await viewport(1440, 1000)
     await regression.run({ origin, fixture: { first, topic }, send, evaluate, navigate, check, pass, element, exists, contains,
-      button, click, choose, key, submit, json, refParts, apiRequests, screenshot })
+      button, click, choose, key, submit, json, refParts, apiRequests, responseJson, screenshot })
   } else if (mode === 'http') await httpBrowser()
   else if (mode === 'controlled') await controlledBrowser()
   else await blockedDemo()

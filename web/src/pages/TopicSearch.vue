@@ -2,7 +2,7 @@
 import { computed, ref, watch } from 'vue'
 import { RouterLink } from 'vue-router'
 import { topicCall } from '../topic-api.ts'
-import { requireTopicDemo } from '../topic-display.ts'
+import { requireTopicDemo, topicMetadata } from '../topic-display.ts'
 import { linkedTopicReference, topicNavigation, useTopicView } from '../topic-view.ts'
 import type { TopicResponses, TopicSearchRequest } from '../generated/topic-api.ts'
 import DataState from '../components/DataState.vue'
@@ -29,7 +29,7 @@ const { core, part, error, partError, loading, partLoading, changed, refresh, ru
     linkedTopicReference(),
   )
 
-const metadata = computed(() => core.value && { ...core.value, features: { ...core.value.features, ...part.value?.features } })
+const metadata = computed(() => topicMetadata(core.value, part.value))
 const results = computed(() => part.value?.data)
 watch([query, target, sources, topicId, topK], () => {
   localError.value = false

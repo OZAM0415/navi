@@ -4,6 +4,15 @@ import type { TopicReference } from './topic-view.ts'
 
 export type TopicMetadata = TopicReference & { analysis_as_of: string; stale: boolean; features: TopicFeatures }
 
+export function topicMetadata(core: TopicMetadata | null, part: Pick<TopicMetadata, 'stale' | 'features'> | null): TopicMetadata | null {
+  if (!core) return null
+  return {
+    ...core,
+    stale: core.stale || part?.stale === true,
+    features: { ...core.features, ...part?.features },
+  }
+}
+
 export const topicDemoAllowed = Boolean(import.meta.env?.DEV || import.meta.env?.VITE_ALLOW_DEMO === 'true')
 
 export function requireTopicDemo() {

@@ -9,13 +9,14 @@ import { roleLabels, tradePath, type Direction } from '../industry-layout.ts'
 import { topicIndustryLayout, topicMappingLayout } from '../topic-graph-layout.ts'
 import DataState from './DataState.vue'
 import Icon from './Icon.vue'
+import TopicStaleNotice from './TopicStaleNotice.vue'
 
 type Hop = 1 | 2
 type Trade = TopicIndustryResponse['data']['edges'][number]
 type Path = TopicIndustryResponse['data']['paths'][number]
 type Selection = { kind: 'mapping' | 'industry' | 'trade' | 'path'; id: string }
 
-const props = defineProps<{ graph?: TopicIndustryResponse; hops: Hop; compact?: boolean; loading?: boolean; error?: string | null }>()
+const props = defineProps<{ graph?: TopicIndustryResponse; hops: Hop; compact?: boolean; loading?: boolean; error?: string | null; stale?: boolean }>()
 const emit = defineEmits<{ changeHops: [hops: Hop]; focusIndustry: [code: string]; retry: [] }>()
 const instance = useId()
 const dialogId = instance + '-topic-graph'
@@ -234,9 +235,10 @@ watch(view, () => {
 
 <template>
   <dialog :id="dialogId" ref="dialog" class="graph-dialog topic-graph-dialog" aria-label="주제 산업 관계 전체 화면" @close="closeFullscreen" />
-  <Teleport :to="'#' + dialogId" :disabled="!full">
+  <Teleport :to="'#' + dialogId" :disabled="!full" defer>
     <section ref="shell" class="topic-graph" :class="{ 'topic-graph--compact': compact }" aria-label="산업 거래 네트워크">
       <p v-if="full" class="demo-banner"><strong>DEMO DATA</strong> 합성 주제 검증 세대</p>
+      <TopicStaleNotice v-if="full && stale" />
       <div v-if="!compact && view?.center && topicMap.items.length" class="topic-map" data-testid="topic-industry-mapping">
         <div class="topic-map-controls">
           <h3>Topic 산업 매핑</h3>

@@ -140,3 +140,34 @@ node web/scripts/topic-browser-smoke.mjs http://127.0.0.1:18735 "$NABI_A02_RESUL
 | Linux ARM64 실제 합성 HTTP | 기존 Node·Backend 이미지를 재사용했다. 읽기 전용 UID/GID 10001과 PySpark 비의존을 확인하고 정적 프록시로 Topic 7개 경로, Event 조회·검색을 검증했다. |
 
 새 라이브러리, A01 API와 S01 저장 계약 변경은 없다. 이전 P0 판정과 측정 기록은 유지한다. 전체 화면 가로 편차, 간선 직접 키보드 선택, Vue Flow 옵션 API 사용 중단 예고, DTO 달력 날짜 검증은 후속 범위에 남는다. 실제 데이터·AI, 운영 AMD64, Linux 브라우저, 전체 무캐시 이미지 빌드와 대규모·장시간 부하는 미검증이다.
+
+## A02 동일 게시물 stale 표시 회귀
+
+화면의 `stale`은 현재 메타데이터와 내용에 쓰이는 기준 응답과 채택된 후속 응답으로 계산한다. 기준 또는 후속 응답의 대체 제공 상태가 남아 있는 동안 경고를 표시한다. 오래된 조각을 교체하거나 제거하면 경고를 다시 판단하며, 취소된 요청은 경고에 영향을 주지 않는다. 상세의 산업 전체 화면도 같은 경고를 표시한다. 기존 게시물 식별자, 기대 참조 및 검색 제출 방식은 유지한다.
+
+### 실제 v2와 제어 브라우저 실행
+
+Node 의존성과 로컬 Chrome CDP를 준비한 뒤, DEMO 활성 정적 빌드를 만든 worktree에서 실제 시험을 실행한다. 실행기는 임시 v2 Fixture와 루프백 서버를 준비한다. 변경 전 번들에는 빌드 당시의 `dist`와 프록시 파일이 있는 디렉터리의 `serve.mjs`를 `--frontend`로 전달한다.
+
+```bash
+"$NABI_A02_RUNTIME/backend-dev/.venv/bin/python" -B -m api.tests.verify_topic_stale_http \
+  --port 18736 --output "$NABI_A02_RESULTS/stale-http"
+```
+
+A의 상세와 1홉을 먼저 표시한다. 기존 I01을 유지하면서 독립적인 F01 바인딩을 바꿔 같은 G01의 임시 게시물 B를 게시하고, B의 코어 JSONL에 실패를 주입한다. 기존 A의 정확한 논리·물리 ID를 보낸 2홉 GET은 `no-store`인 HTTP 200과 `stale: true`로 응답했다. `efd1c56` 기준판은 경고 단언에 실패했다. 수정판은 추가 기준 GET이나 409 없이 2홉과 경고를 함께 표시했다.
+
+기존 합성 프로필과 Vite 또는 정적 서버에서 다음 제어 모드를 실행한다.
+
+```bash
+node web/scripts/topic-browser-smoke.mjs http://127.0.0.1:18735 "$NABI_A02_RESULTS/stale" stale
+```
+
+제어 모드는 목록 페이지와 상세 탭, 검색 제출의 같은 게시물 후속 응답을 탭 안에서 제어한다. 정상·대체 제공 상태가 함께 남은 경우, 응답 제거·교체, 정상과 stale로 바뀌는 전체 화면, 늦은 취소 응답과 409 이후 POST 횟수를 확인한다. 기준 갱신 이후 그래프 전체 화면 재진입도 검사한다.
+
+| 범위 | 결과 |
+| --- | --- |
+| 전체 회귀 | Python 485개, Backend 집중 108개, Vue 37개 통과. 실패·skip 0개. Vue 타입 검사, DEMO 활성·기본 빌드가 통과했다. |
+| Mac ARM64 | 정적 서버와 Vite 각각 기존 실제 HTTP 110개, 기존 제어 54개, 기존 P2 검색 36개·그래프 28개와 새 stale 제어 56개가 통과했다. 별도 실제 v2 수정판 6개, 기존 Event 브라우저 54개와 기본 DEMO 차단 7개가 통과했다. |
+| Linux ARM64 | UID/GID 10001, 읽기 전용, PySpark 없는 기존 Backend와 정적 프록시에서 Topic·Event 합성 HTTP가 통과했다. |
+
+A01 API·S01 계약과 P0 판정은 유지한다. 기존 비차단 항목 및 실제 데이터·AI, 운영 AMD64, Linux 브라우저, 전체 무캐시 이미지 빌드와 대규모·장시간 부하의 미검증 상태도 유지한다.

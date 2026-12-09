@@ -4,7 +4,7 @@ import { RouterLink, useRoute } from 'vue-router'
 import { call } from '../api.ts'
 import { topicCall } from '../topic-api.ts'
 import { linkedTopicReference, topicNavigation, useTopicView, type TopicReference } from '../topic-view.ts'
-import { matchesLinkedEvent, requireTopicDemo } from '../topic-display.ts'
+import { matchesLinkedEvent, requireTopicDemo, topicMetadata } from '../topic-display.ts'
 import { generation, label, number, time } from '../format.ts'
 import type { TopicResponses } from '../generated/topic-api.ts'
 import Panel from '../components/Panel.vue'
@@ -47,7 +47,7 @@ const { core, part, error, partError, loading, partLoading, changed, refresh, ru
 
 const rows = computed(() => part.value?.kind === 'timeline' ? part.value.data.items : [])
 const plotted = computed(() => rows.value.map(row => ({ ...row, document_count: row.observed_document_count })))
-const metadata = computed(() => core.value && { ...core.value, features: { ...core.value.features, ...part.value?.features } })
+const metadata = computed(() => topicMetadata(core.value, part.value))
 const page = computed(() => part.value?.kind === 'industries' ? undefined : part.value?.data)
 
 function utc(value: string) {
@@ -142,7 +142,7 @@ function move(value: number) {
           <button class="button" type="submit">적용</button>
         </form>
         <TopicIndustryGraph v-if="selected === 'industries'" :graph="part?.kind === 'industries' ? part : undefined"
-                            :hops="hops" :loading="partLoading" :error="partError"
+                            :hops="hops" :loading="partLoading" :error="partError" :stale="metadata?.stale"
                             @change-hops="changeHops" @retry="run(loadPart)" />
         <DataState v-else-if="partLoading || partError || !part" :loading="partLoading" :error="partError" @retry="run(loadPart)" />
         <template v-else-if="part.kind === 'timeline'">

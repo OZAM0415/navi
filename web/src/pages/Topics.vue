@@ -4,7 +4,7 @@ import { RouterLink } from 'vue-router'
 import type { TopicResponses } from '../generated/topic-api.ts'
 import { topicCall } from '../topic-api.ts'
 import { topicNavigation, useTopicView } from '../topic-view.ts'
-import { requireTopicDemo } from '../topic-display.ts'
+import { requireTopicDemo, topicMetadata } from '../topic-display.ts'
 import { number, time } from '../format.ts'
 import Panel from '../components/Panel.vue'
 import TopicMetadata from '../components/TopicMetadata.vue'
@@ -32,7 +32,7 @@ const { core, part, error, partError, loading, partLoading, changed, refresh, ru
   },
 )
 const page = computed(() => part.value?.data)
-const metadata = computed(() => core.value && { ...core.value, features: { ...core.value.features, ...part.value?.features } })
+const metadata = computed(() => topicMetadata(core.value, part.value))
 
 function apply() {
   offset.value = 0
