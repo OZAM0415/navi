@@ -1,28 +1,44 @@
 """Topic-only HTTP routes in the existing Backend app."""
 
+from threading import BoundedSemaphore
 from typing import Annotated
 
 from fastapi import APIRouter, HTTPException, Query
 
+from ai.consumer import EmbeddingClient
 from api import topic_service as service
+from api.topic_search_service import semantic_search
 from api.schemas import Code, ErrorBody, Page
 from api.topic_schemas import (
     TopicDetail, TopicDocument, TopicDocumentsQuery, TopicEnvelope, TopicEventPage, TopicIndustryGraph,
-    TopicIndustryQuery, TopicListQuery, TopicOverview, TopicPaging, TopicReference, TopicTimelineQuery,
+    TopicIndustryQuery, TopicListQuery, TopicOverview, TopicPaging, TopicReference, TopicSearchRequest,
+    TopicSearchResult, TopicTimelineQuery,
     TopicTimelineWindow,
 )
 from api.topic_serving import TopicServingRepository
 
 TOPIC_PATH = "/api/v1/topics"
+TOPIC_SEARCH_PATH = f"{TOPIC_PATH}/search"
 
 
-def topic_router(repository: TopicServingRepository | None) -> APIRouter:
+def topic_router(
+    repository: TopicServingRepository | None, client: EmbeddingClient | None, search_slots: BoundedSemaphore,
+) -> APIRouter:
     router = APIRouter(prefix=TOPIC_PATH, responses={code: {"model": ErrorBody} for code in (409, 422, 503)})
     not_found = {404: {"model": ErrorBody}}
 
     @router.get("")
     def list_topics(query: Annotated[TopicListQuery, Query()]) -> TopicEnvelope[Page[TopicOverview]]:
         return service.list_topics(service.TopicRequest(repository, query), query)
+
+    @router.post("/search", responses={413: {"model": ErrorBody}})
+    def search_topics(request: TopicSearchRequest) -> TopicEnvelope[TopicSearchResult]:
+        if not search_slots.acquire(blocking=False):
+            raise HTTPException(503, "search_busy")
+        try:
+            return semantic_search(service.TopicRequest(repository, request), client, request)
+        finally:
+            search_slots.release()
 
     @router.get("/{topic_id}", responses=not_found)
     def topic(topic_id: Code, query: Annotated[TopicReference, Query()]) -> TopicEnvelope[TopicDetail]:

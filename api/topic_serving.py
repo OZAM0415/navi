@@ -196,6 +196,10 @@ class TopicServingView:
         return self._loaded.manifest.get("publication")
 
     @property
+    def embedding_space(self) -> EmbeddingSpace:
+        return EmbeddingSpace(**self._identity["parent"]["embedding_space"])
+
+    @property
     def _identity(self):
         return self._loaded.manifest["identity"]
 
@@ -419,7 +423,7 @@ class TopicServingView:
 
         if (target not in ("topics", "documents") or type(k) is not int or k < 1
                 or (target == "topics" and (sources is not None or topic_id is not None))
-                or space != EmbeddingSpace(**self._identity["parent"]["embedding_space"])):
+                or space != self.embedding_space):
             raise ValueError("Invalid Topic Serving search request")
         unit_float32(vector)
 

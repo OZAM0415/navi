@@ -23,7 +23,7 @@ from api import schemas as s
 from api import service
 from api.repository import ReadState, Repository
 from api.topic_profile import TopicProfile
-from api.topic_routes import TopicNoStore, topic_router
+from api.topic_routes import TOPIC_SEARCH_PATH, TopicNoStore, topic_router
 from api.topic_serving import TopicServingRepository
 
 PREFIX = "/api/v1"
@@ -71,7 +71,7 @@ class SearchBodyLimit:
         self.app = app
 
     async def __call__(self, scope, receive, send) -> None:
-        if scope["type"] != "http" or scope["path"] != f"{PREFIX}/search" or scope["method"] != "POST":
+        if scope["type"] != "http" or scope["path"] not in (f"{PREFIX}/search", TOPIC_SEARCH_PATH) or scope["method"] != "POST":
             await self.app(scope, receive, send)
             return
         body = bytearray()
@@ -138,7 +138,7 @@ def create_app(settings: Settings | None = None, *, topic_repository: TopicServi
                            allow_headers=["Content-Type"], expose_headers=["X-NABI-Serving-Generation"])
 
     app.add_middleware(TopicNoStore)
-    app.include_router(topic_router(topic_repository))
+    app.include_router(topic_router(topic_repository, client, search_slots))
 
     @app.exception_handler(RequestValidationError)
     async def invalid_request(_request, _error):
