@@ -1,0 +1,49 @@
+# NABI 독립 Job 실행 v1
+
+Cron, 수동 실행, 향후 실행 관리 도구는 같은 Job CLI를 사용한다. Spark·FAISS·Collector의 분석과 게시 규칙은 각 런타임의 기존 CLI가 적용한다. [실행기](../../jobs/operations_runner.py) · [권리 계약](../input/source_rights_v1.md) · [Serving 계약](../serving/topic_v1.md)
+
+## 실행 경계
+
+```bash
+python -B -m jobs.operations_runner --config "$NABI_OPERATIONS_CONFIG" collect
+python -B -m jobs.operations_runner --config "$NABI_OPERATIONS_CONFIG" process
+python -B -m jobs.operations_runner --config "$NABI_OPERATIONS_CONFIG" index
+python -B -m jobs.operations_runner --config "$NABI_OPERATIONS_CONFIG" status
+```
+
+수집과 분석은 독립적이다. `process`는 Spark Client의 전경 실행을 순차적으로 관리하고, `index`는 고정 Parquet 증거와 교환 포맷을 같은 세대의 FAISS로 게시한다. 선택 기능의 정확 참조가 아직 없을 때 S01은 기존 부분 제공 정책을 적용한다. 각 실행 경로의 `--job`으로 단일 Job을 선택할 수 있다. 기존 CLI를 직접 실행하는 경우에도 동일한 활성 경로를 사용하는 자동 작업의 중복을 피하고 기존 작성자 잠금과 세대 검사를 준수한다.
+
+Cron은 호스트 시계가 아니라 컨테이너의 UTC로 고정된 실행 간격을 사용한다. 수집이 중단된 시간의 과거 외부 API 구간을 자동으로 보충하지 않는다. 다음 실행에 이미 존재하는 Bronze와 체크포인트, Pending 및 분석 입력을 다시 대조한다.
+
+## 논리 실행과 시도
+
+| 필드 | 의미 |
+| --- | --- |
+| `dataset`, `lane`, `job` | 실제·합성 데이터 분리와 기존 런타임 경계 |
+| `input_ref` | 작업이 선택한 불변 입력 참조 또는 세대·권리·논리 구간을 조합한 지문 |
+| `run_id` | 데이터셋, 실행 경로, Job, 입력 참조의 안정적인 SHA-256 |
+| `attempt_id`, `attempt` | 실행을 실제 시작한 고유 시도와 횟수. 손상된 기존 산출물을 복구할 때 새 시도를 기록한다. |
+| `started_at`, `finished_at`, `elapsed_seconds` | UTC 실행 시각과 경과 시간 |
+| `status`, `reason`, `exit_code` | 실행 상태와 진단용 이유 코드, Job 종료 코드 |
+| `retryable`, `next_attempt_at` | 재시도 허용 여부와 UTC의 이른 실행 가능 시각 |
+| `receipt` | 검증된 산출물 참조 또는 집계. 승격된 물리·논리 세대 검증에 사용하며 영속 파일에만 기록한다. |
+
+실행 경로는 `<state_root>/v1/<dataset>/<lane>`에 잠금을 생성한다. 자동과 수동 CLI가 같은 파일 잠금을 사용한다. 비정상 종료로 실행기가 먼저 사라져도 전경 자식 프로세스에 전달된 파일 디스크립터가 잠금을 유지한다. Spark의 등록된 앱은 Driver의 별도 준비 검사에서 대조한다. 다른 배포 프로젝트에서 같은 데이터 디렉터리에 동시에 Writer를 두지 않는다.
+
+Job별 `latest.json`, `last-success.json`, 논리 입력별 `inputs/*.json`, 시도별 `attempts/*.json`을 남긴다. `running` 기록을 동기화한 뒤 전경 프로세스를 시작한다. 최종 상태는 동기화한 JSON을 원자적으로 교체한다. 기존 상태가 성공이어도 동일 입력의 산출물을 검증할 수 있어야 재사용한다. 시도 도중 중단됐거나 게시 뒤 종료 코드 기록에 실패했으면 산출물을 먼저 확인한다. 기존 결과를 검증한 경우 새 실행 없이 완료를 복원한다. 외부 수집 시도의 결과가 모호하면 자동으로 같은 외부 요청을 재발행하지 않는다.
+
+Silver는 기존 Writer의 공유 잠금 아래 Spark 커밋·오프셋, 파일 소스 로그, 쿼리 ID와 Bronze·Silver 경로 연결을 확인한다. 커밋이 끝난 Silver 배치와 적격 Bronze 파일의 참조가 일치하면 첫 기동에서도 Spark를 제출하지 않고 완료를 등록한다. 배치가 만들어진 뒤 체크포인트 커밋이 남아 있으면 새 분석을 기다리며 Backend의 유효한 이전 게시물 조회는 계속된다.
+
+## 결과와 중단
+
+| 코드 | 의미 |
+| --- | --- |
+| `0` | 완료 또는 검증된 결과의 건너뜀. 동일 실행 경로가 잠겨 있을 때도 새 Job 실행을 생략한다. |
+| `75` | 일시적 실패 또는 대기 가능한 차단. 설정된 재시도 한도와 지수형 대기를 적용한다. |
+| `78` | 승인·설정·입력 등 선행 조건 차단. 해당 조건이 충족되어야 다시 실행할 수 있다. 처리 데이터는 보존한다. |
+| `124` | 실행 제한 시간 초과. 자식 프로세스 그룹에 종료 신호를 보낸다. |
+| `143` | 종료 신호 처리 중 Job 중단. 실행 기록과 기존 산출물을 다음 실행에서 대조한다. |
+
+기존 CLI에서 나온 다른 실패 코드는 `exit_code`에 남긴다. Job별로 일시적 실패로 선언한 코드만 재시도한다. 프로세스가 실패했어도 체크포인트와 정상 게시물은 기존 단계에서 판정한다. 실행기는 같은 PID 파일을 근거로 작업을 건너뛰거나 복구를 영구 차단하지 않는다. 프로세스 그룹에는 우선 SIGTERM을 전달하고 종료 유예 뒤 남은 자식에 SIGKILL을 보낸다.
+
+구조화 로그와 `status` 명령은 상태 코드, 실행 ID, 시도 및 시각을 반환한다. 허용한 수치 지표와 형식을 검증한 세대·게시물 ID를 함께 표시한다. 파이프라인 실행기는 하위 프로세스의 원문과 환경을 로그에 전달하지 않는다. Job이 기재한 내부 산출물 참조는 실행 디렉터리의 제한된 파일에 보관한다. [실패·잠금 합성 검증](../../tests/test_operations_runner.py)
