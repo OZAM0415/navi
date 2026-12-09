@@ -1,4 +1,4 @@
-from contextlib import nullcontext
+from contextlib import contextmanager, nullcontext
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
@@ -76,8 +76,6 @@ def test_unknown_publisher_is_a_distinct_logical_bucket(tmp_path):
 
 
 def test_staging_mutation_at_guard_cannot_publish(tmp_path):
-    from contextlib import contextmanager
-
     previous = put(tmp_path)
 
     @contextmanager
@@ -92,6 +90,59 @@ def test_staging_mutation_at_guard_cannot_publish(tmp_path):
     assert json.loads((tmp_path / "current.json").read_bytes())["current"] == {
         key: previous[key] for key in ("generation", "publication")
     }
+
+
+def test_unexpected_staged_file_at_guard_cannot_publish(tmp_path):
+    previous = put(tmp_path)
+    pointer = tmp_path / "current.json"
+    before = pointer.read_bytes()
+
+    @contextmanager
+    def mutate(_):
+        stage, = (tmp_path / ".staging").iterdir()
+        (stage / "unexpected").touch()
+        yield
+
+    with pytest.raises(ValueError):
+        put(tmp_path, "new", guard=mutate)
+
+    assert pointer.read_bytes() == before
+    assert {path.name for path in (tmp_path / "publications").iterdir()} == {previous["publication"]}
+
+
+@pytest.mark.parametrize("after_commit", [False, True], ids=["before-pointer", "after-pointer"])
+def test_installed_file_mutation_respects_active_commit(tmp_path, monkeypatch, after_commit):
+    from analysis import topic_serving_store as store
+    from api.topic_serving import TopicServingRepository
+    from tests.topic_serving_verify import FixtureAuthority
+
+    previous = put(tmp_path)
+    publications = tmp_path / "publications"
+    pointer = tmp_path / "current.json"
+    before = pointer.read_bytes()
+    real_sync = store.fsync_directory
+
+    def sync(path):
+        real_sync(path)
+        installed_before_commit = not after_commit and path == publications
+        synced_after_commit = after_commit and path == tmp_path and pointer.read_bytes() != before
+        if installed_before_commit or synced_after_commit:
+            installed, = [entry for entry in publications.iterdir() if entry.name != previous["publication"]]
+            (installed / "topics.jsonl").write_bytes(b"")
+
+    monkeypatch.setattr(store, "fsync_directory", sync)
+
+    repo = TopicServingRepository(tmp_path, FixtureAuthority(tmp_path, identity()))
+    if after_commit:
+        result = put(tmp_path, "new")
+        assert result["promoted"] and pointer.read_bytes() != before
+        assert repo.open_active() is None
+        assert repo.open_active(allow_fallback=True).publication == previous["publication"]
+    else:
+        with pytest.raises(ValueError, match="checksum"):
+            put(tmp_path, "new")
+        assert pointer.read_bytes() == before
+        assert repo.open_active().publication == previous["publication"]
 
 
 def test_conflicting_writer_does_not_start_projection(tmp_path):
@@ -206,15 +257,15 @@ def test_publication_rights_expiry_respects_commit_point(tmp_path, monkeypatch, 
 
     def sync(path):
         real_sync(path)
-        if boundary == "pointer-sync" and path == root:
+        pointer_synced = boundary == "pointer-sync" and path == root and (root / "current.json").read_bytes() != before
+        if pointer_synced:
             inputs = authority.inputs
             for lock in (root / ".writer.lock", authority.gold_dir / ".writer.lock", inputs.silver / ".writer.lock",
                          inputs.catalog.root / ".batch.lock", inputs.source.root / ".writer.lock",
                          inputs.source.rights.path.with_name(".rights.json.lock")):
                 with lock.open("rb") as handle, pytest.raises(BlockingIOError):
                     fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-        if ((boundary in ("generation-sync", "archive-sync") and path == root / "publications")
-                or (boundary == "pointer-sync" and path == root)):
+        if (boundary in ("generation-sync", "archive-sync") and path == root / "publications") or pointer_synced:
             clock.now_at = clock.expiry
 
     def canonical(value):

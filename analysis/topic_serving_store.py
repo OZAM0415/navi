@@ -270,19 +270,20 @@ def candidates(root: Path, parent: str) -> list[PublicationRef]:
     return [ref for ref, _, _ in ranked_publications(root, parent)]
 
 
-def reusable_publication(root: Path, head: dict | None, parent: str, generation: str) -> PublicationRef | None:
+def reusable_publication(root: Path, head: dict | None, parent: str,
+                         generation: str) -> tuple[PublicationRef, Path, dict] | None:
     current = head["current"] if head is not None else None
     if current is not None and current.generation == generation:
         try:
             folder, manifest = read_manifest(root, current.generation, current.publication)
             check_files(folder, manifest, manifest["identity"]["tables"])
-            return current
+            return current, folder, manifest
         except INVALID:
             pass
     for ref, folder, manifest in ranked_publications(root, parent, generation, exclude=current):
         try:
             check_files(folder, manifest, manifest["identity"]["tables"])
-            return ref
+            return ref, folder, manifest
         except INVALID:
             continue
     return None
@@ -302,6 +303,26 @@ def preserved_previous(root: Path, head: dict | None, parent: str, current: Publ
         except INVALID:
             continue
     return None
+
+
+def check_publication(folder: Path, manifest: dict) -> None:
+    local(folder.parent, directory=True)
+    local(folder, directory=True)
+    names = manifest["identity"]["tables"]
+    if {path.name for path in folder.iterdir()} != {"manifest.json", *(f"{name}.jsonl" for name in names)}:
+        raise ValueError("Unexpected or missing Topic Serving publication file")
+    if digest(read_object(folder / "manifest.json")) != digest(manifest):
+        raise ValueError("Topic Serving Manifest changed before publication")
+    check_files(folder, manifest, names)
+
+
+def sync_reused_publication(folder: Path, names: Iterable[str]) -> None:
+    local(folder.parent, directory=True)
+    local(folder, directory=True)
+    for name in ("manifest.json", *(f"{table}.jsonl" for table in names)):
+        with local(folder / name).open("rb") as stream:
+            os.fsync(stream.fileno())
+    fsync_directory(folder)
 
 
 def publish(root: Path, parent: dict, features: dict, write,
@@ -326,21 +347,23 @@ def publish(root: Path, parent: dict, features: dict, write,
             staged_verification_seconds = perf_counter() - started
             parent_id = parent["topic_gold_generation"]
             reuse_started = perf_counter()
-            current = reusable_publication(root, head, parent_id, generation)
+            saved = reusable_publication(root, head, parent_id, generation)
             reuse_check_seconds = perf_counter() - reuse_started
-            reused = current is not None
-            if current is None:
+            reused = saved is not None
+            if saved is not None:
+                current, final, manifest = saved
+            else:
                 publication = f"{generation}-{uuid4().hex}"
                 current = PublicationRef(generation, publication)
                 private_directory(publications)
                 final = publications / publication
                 if os.path.lexists(final):
                     raise FileExistsError("Topic Serving publication already exists")
-                staged_manifest = {
+                manifest = {
                     "schema_version": VERSION, "generation": generation, "publication": publication, "identity": identity,
                     "published_at": datetime.now(UTC).isoformat(),
                 }
-                atomic_json(stage / "manifest.json", staged_manifest)
+                atomic_json(stage / "manifest.json", manifest)
                 fsync_directory(stage)
             promote = head is None or (
                 head["current"] != current
@@ -360,22 +383,25 @@ def publish(root: Path, parent: dict, features: dict, write,
                 })
             with guard(identity) as check_time:
                 with pointer_stage as staged_pointer:
-                    if not reused:
-                        check_files(stage, {"identity": identity}, names)
-                        if digest(read_object(stage / "manifest.json")) != digest(staged_manifest):
-                            raise ValueError("Staged Topic Serving Manifest changed before publication")
+                    if reused:
+                        sync_reused_publication(final, names)
+                    else:
+                        check_publication(stage, manifest)
                         if check_time is not None:
                             check_time()
                         os.rename(stage, final)
-                        fsync_directory(publications)
-                        fsync_directory(stage.parent)
-                    if staged_pointer is not None:
+                    # A visible directory may be left by a failed rename sync.
+                    # Persist the target path even if the pointer will be reused unchanged.
+                    fsync_directory(final.parent)
+                    fsync_directory(stage.parent)
+                    fsync_directory(root)
+                    if reused or staged_pointer is not None:
+                        check_publication(final, manifest)
                         if check_time is not None:
                             check_time()
+                    if staged_pointer is not None:
                         os.replace(staged_pointer, pointer_path)
-                    elif reused and check_time is not None:
-                        check_time()
-                if promote or not reused:
+                if promote:
                     fsync_directory(root)
             return {"generation": generation, "publication": current.publication, "reused": reused, "promoted": promote,
                     "projection_seconds": projection_seconds, "verification_seconds": verification_seconds,

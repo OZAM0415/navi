@@ -815,3 +815,11 @@ nabi_runtime=/absolute/path/to/navi/.data
 - `tests/test_topic_serving_response.py -k topic_event`로 최초 읽기의 정확한 리비전, 근거 전부 제한 및 캡처 후 권리 복원 사례를 검증했다. 기준에서는 세 건 모두 실패했다. 수정 후 세 건 모두 통과했고 같은 논리 세대·물리 사본의 새 요청은 두 근거를 반환했다. 별도 점검에서 기존 문서·I01 근거·F01 조각도 최초 제한 범위를 유지했다. 실제 FAISS 합성 검색의 문서 5건과 Topic 1건은 키·순위·점수가 일치했다. [실행과 테스트](TOPIC_SERVING.md#a01-응답-검증-실습)
 - Mac ARM64에서 기존 합성 Fixture의 읽기 전용 Active·PIT·Backfill, 집중 회귀 136개, 전체 Python 379개와 Vue 9개가 통과했다. Python 전체는 Collector·Spark·S01 276개, Backend·분석·FAISS 78개, AI 25개다. 기존 Event HTTP 회귀를 포함한다. 실패와 skip은 0건이다. 기존 PySpark UDF 및 OpenTelemetry 경고는 각 1건이다.
 - 로컬 커밋 메시지는 `fix(serving): preserve topic event capture consistency`다. v2 게시 재시도 내구성, 게시 최종 가드, 셸 예제 점검이 후속으로 남았다. S01 수용과 `main` 병합은 보류 상태이며 기존 P0 판정을 유지한다.
+
+## S01 · 게시 재시도 내구성과 최종 가드
+
+- 기준 `8365619`, 작업 브랜치 `feat/topic-serving`. `analysis/topic_serving_store.py`는 보이는 물리 사본을 재사용하기 전에 그 파일과 디렉터리를 동기화한다. 사본이 설치된 레이아웃 디렉터리, `.staging`, 프로필 루트의 동기화 후 재사용 또는 활성화할 정확한 사본의 파일 목록·Manifest·체크섬을 다시 검사한다. 새 사본은 비공개 Stage의 같은 검증을 통과한 뒤 공개한다. 기존 작성자·상위 입력 잠금과 v1·v2 참조 및 권리 시각 경계를 유지한다. [저장 계약](../contracts/serving/topic_v1.md#게시와-검증) · [ADR 0009](adr/0009-serving-physical-publications.md#게시-재시도의-내구성)
+- 신규 회귀 8개 중 기준판에서는 7개가 실패했다. 수정 후 Active·PIT·Backfill에서 디렉터리 동기화 오류가 반복돼도 이전 포인터 바이트를 유지했고, 성공한 재시도는 남은 물리 ID를 재사용했다. 포인터 교체 후 동기화 오류는 호출자에게 전달되고, 다음 호출이 이미 활성화된 사본을 다시 동기화했다. 확정 전 파일 변경은 게시를 중단했고 확정 후 파일 변경은 기존 Reader가 검증했다. [장애 주입과 재현](TOPIC_SERVING.md#게시-재시도-동기화와-최종-가드)
+- Mac ARM64의 기존 합성 Fixture로 실제 Spark Active·PIT·Backfill 투영에서 실패·복구 재시도·정상 재사용을 확인했다. PySpark 없는 Backend의 v1·v2 정확 조회와 I01 간선·F01 문서 검색 결과도 대조했다. 집중 회귀는 144개가 통과했다. 전체 Python은 Collector·Spark·S01 284개, Event HTTP를 포함한 Backend·분석·FAISS 78개, AI 25개로 합계 387개이며 Vue 9개도 통과했다. 실패와 skip은 0건이다. 기존 PySpark UDF와 OpenTelemetry 경고는 각각 1건이다.
+- 약 2.35 MiB의 합성 JSONL에서 모드별 7회 측정한 파일·디렉터리 직접 동기화 p50은 정상 재사용 0.0158–0.0194 ms, 성공한 복구 재시도 0.0152–0.0171 ms다. 실제 전원 장애 및 새 프로필의 상위 경로 전체의 내구성은 미검증이다. [측정 조건과 세부 수치](TOPIC_SERVING.md#게시-재시도-동기화와-최종-가드)
+- 로컬 커밋 메시지는 `fix(serving): preserve publication durability across retries`다. 과거 수용 검토의 게시 관련 재현은 이 수정으로 해소했다. 셸 예제 수정과 갱신된 후보의 최종 수용 판정은 후속이며 `main` 병합 보류 및 기존 P0 판정을 유지한다.

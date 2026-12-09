@@ -207,6 +207,111 @@ def test_repair_keeps_pointer_when_commit_guard_fails(tmp_path, failure_check):
         assert repaired["publication"] == orphan.name
 
 
+@pytest.mark.parametrize("namespace", ["active", "pit", "backfill"])
+def test_repair_retry_synchronizes_visible_publication_before_promotion(tmp_path, monkeypatch, namespace):
+    from analysis import topic_serving_store as store
+
+    parent = parent_binding(namespace)
+    generation, legacy = install_v1(tmp_path, parent)
+    (legacy / f"{TABLE}.jsonl").write_bytes(b"damaged table\n")
+    pointer = tmp_path / "current.json"
+    previous = pointer.read_bytes()
+    publications = tmp_path / "publications"
+    real_sync = store.fsync_directory
+    sync_trace = []
+    fail = True
+
+    def sync(path):
+        sync_trace.append((path, pointer.read_bytes()))
+        if path == publications and fail:
+            raise OSError("fixture publication directory sync failure")
+        real_sync(path)
+
+    monkeypatch.setattr(store, "fsync_directory", sync)
+    with pytest.raises(OSError, match="publication directory sync failure"):
+        publish_fixture(tmp_path, parent)
+    orphan, = publications.iterdir()
+    assert pointer.read_bytes() == previous
+    contents = {path.name: path.read_bytes() for path in orphan.iterdir()}
+
+    with pytest.raises(OSError, match="publication directory sync failure"):
+        publish_fixture(tmp_path, parent)
+    assert pointer.read_bytes() == previous
+    assert list(publications.iterdir()) == [orphan]
+
+    fail = False
+    sync_trace.clear()
+    repaired = publish_fixture(tmp_path, parent)
+    assert repaired["reused"] and repaired["promoted"]
+    assert repaired["generation"] == generation and repaired["publication"] == orphan.name
+    assert (orphan, previous) in sync_trace
+    assert (publications, previous) in sync_trace
+    assert (tmp_path, previous) in sync_trace
+    assert (tmp_path, pointer.read_bytes()) in sync_trace
+    assert {path.name: path.read_bytes() for path in orphan.iterdir()} == contents
+    repo = TopicServingRepository(tmp_path, IndustryAuthority(tmp_path, parent))
+    view = repo.open_active() if namespace == "active" else repo.open_archive(parent["topic_gold_generation"])
+    assert view.publication == orphan.name and view.read(TABLE)["status"] == "ready"
+    assert repo.open_exact(generation).read(TABLE)["status"] == "corrupt"
+
+
+def test_retry_durably_confirms_head_after_pointer_sync_failure(tmp_path, monkeypatch):
+    from analysis import topic_serving_store as store
+
+    parent = parent_binding()
+    generation, legacy = install_v1(tmp_path, parent)
+    (legacy / f"{TABLE}.jsonl").write_bytes(b"damaged table\n")
+    pointer = tmp_path / "current.json"
+    previous = pointer.read_bytes()
+    real_sync = store.fsync_directory
+
+    def sync(path):
+        if path == tmp_path and pointer.read_bytes() != previous:
+            raise OSError("fixture pointer directory sync failure")
+        real_sync(path)
+
+    with monkeypatch.context() as failed:
+        failed.setattr(store, "fsync_directory", sync)
+        with pytest.raises(OSError, match="pointer directory sync failure"):
+            publish_fixture(tmp_path, parent)
+    active = pointer.read_bytes()
+    assert active != previous
+    publication = json.loads(active)["current"]["publication"]
+    synced = []
+
+    def record_sync(path):
+        real_sync(path)
+        synced.append(path)
+
+    monkeypatch.setattr(store, "fsync_directory", record_sync)
+    reused = publish_fixture(tmp_path, parent)
+    assert reused["reused"] and not reused["promoted"]
+    assert reused["generation"] == generation and reused["publication"] == publication
+    assert tmp_path in synced and tmp_path / "publications" in synced
+    assert pointer.read_bytes() == active
+
+
+def test_reused_publication_is_verified_inside_guard(tmp_path):
+    from contextlib import contextmanager
+
+    parent = parent_binding()
+    published = publish_fixture(tmp_path, parent)
+    folder = tmp_path / "publications" / published["publication"]
+    pointer = tmp_path / "current.json"
+    previous = pointer.read_bytes()
+
+    @contextmanager
+    def change_reused_file(_):
+        (folder / f"{TABLE}.jsonl").write_bytes(b"damaged table\n")
+        yield
+
+    with pytest.raises(ValueError, match="checksum"):
+        publish(tmp_path, parent, FEATURES, lambda stage: project(stage, parent), change_reused_file)
+    assert pointer.read_bytes() == previous
+    repo = TopicServingRepository(tmp_path, IndustryAuthority(tmp_path, parent))
+    assert repo.open_active().read(TABLE)["status"] == "corrupt"
+
+
 @pytest.mark.parametrize("namespace", ["pit", "backfill"])
 def test_archive_recovers_older_parent_without_advancing_profile_pointer(tmp_path, namespace):
     old_parent = parent_binding(namespace)
