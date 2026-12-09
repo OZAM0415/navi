@@ -10,19 +10,22 @@ Linux 읽기 시험의 파일은 작성자와 같은 UID 10001이 소유하고 B
 
 ## 합성 재현
 
-현재 작업 디렉터리는 NABI 소스 루트다. 기존 Spark·FAISS·Backend 런타임과 등록된 로컬 한국은행 XLSX를 사용한다. 각 run에는 새로운 전용 디렉터리를 지정한다.
+NABI 소스 루트에서 실행한다. 먼저 `nabi_runtime`에 기존 런타임이 있는 `.data`의 절대 경로를, `nabi_workbook`에 등록된 로컬 한국은행 XLSX의 절대 경로를 지정한다. 아래 명령은 새 임시 디렉터리의 실제 경로를 구한 뒤, 그 아래 `run`에 합성 Fixture를 만들고 경로를 `nabi_fixture`에 둔다.
 
 ```bash
-nabi_runtime=/absolute/path/to/navi/.data
+: "${nabi_runtime:?기존 런타임이 있는 .data의 절대 경로를 지정하세요}"
+: "${nabi_workbook:?등록된 XLSX의 절대 경로를 지정하세요}"
 nabi_run="$(mktemp -d /tmp/nabi-topic-serving.XXXXXX)"
+nabi_run="$(cd "$nabi_run" && pwd -P)"
+nabi_fixture="$nabi_run/run"
 export JAVA_HOME="$nabi_runtime/spark-dev/jdk/jdk-17.0.21.1+2/Contents/Home"
 export PYSPARK_PYTHON="$nabi_runtime/spark-dev/.venv/bin/python" SPARK_LOCAL_IP=127.0.0.1
 export PYTHONPATH="$PWD:$PWD/collectors"
 export PYSPARK_SUBMIT_ARGS='--master local[2] --conf spark.ui.enabled=false --conf spark.sql.shuffle.partitions=2 pyspark-shell'
-"$PYSPARK_PYTHON" -B -m tests.topic_serving_scenario prepare "$nabi_run/run" --workbook <registered-local-xlsx>
-"$nabi_runtime/faiss-dev/.venv/bin/python" -B -m tests.topic_serving_scenario index "$nabi_run/run"
-"$PYSPARK_PYTHON" -B -m tests.topic_serving_scenario project "$nabi_run/run"
-"$nabi_runtime/backend-dev/.venv/bin/python" -B -m tests.topic_serving_scenario verify "$nabi_run/run"
+"$PYSPARK_PYTHON" -B -m tests.topic_serving_scenario prepare "$nabi_fixture" --workbook "$nabi_workbook"
+"$nabi_runtime/faiss-dev/.venv/bin/python" -B -m tests.topic_serving_scenario index "$nabi_fixture"
+"$PYSPARK_PYTHON" -B -m tests.topic_serving_scenario project "$nabi_fixture"
+"$nabi_runtime/backend-dev/.venv/bin/python" -B -m tests.topic_serving_scenario verify "$nabi_fixture"
 ```
 
 기존 ARM64 [Spark Standalone](../infra/spark/README.md#compose-standalone-검증) 재현 시 Spark Driver 및 Worker에 같은 `/nabi/data`를 마운트한다. `prepare`와 `project`는 Driver의 `--properties-file /opt/nabi/spark-defaults.conf`를 사용한다. 별도 `nabi-search:1.14.3`에서 `index`를 실행한 뒤 Backend에서 동일한 절대 경로를 읽기 전용으로 마운트하고 `verify --read-only`를 실행한다. 기존 Backend 이미지의 패키지 계층 위에 `infra/backend/Dockerfile`의 소스 COPY만 다시 빌드해 새 설치 없이 확인했다. 실제 입력을 쓰는 배치의 플래그는 `python -B -m jobs.batch.topic_serving --help`에서 조회한다.
@@ -135,12 +138,14 @@ Spark는 기존대로 원본 스냅샷, 고정 Parquet 증거와 물리 게시�
 
 검증을 통과한 인덱스와 증거로 확인된 좌표 불일치는 정확한 Manifest·스냅샷·증거 단위로 캐시한다. 일시적인 I/O 실패는 다음 조회에서 재시도할 수 있다. 캐시가 있어도 현재 권리, 원본 증거 및 파일 체크섬을 다시 확인한다. 벡터 검증 실패는 검색 상태를 `corrupt`로 바꾸며 코어와 산업 결과는 각각의 검증을 따른다. [회귀](../analysis/tests/test_topic_serving_vectors.py)
 
-기존 Mac 합성 게시물을 읽기 전용으로 사용한다. Backend 런타임에서 새 프로세스마다 다음 명령을 실행해 첫 적재, 반복 검색 및 최대 RSS를 비교한다. 실행 순서는 기준과 수정판을 교대로 배치한다. [벤치마크](../benchmarks/topic_serving.py)
+기존 Mac 합성 게시물을 읽기 전용으로 사용한다. 별도 셸에서 실행할 경우 `nabi_runtime`에 기존 런타임의 절대 경로를, `nabi_fixture`에 합성 `run`을 게시할 때 사용한 절대 경로를 지정한다. Backend 런타임에서 새 프로세스마다 다음 명령을 실행해 첫 적재, 반복 검색 및 최대 RSS를 비교한다. 실행 순서는 기준과 수정판을 교대로 배치한다. [벤치마크](../benchmarks/topic_serving.py)
 
 ```bash
+: "${nabi_runtime:?기존 런타임이 있는 .data의 절대 경로를 지정하세요}"
+: "${nabi_fixture:?준비된 합성 run의 절대 경로를 지정하세요}"
 OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1 \
   "$nabi_runtime/backend-dev/.venv/bin/python" -B -m benchmarks.topic_serving \
-  <합성-fixture-절대경로> --repetitions 40
+  "$nabi_fixture" --repetitions 40
 ```
 
 Mac ARM64, macOS 15.3.1, Python 3.12.16, FAISS 1.14.3 및 NumPy 2.5.2에서 같은 5문서·1 Topic 합성 게시물을 사용했다. 기준 `1919b97`과 수정판을 새 프로세스에서 7쌍 교대 실행했다. 반복 구간은 예열 1회 후 순차 40회이며 파일시스템 캐시는 초기화하지 않았다. 표는 프로세스별 측정값의 중앙값과 최솟값–최댓값이다.
@@ -174,9 +179,11 @@ S01 v2 Writer는 새 사본을 `publications/`에 만들고, 검증된 논리·�
 기준판의 재게시 거부 p50은 64.0–65.3 ms였다. 기준판은 새 사본 게시와 포인터 확정까지 진행하지 않았다. 물리 사본이 누적되면 디스크 사용량과 후보 탐색 비용이 늘어난다. v2의 대규모 보관 비용과 Linux 운영 환경은 이번에 검증하지 않았다.
 
 ```bash
-# 기존 Backend와 Spark 테스트 환경을 사용한다.
+# 기존 Backend·Spark 테스트 환경과 정상 합성 Fixture를 사용한다.
+: "${nabi_runtime:?기존 런타임이 있는 .data의 절대 경로를 지정하세요}"
+: "${nabi_fixture:?준비된 합성 run의 절대 경로를 지정하세요}"
 PYTHONPATH="$PWD:$nabi_runtime/spark-dev/.venv/lib/python3.12/site-packages" \
 OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1 \
   "$nabi_runtime/backend-dev/.venv/bin/python" -B -m benchmarks.topic_serving \
-  <합성-fixture-절대경로> --recovery --repetitions 5
+  "$nabi_fixture" --recovery --repetitions 5
 ```
