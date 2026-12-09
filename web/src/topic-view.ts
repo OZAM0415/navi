@@ -1,13 +1,31 @@
 import { onMounted, onScopeDispose, shallowRef } from 'vue'
 import { ApiError } from './api.ts'
-import { sameTopicSnapshot, type TopicSnapshotRef } from './topic-api.ts'
+import { sameTopicSnapshot, topicReference, type TopicSnapshotRef } from './topic-api.ts'
 
 export type TopicReference = TopicSnapshotRef
 type Anchor<A> = (expected: TopicReference | undefined, signal: AbortSignal) => Promise<A>
 type Slice<P, A> = (expected: TopicReference, signal: AbortSignal, refreshed?: A) => Promise<P>
 
+export function topicNavigation(reference: TopicReference | null) {
+  if (!reference) return {}
+  const { dataset, serving_generation, serving_publication } = reference
+  return { topicSnapshot: { dataset, serving_generation, serving_publication } }
+}
+
+export function linkedTopicReference(): TopicReference | undefined {
+  const reference = window.history.state?.topicSnapshot
+  if (!reference || reference.dataset !== 'mock' || typeof reference.serving_generation !== 'string'
+      || (reference.serving_publication !== null && typeof reference.serving_publication !== 'string')) return
+  try {
+    topicReference(reference)
+    return reference
+  } catch {
+    return undefined
+  }
+}
+
 export function createTopicView<A extends TopicReference, P extends TopicReference = A>(
-  anchor: Anchor<A>, reset: () => void, visible?: Slice<P, A>,
+  anchor: Anchor<A>, reset: () => void, visible?: Slice<P, A>, initial?: TopicReference,
 ) {
   const core = shallowRef<A | null>(null)
   const part = shallowRef<P | null>(null)
@@ -16,7 +34,7 @@ export function createTopicView<A extends TopicReference, P extends TopicReferen
   const loading = shallowRef(false)
   const partLoading = shallowRef(false)
   const changed = shallowRef(false)
-  let reference: TopicReference | undefined
+  let reference = initial
   let pending: AbortController | undefined
   let waitingForManual = false
 
@@ -108,9 +126,9 @@ export function createTopicView<A extends TopicReference, P extends TopicReferen
 }
 
 export function useTopicView<A extends TopicReference, P extends TopicReference = A>(
-  anchor: Anchor<A>, reset: () => void, visible?: Slice<P, A>,
+  anchor: Anchor<A>, reset: () => void, visible?: Slice<P, A>, initial?: TopicReference,
 ) {
-  const view = createTopicView(anchor, reset, visible)
+  const view = createTopicView(anchor, reset, visible, initial)
   let timer: number | undefined
   onMounted(() => {
     void view.refresh()

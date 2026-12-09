@@ -3,7 +3,7 @@ import { computed, ref, watch } from 'vue'
 import { RouterLink, useRoute } from 'vue-router'
 import { topicCall } from '../topic-api.ts'
 import { requireTopicDemo } from '../topic-display.ts'
-import { useTopicView } from '../topic-view.ts'
+import { linkedTopicReference, topicNavigation, useTopicView } from '../topic-view.ts'
 import type { TopicResponses, TopicSearchRequest } from '../generated/topic-api.ts'
 import DataState from '../components/DataState.vue'
 import Panel from '../components/Panel.vue'
@@ -25,6 +25,8 @@ const { core, part, error, partError, loading, partLoading, changed, refresh, ru
       return topicCall('/api/v1/topics', { expected, signal, query: { limit: 1, sort: 'trend' } })
     },
     () => {},
+    undefined,
+    linkedTopicReference(),
   )
 
 const metadata = computed(() => core.value && { ...core.value, features: { ...core.value.features, ...part.value?.features } })
@@ -84,14 +86,14 @@ function search() {
       <template v-else-if="results?.matches.length">
         <template v-if="results.target === 'documents'">
           <p v-if="topicId.trim()" class="panel-note">
-            <RouterLink class="panel-link" :to="{ name: 'topic-detail', params: { topicId: topicId.trim() } }">검색 범위의 Topic 상세</RouterLink>
+            <RouterLink class="panel-link" :to="{ name: 'topic-detail', params: { topicId: topicId.trim() }, state: topicNavigation(part) }">검색 범위의 Topic 상세</RouterLink>
           </p>
           <TopicDocuments :items="results.matches" />
         </template>
         <ol v-else class="topic-records">
           <li v-for="hit in results.matches" :key="hit.topic_id">
             <div class="topic-record-title"><span class="topic-rank" :aria-label="`순위 ${hit.rank}`">{{ hit.rank }}</span>
-              <RouterLink class="panel-link mono wrap" :to="{ name: 'topic-detail', params: { topicId: hit.topic_id } }">{{ hit.topic_id }}</RouterLink>
+              <RouterLink class="panel-link mono wrap" :to="{ name: 'topic-detail', params: { topicId: hit.topic_id }, state: topicNavigation(part) }">{{ hit.topic_id }}</RouterLink>
               <span class="topic-match">코사인 유사도 <strong>{{ hit.cosine_similarity }}</strong></span>
             </div>
           </li>

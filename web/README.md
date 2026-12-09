@@ -39,6 +39,9 @@ npm run dev -- --port 5173 --strictPort
 | 의미 검색 `/search` | 문서·사건·Top-K·산업·원천·사건 필터, 코사인 유사도, 근거와 사건 이동 |
 | 데이터 출처 `/sources` | 실제·합성 표지, 수집 확인 구간·쿼터, 기준선 및 임베딩 이용 범위 |
 | 시스템 상태 `/status` | Backend Health·Ready의 실제 응답, 산업 가용성, 검색 요청 상태, Silver·사건·Gold·FAISS·Serving 참조 |
+| Topic 대시보드 `/topics` | 트렌드 기준 목록, 출처·산업 코드 필터, 정확한 게시물에 고정된 페이지 |
+| Topic 상세 `/topics/:topicId` | UTC 시간창, 권리 적격 문서, 정확한 Event 연결, 지연 조회 산업 그래프 |
+| Topic 의미 검색 `/topics/search` | Topic·문서 대상과 코사인 순위, 문서에 한정된 출처·Topic 필터 |
 
 PNG의 숫자와 사건명은 예시다. 전체 고유 수집 문서 수와 순위의 점수 변화는 현행 API에 전역 수치가 없으므로 미제공 상태로 다뤘다. 산업 패널의 값은 의미 매핑 관련성이다. 공급·사용 관계와 금액은 공식 거래 기록으로 별도 표시한다. 합성 스냅샷에는 `DEMO DATA`를 표시하고 운영 빌드는 합성 스냅샷을 기본 차단한다. [OpenAPI 계약](../contracts/api/openapi.v1.json)
 
@@ -72,3 +75,9 @@ node web/scripts/browser-smoke.mjs http://127.0.0.1:18093 .data/frontend-screens
 ```
 
 `browser-smoke.mjs`의 세 번째 인자 `graph-sparse`는 별도 합성 간선으로 2홉·음수·공급·사용 필터를 재현한다. `ai-down`, `backend-down`, `restarted`, `no-demo`로 각 상태를 따로 확인할 수 있다. 각각 테스트용 Mock AI 중단, Backend 중단, 프런트엔드 재시작, 기본 운영 빌드에 해당한다. [실행 결과와 스크린샷 목록](../docs/DEVELOPMENT_STATUS.md)
+
+## Topic 화면
+
+별도 Topic 생성기와 런타임 검증은 A01 합본 OpenAPI를 사용한다. 같은 출처 프록시는 Vite와 정적 Node 서버에서 경로·메서드 및 검색 본문 제한을 공유한다. Topic 화면 데이터는 데이터셋, 논리 ID와 물리 ID로 고정된다. 409 재시작과 30초 적격성 갱신은 이전 결과를 비우며, 검색은 사용자 제출이 필요하다. [화면 계약](../contracts/ui/topic_dashboard_v1.md)
+
+산업 탭은 1홉으로 시작한다. Topic 매핑은 무방향이고 거래는 공식 공급→사용 방향과 부호가 있는 거래 금액을 유지한다. 좁은 화면은 표시 이웃을 홉별 6개까지 제한한다. 텍스트 근거와 조작은 그래프와 함께 제공한다. Mac·Linux 실행과 Chrome CDP의 실제 HTTP 및 제어 응답, 스크린샷, 성능 조건은 A02 문서에 있다. [Topic 검증](../docs/TOPIC_DASHBOARD.md)

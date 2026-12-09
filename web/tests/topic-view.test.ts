@@ -81,3 +81,15 @@ test('a selected feature failure preserves the core, while a common failure clea
   assert.equal(view.part.value, null)
   assert.equal(view.error.value, 'topic_serving_not_ready')
 })
+
+test('a related route starts with the source publication and recovers once from its replacement', async () => {
+  const references: unknown[] = []
+  const view = createTopicView(expected => {
+    references.push(expected)
+    return expected ? Promise.reject(new ApiError('topic_snapshot_changed', 409)) : Promise.resolve(b)
+  }, () => {}, undefined, a)
+  await view.refresh()
+  assert.deepEqual(references, [a, undefined])
+  assert.equal(view.core.value?.serving_publication, b.serving_publication)
+  assert.equal(view.changed.value, true)
+})

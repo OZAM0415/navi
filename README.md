@@ -2,7 +2,7 @@
 
 **Industry Intelligence Platform**
 
-불나방은 문서에서 사회적 이슈와 산업 동향을 발견하고, 관심의 변화와 관련 산업의 공급·사용 관계를 탐색하는 다단계 분석 프로젝트입니다. 현재 제공 화면은 Event MVP를 사용합니다. 별도 Topic 분석은 소속 문서, 트렌드, 산업 매핑까지 합성 데이터로 검증합니다.
+불나방은 문서에서 사회적 이슈와 산업 동향을 발견하고, 관심의 변화와 관련 산업의 공급·사용 관계를 탐색하는 다단계 분석 프로젝트입니다. 기본 화면은 Event MVP를 사용합니다. 별도 Topic 화면에서 소속 문서, 트렌드, 산업 관계 및 의미 검색을 합성 데이터로 검증합니다.
 
 기존 Event MVP는 제목의 의미와 관측 시각·장소·주체의 근거를 함께 살펴 관련 문서를 사건으로 묶습니다. 산업 동향을 조사할 때는 대시보드에서 사건을 찾고, 상세 화면에서 관심 변화와 근거 문서를 확인한 다음, 산업 그래프에서 거래 경로를 따라갈 수 있습니다.
 
@@ -42,6 +42,17 @@
 <summary>의미 검색</summary>
 
 ![문서 의미 검색의 결과, 유사도와 원천 근거](docs/images/semantic-search.png)
+
+</details>
+
+<details>
+<summary>Topic 대시보드와 산업 탐색</summary>
+
+![합성 Topic 목록과 게시물 정보](docs/images/topic-list-desktop.png)
+
+![Topic 상세의 산업 관계 전체 화면과 공식 거래 근거](docs/images/topic-industries-fullscreen.png)
+
+Topic 화면은 합성 A01 프로필이 설정된 로컬 DEMO 빌드에서 사용할 수 있습니다. [실행·검증과 추가 화면](docs/TOPIC_DASHBOARD.md)
 
 </details>
 

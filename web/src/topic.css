@@ -26,6 +26,7 @@
 .topic-record-title a { color: var(--color-primary-hover); }
 .topic-record-ids { display: flex; flex-wrap: wrap; gap: 5px 14px; margin: 8px 0 0; }
 .topic-record-ids div { display: flex; align-items: baseline; gap: 6px; min-width: 0; }
+.topic-record-ids dt { flex: none; white-space: nowrap; }
 .topic-record-ids dd { margin: 0; min-width: 0; color: var(--color-text-secondary); }
 
 @media (max-width: 768px) {

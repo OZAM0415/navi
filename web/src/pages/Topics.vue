@@ -3,7 +3,7 @@ import { computed, ref } from 'vue'
 import { RouterLink } from 'vue-router'
 import type { TopicResponses } from '../generated/topic-api.ts'
 import { topicCall } from '../topic-api.ts'
-import { useTopicView } from '../topic-view.ts'
+import { topicNavigation, useTopicView } from '../topic-view.ts'
 import { requireTopicDemo } from '../topic-display.ts'
 import { number, time } from '../format.ts'
 import Panel from '../components/Panel.vue'
@@ -52,7 +52,7 @@ function move(value: number) {
   <div data-testid="topic-list">
     <div class="page-heading">
       <div><h1>Topic 대시보드</h1><p>관심이 변하는 Topic을 찾고 소속 문서와 산업 관계를 살펴봅니다.</p></div>
-      <RouterLink class="button" :to="{ name: 'topic-search' }">Topic 의미 검색</RouterLink>
+      <RouterLink class="button" :to="{ name: 'topic-search', state: topicNavigation(core) }">Topic 의미 검색</RouterLink>
     </div>
     <TopicMetadata :core="metadata" :error="error" :loading="loading" :changed="changed" @refresh="refresh()" />
     <Panel v-if="core" title="Topic 목록">
@@ -70,7 +70,7 @@ function move(value: number) {
             <thead><tr><th scope="col">Topic</th><th scope="col">상태</th><th scope="col">트렌드 점수</th><th scope="col">소속 문서</th><th scope="col">최근 언급 · UTC</th></tr></thead>
             <tbody>
               <tr v-for="topic in page.items" :key="topic.topic_id">
-                <th scope="row"><RouterLink class="panel-link mono wrap" :to="{ name: 'topic-detail', params: { topicId: topic.topic_id } }">{{ topic.topic_id }}</RouterLink></th>
+                <th scope="row"><RouterLink class="panel-link mono wrap" :to="{ name: 'topic-detail', params: { topicId: topic.topic_id }, state: topicNavigation(part) }">{{ topic.topic_id }}</RouterLink></th>
                 <td><Badge :value="topic.status" /></td>
                 <td>{{ topic.latest_window?.trend_score == null ? '미확인' : number(topic.latest_window.trend_score) }}</td>
                 <td>{{ number(topic.catalog_document_count) }}</td>

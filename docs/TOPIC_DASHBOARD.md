@@ -1,0 +1,107 @@
+# A02 Topic 대시보드 실행과 검증
+
+기본 주소 `/`는 Event 대시보드다. 사이드바의 **Topic 탐색**으로 목록을 열고, Topic ID를 선택해 UTC 시계열과 정확한 문서 리비전, Event 연결 및 산업 관계를 살펴볼 수 있다. **Topic 의미 검색**은 문서와 Topic 대상을 제공한다. 현재 A01 Topic HTTP는 합성 활성 프로필을 사용한다. 실행 전용 DEMO 빌드와 기본 빌드의 합성 차단을 확인한다. [화면 계약](../contracts/ui/topic_dashboard_v1.md) · [ADR 0011](adr/0011-topic-dashboard.md)
+
+## 합성 브라우저 재현
+
+기존 의존성이 준비된 Node.js 22와 Backend Python을 사용한다. 프로젝트 루트에서 실행한다. 아래 런타임과 Fixture 변수는 이미 검증한 로컬 디렉터리를 가리킨다. 다른 위치에서 준비했다면 변수에 해당 경로를 지정한다. Chrome CDP는 로컬 전용 주소 `127.0.0.1:9225`에서 실행한다. [A01 합성 준비](TOPIC_API.md#합성-루프백-재현) · [기존 Chrome 검증](../web/README.md#docker-및-실제-브라우저)
+
+```bash
+export NABI_A02_RUNTIME="$PWD/.data"
+export NABI_A02_TOPIC="$NABI_A02_RUNTIME/topic-serving-mac.dqPBux/run"
+export NABI_A02_EVENT="$NABI_A02_RUNTIME/backend-e2e.JExGeB"
+export NABI_A02_RESULTS="$(mktemp -d "$NABI_A02_RUNTIME/topic-dashboard.XXXXXX")"
+export NABI_CHROME_DEBUG_URL=http://127.0.0.1:9225
+
+npm --prefix web run contracts
+npm --prefix web test
+VITE_ALLOW_DEMO=true npm --prefix web run build
+
+"$NABI_A02_RUNTIME/backend-dev/.venv/bin/python" -B -m api.tests.verify_topic_dashboard_http \
+  --fixture "$NABI_A02_TOPIC" --event-fixture "$NABI_A02_EVENT" -- sh -eu -c '
+    PORT=18735 node web/serve.mjs &
+    frontend=$!
+    trap "kill $frontend" EXIT
+    for attempt in 1 2 3 4 5 6 7 8 9 10; do
+      curl -fsS http://127.0.0.1:18735/healthz >/dev/null 2>&1 && break
+      sleep 1
+    done
+    node web/scripts/topic-browser-smoke.mjs http://127.0.0.1:18735 "$NABI_A02_RESULTS/static" http
+    node web/scripts/topic-browser-smoke.mjs http://127.0.0.1:18735 "$NABI_A02_RESULTS/controlled" controlled
+  '
+```
+
+Vite 재현에서는 같은 서버 준비 명령의 자식 프로세스로 `npm --prefix web run dev -- --port 18735 --strictPort`를 실행하고 HTTP와 제어 브라우저 시나리오를 반복한다. 시작 확인은 `/topics`의 HTML GET으로 한다. 별도 출력 디렉터리에 `VITE_ALLOW_DEMO=false npm --prefix web run build -- --outDir "$NABI_A02_RESULTS/no-demo/dist"`를 실행하고 `web/serve.mjs`와 `web/api-proxy.mjs`를 그 상위에 복사하면 기존 빌드를 보존하면서 기본 차단을 확인할 수 있다. 차단 빌드에는 `no-demo` 모드를 사용한다.
+
+Linux ARM64에서 확인한 조건은 기존 `nabi-backend:0.1.0` 패키지와 `nabi-web:0.1.0`의 Node.js 22.20.0을 재사용하는 것이다. 정적 파일은 위에서 빌드한 동일 브라우저 번들을 읽는다. 기존 저장물의 Silver 절대 경로를 유지하고 Backend와 프록시를 컨테이너 내부 루프백에 띄운다. 루트 파일시스템, 소스, 합성 입력은 읽기 전용이며 임시 설정과 보고서는 /tmp를 사용한다. [A01 Linux 프로필과 권한](TOPIC_API.md#합성-루프백-재현)
+
+```bash
+export NABI_A02_NODE="$NABI_A02_RESULTS/node-linux"
+docker run --rm --pull=never --platform linux/arm64 --network none \
+  --entrypoint /bin/cat nabi-web:0.1.0 /usr/local/bin/node > "$NABI_A02_NODE"
+chmod 755 "$NABI_A02_NODE"
+
+docker run --rm --platform linux/arm64 --pull=never --network none \
+  --read-only --user 10001:10001 --cap-drop ALL --security-opt no-new-privileges \
+  --tmpfs /tmp:mode=1777 \
+  --mount "type=bind,source=$PWD,target=/workspace,readonly" \
+  --mount "type=bind,source=$NABI_A02_RUNTIME/topic-serving-linux.fcYblA/data,target=/nabi/data,readonly" \
+  --mount "type=bind,source=$NABI_A02_EVENT,target=/nabi/event,readonly" \
+  --mount "type=bind,source=$NABI_A02_NODE,target=/usr/local/bin/node,readonly" \
+  nabi-backend:0.1.0 python -B -m api.tests.verify_topic_dashboard_http \
+  --fixture /nabi/data/run --event-fixture /nabi/event -- sh -eu -c '
+    PORT=18735 node web/serve.mjs &
+    frontend=$!
+    trap "kill $frontend" EXIT
+    node --input-type=module -e "
+      for (let i = 0; i < 30; i++) {
+        try { if ((await fetch(\"http://127.0.0.1:18735/healthz\")).ok) process.exit(0) } catch {}
+        await new Promise(resolve => setTimeout(resolve, 100))
+      }
+      process.exit(1)
+    "
+    node web/scripts/topic-browser-smoke.mjs http://127.0.0.1:18735 /tmp/topic-dashboard http-only
+    cat /tmp/topic-dashboard/topic-http-only.json
+  '
+```
+
+## 검증 결과
+
+| 범위 | 실행 결과 |
+| --- | --- |
+| Python | 485개 통과. Collector·Spark·S01 305개, Backend·분석·AI 180개다. 별도 집중 회귀 108개에서 A01 77개, Event HTTP 18개, S01 복구 13개가 통과했다. 최종 회귀 실패와 skip은 0개다. PySpark UDF와 OpenTelemetry의 기존 경고를 확인했다. |
+| Vue 계약·빌드 | 33개 통과. Event 생성 타입은 기준 커밋과 바이트 단위로 동일하다. Topic은 저장 HTTP 14개, 잘못된 DTO, oneOf, v1·v2 기대 참조를 확인했다. Vue 타입 검사와 DEMO 활성·기본 정적 빌드를 통과했다. |
+| Mac ARM64 실제 합성 HTTP | Vite 및 빌드 정적 서버에서 루프백 FastAPI·Mock AI에 연결했다. Topic 7개, 검색 두 대상과 빈 결과, 409·404·413·422, 동일 출처 및 no-store, 기존 Event 조회·검색을 확인했다. Vite Chrome은 실제 응답 110개 검사와 제어 54개 검사를 통과했다. |
+| Mac ARM64 Chrome 실제 합성 응답 | 정적 Chrome 159.0.8154.58의 110개 검사에서 목록·상세·문서·미연결 Event·산업 1/2홉·의미 검색·기존 Event 홈과 상세를 검증했다. 1440×1000, 768×900, 390×844에서 가로 넘침, 키보드 초점·Esc, 모바일 터치 링크와 접근성 이름을 확인했다. 기본 빌드의 Topic 3경로는 합성 HTTP 요청을 시작하지 않았다. 브라우저 예외와 콘솔 오류는 없었으며 Vite 개발 모드의 Vue Flow 옵션 API 사용 중단 예고를 확인했다. 기존 Event 브라우저 스크립트도 별도로 통과했다. |
+| Mac ARM64 제어 브라우저 | 정적 Chrome 제어 검사 54개에서 v1 논리 참조, v2 동일 논리·다른 물리에서 409, 연속 충돌의 수동 복구, 목록에서 상세를 열기 직전 물리 게시물 교체, 검색 자동 재제출 방지, 늦은 필터 응답, 30초 콜백의 동일 게시물 권리 갱신, I01·임베딩 장애 격리, 정확한 Event Catalog의 성공·불일치를 검증했다. 이 경계 사례는 탭의 응답이나 타이머를 제어했다. |
+| Linux ARM64 실제 합성 HTTP | 읽기 전용 UID/GID 10001과 PySpark 미설치를 검사했다. 기존 이미지의 Node와 실제 A01 Fixture를 사용해 동일 출처 정적 프록시의 Topic 7개와 기존 Event 조회·검색을 확인했다. |
+
+실제 출처와 AI, 운영 AMD64, 전체 웹 이미지의 무캐시 빌드, Linux 브라우저, 장시간 동시 요청과 대규모 게시·보관은 이번 증거에 포함되지 않는다. 기존 P0 판정을 유지한다.
+
+## 브라우저 성능
+
+Mac ARM64 정적 빌드, 1440×1000, 로컬 Chrome 159, Topic 1개·소속 문서 3개·분석 창 1개의 기존 v1 합성 Fixture를 사용했다. 브라우저 목록 첫 실행 전에 캐시를 비웠다. 사전 HTTP 계약 확인으로 Backend는 이미 실행 중이고 일부 경로를 읽은 상태다. 웜의 5개 표본은 같은 탭과 프로세스를 재사용했다. HTTP 응답은 모두 no-store다. 아래 요청 수와 CDP 전송 바이트는 작업별 Topic API 응답 기준이다. 정적 JS/CSS와 Event 상태 요청은 제외한다.
+
+| 작업 | 표본 | API 수·전송 바이트 | 전체 표시 p50 / p95 ms | API 왕복 p50 / p95 ms | 마지막 응답 후 표시 p50 / p95 ms |
+| --- | ---: | ---: | ---: | --- | ---: |
+| 브라우저 캐시 초기 목록 | 1 | 1 · 2,240 B | 109.35 / 109.35 | 33.1 / 33.1 | 18.6 / 18.6 |
+| 웜 목록 | 5 | 1 · 2,240 B | 65.74 / 66.86 | 31.4 / 33.2 | 24.4 / 25.1 |
+| 목록에서 상세 시계열까지 | 5 | 2 · 5,359 B | 146.31 / 188.76 | 개요 63.1 / 64.6, 시계열 63.0 / 63.1 | 8.6 / 45.4 |
+| 첫 산업 1홉 | 1 | 1 · 65,207 B | 195.67 / 195.67 | 163.0 / 163.0 | 31.7 / 31.7 |
+| 웜 산업 1홉 | 5 | 1 · 65,207 B | 189.59 / 197.67 | 170.3 / 184.5 | 17.8 / 24.6 |
+| 첫 산업 2홉 | 1 | 1 · 301,093 B | 236.93 / 236.93 | 196.9 / 196.9 | 38.4 / 38.4 |
+| 웜 산업 2홉 | 5 | 1 · 301,093 B | 201.95 / 236.08 | 178.6 / 199.0 | 22.5 / 43.1 |
+| Topic 검색 제출 | 5 | 1 · 1,293 B | 97.12 / 99.09 | 73.5 / 74.7 | 21.3 / 22.3 |
+| 문서 검색 제출 | 5 | 1 · 2,596 B | 97.73 / 98.14 | 72.9 / 73.7 | 21.5 / 22.5 |
+
+API 왕복은 Resource Timing의 요청 시작부터 수신 완료까지다. 표시 비용은 마지막 Topic 응답 도착에서 검사 대상 DOM을 확인한 시점까지다. 이 값에는 최대 약 45ms의 CDP 확인 간격, 파싱과 스키마 검증, Vue 업데이트가 포함된다. 실제 픽셀 페인트와 별도의 라이브러리 CPU 프로파일은 측정하지 않았다. 검색은 기준 GET이 끝난 뒤 제출 시점부터 기록했다. 단일 표본의 p50과 p95는 같은 관측값이다. A01 내부·직접 HTTP 성능은 별도 측정이다. [A01 성능](TOPIC_API.md#성능)
+
+## 화면 캡처
+
+정적 Mac 빌드의 실제 합성 HTTP 응답을 캡처했다. 별도 검증에서 만든 v2 충돌 캡처는 제어 브라우저의 결과다.
+
+- [Topic 목록 · 1440×1000](images/topic-list-desktop.png)
+- [Topic 상세와 UTC 시계열 · 1440×1000](images/topic-detail-desktop.png)
+- [무방향 매핑과 공식 거래 전체 화면 · 1440×1000](images/topic-industries-fullscreen.png)
+- [산업 탐색 · 390×844](images/topic-industries-mobile.png)
+- [문서 검색의 순위와 리비전 · 390×844](images/topic-search-mobile.png)

@@ -3,7 +3,7 @@ import { computed, defineAsyncComponent, ref } from 'vue'
 import { RouterLink, useRoute } from 'vue-router'
 import { call } from '../api.ts'
 import { topicCall } from '../topic-api.ts'
-import { useTopicView, type TopicReference } from '../topic-view.ts'
+import { linkedTopicReference, topicNavigation, useTopicView, type TopicReference } from '../topic-view.ts'
 import { matchesLinkedEvent, requireTopicDemo } from '../topic-display.ts'
 import { generation, label, number, time } from '../format.ts'
 import type { TopicResponses } from '../generated/topic-api.ts'
@@ -42,6 +42,7 @@ const { core, part, error, partError, loading, partLoading, changed, refresh, ru
   },
   () => { offset.value = 0; hops.value = 1 },
   loadPart,
+  linkedTopicReference(),
 )
 
 const rows = computed(() => part.value?.kind === 'timeline' ? part.value.data.items : [])
@@ -131,7 +132,7 @@ function move(value: number) {
       </nav>
       <Panel :title="tabs[selected]" :data-testid="`topic-${selected}`">
         <template v-if="selected === 'documents'" #action>
-          <RouterLink class="panel-link" :to="{ name: 'topic-search', query: { topic: id } }">이 Topic 내 문서 검색</RouterLink>
+          <RouterLink class="panel-link" :to="{ name: 'topic-search', query: { topic: id }, state: topicNavigation(part ?? core) }">이 Topic 내 문서 검색</RouterLink>
         </template>
         <form v-if="selected === 'timeline' || selected === 'documents'" class="topic-filters" @submit.prevent="apply">
           <label>출처<input v-model="source" maxlength="128" aria-label="출처" placeholder="정확한 출처 코드" /></label>

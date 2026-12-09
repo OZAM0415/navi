@@ -28,7 +28,7 @@ FastAPI는 승인된 Gold/서빙 JSON과 FAISS를 읽는다. 요청마다 `gener
 
 같은 FastAPI 앱의 `/api/v1/topics`에서 활성 합성 프로필을 읽는다. 목록·상세·시계열·문서·Event 연결·산업 그래프·텍스트 의미 검색을 제공한다. Event 화면과 기존 OpenAPI는 유지된다. Topic까지 포함한 OpenAPI와 HTTP 예제는 별도의 저장 파일로 관리한다. [Topic API 계약](../contracts/api/topic_v1.md) · [합본 OpenAPI](../contracts/api/openapi.topic.v1.json) · [HTTP 예제](../contracts/api/topic_examples/http.json)
 
-A02는 첫 요청의 Serving 논리·물리 ID를 후속 페이지와 상세에 전달한다. 409에서는 화면에 남아 있던 묶음을 폐기하고 첫 페이지부터 읽는다. 현재 권리, 선택 기능 상태 및 잘림은 HTTP 응답을 사용하며 null, 0, 빈 목록을 구분한다. Event 링크의 `event_generation`은 Event 응답의 Catalog 세대와 대조한다. [A02 전달과 재현](TOPIC_API.md)
+A02 화면은 첫 요청의 Serving 논리·물리 ID를 후속 페이지와 기능 요청, 같은 탭의 연결 상세 첫 조회에 전달한다. 409에서는 화면에 남아 있던 묶음을 폐기하고 첫 페이지부터 읽는다. 현재 권리, 선택 기능 상태 및 잘림은 HTTP 응답을 사용하며 null, 0, 빈 목록을 구분한다. Event 링크의 `event_generation`은 Event 응답의 Catalog 세대와 대조한다. [A01 전달](TOPIC_API.md) · [A02 화면 계약](../contracts/ui/topic_dashboard_v1.md) · [실행과 검증](TOPIC_DASHBOARD.md)
 
 ## Vue 3
 
