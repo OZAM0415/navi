@@ -103,3 +103,7 @@ docker compose -f infra/spark/compose.yaml exec -T spark-driver spark-submit \
 | Stateful deduplication | Spark 체크포인트는 파일 발견 상태를, Silver의 Parquet 이력은 문서 리비전을 구분한다. 같은 배치 안에서는 `row_number`, 이전 배치와는 리비전 키 비교로 중복을 표시한다. Spark State Store의 시간 제한 중복 제거는 사용하지 않는다. 이력 스캔 비용은 표본 확대 시 측정한다. |
 | Medallion과 계보 | Bronze의 봉투와 원본을 보존하고 Silver에서 정제한다. 수집 ID·파일 URI·행 해시와 관측 시각으로 정제 행 및 중복을 원본까지 추적한다. 후속 Gold가 사건·산업·점수를 집계한다. |
 | 외부 AI 장애 복구 | Spark는 영속 Pending만 생성한다. 후속 소비자가 문서 리비전과 모델 설정을 포함한 멱등 키를 사용해 재시도하고, 결과의 영속 기록 뒤 완료를 표시한다. 실제 HTTP 장애와 결과 중복 방지 검증은 AI 연동 작업에 포함한다. [AI 계약 초안](../../contracts/ai/embedding_v1.md) |
+
+### 레지스트리 이미지 기반 Job 실행
+
+운영용 Spark Driver는 이미지가 포함한 코드와 기존 절대 데이터 경로를 사용한다. Compose 시작 후 Cron이 AvailableNow와 필요한 Batch를 실행하고, 동일 잠금·체크포인트를 사용하는 단발 Job도 지원한다. 기존 개발용 Compose와 수동 spark-submit 재현을 보존한다. [운영 Compose 및 실행 순서](../ops/README.md) · [체크포인트 복구](../../docs/REAL_PIPELINE_OPERATIONS.md#기동-실행과-장애-복구)

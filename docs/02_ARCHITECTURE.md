@@ -1,5 +1,7 @@
 # 시스템 아키텍처와 운영 환경
 
+기존 AMD64 데이터 서버와 별도 A5000에서 사용할 실제 프로필, Cron 기반 Job, 복구 및 이미지 구성은 후속 운영 검증 문서에 연결한다. [실제 데이터 흐름과 물리 서버](REAL_PIPELINE_OPERATIONS.md#물리-서버와-데이터-흐름)
+
 시스템의 물리 배치와 논리 흐름은 [README 아키텍처](../README.md#아키텍처)를 기준으로 한다. Collector는 수집과 Bronze 게시, Structured Streaming은 정제·격리·중복 제거와 Silver·Pending 게시를 맡는다. 별도 Driver 소비자가 임베딩을 요청하고, 증분 사건 작업은 완료 벡터와 카탈로그를 사용한다. Spark Batch는 후보 발견, 카탈로그 갱신, 기준선·트렌드 및 산업 Gold를 계산한다.
 
 운영 MVP는 단일 VMware Ubuntu VM의 파일 저장소와 Spark Standalone을 사용한다. FastAPI는 검증된 Serving JSON과 FAISS를 읽고 Vue가 이를 표시한다. 임베딩 요청은 별도 A5000 추론 API와 사설 경로로 주고받는다. [권리와 데이터 계약](03_DATA_SPEC.md) · [운영 배포 가이드](../infra/README.md)

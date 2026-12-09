@@ -331,6 +331,8 @@ Complete-link는 미할당 Pending을 대상으로 신규 Topic을 찾습니다.
 
 계정의 일일 호출 제한은 1,000회입니다. 과거 조사는 프로젝트 승인 34회 중 20회 사용·14회 잔여 상태입니다. 실제 화면 활성화는 D02 품질 평가 이후 별도 승인합니다. [D01 전환 준비](docs/D01_SOURCE_READINESS.md) · [출처 등록부](docs/SOURCE_REGISTRY.md) · [제공기관 문의 최종본](docs/POLICY_NEWS_INQUIRY.md)
 
+승인된 실제 Topic을 확인하는 개발 경로와 AMD64 이미지 기반 Cron 구성은 별도로 제공됩니다. Collector, Spark 처리, FAISS를 각 런타임에서 자동 실행하며 기존 Event 홈과 Mock 경로를 유지합니다. CUDA와 외부 수집은 권리와 환경을 확인한 뒤 선택합니다. [실제 파이프라인과 운영 검증](docs/REAL_PIPELINE_OPERATIONS.md) · [이미지 및 Compose 인계](infra/ops/README.md)
+
 ## 저장소 구조
 
 ```text
