@@ -37,3 +37,10 @@
   .topic-filters label { flex-basis: 125px; }
   .topic-tabs button { padding-inline: 8px; }
 }
+
+.topic-search-form { display: grid; gap: 12px; }
+.topic-search-form .topic-filters { margin: 0; }
+.topic-search-output { margin-top: 16px; }
+.topic-rank { color: var(--color-primary-hover); align-self: center; font-weight: 700; }
+.topic-match { margin-inline-start: auto; color: var(--color-text-secondary); }
+.topic-match strong { color: var(--color-text); }

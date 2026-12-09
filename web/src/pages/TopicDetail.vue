@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, defineAsyncComponent, ref } from 'vue'
 import { RouterLink, useRoute } from 'vue-router'
 import { call } from '../api.ts'
 import { topicCall } from '../topic-api.ts'
@@ -16,11 +16,13 @@ import TrendChart from '../components/TrendChart.vue'
 import TopicMetadata from '../components/TopicMetadata.vue'
 import TopicDocuments from '../components/TopicDocuments.vue'
 
+const TopicIndustryGraph = defineAsyncComponent(() => import('../components/TopicIndustryGraph.vue'))
 const id = String(useRoute().params.topicId ?? '')
-const tabs = { timeline: '시계열', documents: '관련 문서', events: '관련 사건' } as const
+const tabs = { timeline: '시계열', documents: '관련 문서', events: '관련 사건', industries: '산업 관계' } as const
 type Tab = keyof typeof tabs
 const selected = ref<Tab>('timeline')
 const offset = ref(0)
+const hops = ref<1 | 2>(1)
 const source = ref('')
 const start = ref('')
 const end = ref('')
@@ -30,6 +32,7 @@ const limit = 10
 type Part = (
   | ({ kind: 'timeline' } & TopicResponses['/api/v1/topics/{topic_id}/timeline'])
   | ({ kind: 'documents' } & TopicResponses['/api/v1/topics/{topic_id}/documents'])
+  | ({ kind: 'industries' } & TopicResponses['/api/v1/topics/{topic_id}/industries'])
   | ({ kind: 'events'; checked: Array<{ valid: boolean; title: string | null }> } & TopicResponses['/api/v1/topics/{topic_id}/events'])
 )
 const { core, part, error, partError, loading, partLoading, changed, refresh, run } = useTopicView(
@@ -37,14 +40,14 @@ const { core, part, error, partError, loading, partLoading, changed, refresh, ru
     requireTopicDemo()
     return topicCall('/api/v1/topics/{topic_id}', { topicId: id, expected, signal })
   },
-  () => { offset.value = 0 },
+  () => { offset.value = 0; hops.value = 1 },
   loadPart,
 )
 
 const rows = computed(() => part.value?.kind === 'timeline' ? part.value.data.items : [])
 const plotted = computed(() => rows.value.map(row => ({ ...row, document_count: row.observed_document_count })))
 const metadata = computed(() => core.value && { ...core.value, features: { ...core.value.features, ...part.value?.features } })
-const page = computed(() => part.value?.data)
+const page = computed(() => part.value?.kind === 'industries' ? undefined : part.value?.data)
 
 function utc(value: string) {
   return /^\d{4}-\d{2}-\d{2}$/.test(value) ? `${value}T00:00:00Z` : undefined
@@ -60,6 +63,12 @@ async function loadPart(expected: TopicReference, signal: AbortSignal): Promise<
       }) }
     case 'documents':
       return { kind: 'documents', ...await topicCall('/api/v1/topics/{topic_id}/documents', { ...options, query: { ...paging, source: filters.value.source } }) }
+    case 'industries':
+      return { kind: 'industries', ...await topicCall('/api/v1/topics/{topic_id}/industries', {
+        ...options, query: hops.value === 1
+          ? { max_hops: 1 }
+          : { max_hops: 2, node_limit: 100, edge_limit: 500, path_limit: 500 },
+      }) }
     case 'events': {
       const response = await topicCall('/api/v1/topics/{topic_id}/events', { ...options, query: paging })
       const checked = await Promise.all(response.data.items.map(async event => {
@@ -80,7 +89,13 @@ async function loadPart(expected: TopicReference, signal: AbortSignal): Promise<
 function select(value: Tab) {
   if (selected.value === value) return
   selected.value = value
+  if (value === 'industries') hops.value = 1
   offset.value = 0
+  void run(loadPart)
+}
+
+function changeHops(value: 1 | 2) {
+  hops.value = value
   void run(loadPart)
 }
 
@@ -115,6 +130,9 @@ function move(value: number) {
         <button v-for="(caption, key) in tabs" :key="key" type="button" :aria-pressed="selected === key" @click="select(key)">{{ caption }}</button>
       </nav>
       <Panel :title="tabs[selected]" :data-testid="`topic-${selected}`">
+        <template v-if="selected === 'documents'" #action>
+          <RouterLink class="panel-link" :to="{ name: 'topic-search', query: { topic: id } }">이 Topic 내 문서 검색</RouterLink>
+        </template>
         <form v-if="selected === 'timeline' || selected === 'documents'" class="topic-filters" @submit.prevent="apply">
           <label>출처<input v-model="source" maxlength="128" aria-label="출처" placeholder="정확한 출처 코드" /></label>
           <label v-if="selected === 'timeline'">시작일 · UTC<input v-model="start" type="date" /></label>
@@ -160,6 +178,7 @@ function move(value: number) {
           </ul>
           <DataState v-else empty="게시된 사건 연결이 없습니다." />
         </template>
+        <TopicIndustryGraph v-else-if="part.kind === 'industries'" :graph="part" :hops="hops" @change-hops="changeHops" />
         <Pagination v-if="page" :offset="page.offset" :limit="page.limit" :total="page.total" @move="move" />
       </Panel>
     </template>

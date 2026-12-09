@@ -58,6 +58,7 @@ function search() {
     <header class="topbar">
       <div v-if="isTopic" class="topic-header">
         <RouterLink to="/topics">Topic 탐색</RouterLink>
+        <RouterLink to="/topics/search">Topic 의미 검색</RouterLink>
       </div>
       <form v-else class="global-search" role="search" aria-label="통합 의미 검색" @submit.prevent="search">
         <button type="submit" aria-label="검색 실행"><Icon name="search" :size="18" /></button>

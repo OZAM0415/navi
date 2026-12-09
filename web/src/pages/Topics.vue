@@ -52,6 +52,7 @@ function move(value: number) {
   <div data-testid="topic-list">
     <div class="page-heading">
       <div><h1>Topic 대시보드</h1><p>관심이 변하는 Topic을 찾고 소속 문서와 산업 관계를 살펴봅니다.</p></div>
+      <RouterLink class="button" :to="{ name: 'topic-search' }">Topic 의미 검색</RouterLink>
     </div>
     <TopicMetadata :core="metadata" :error="error" :loading="loading" :changed="changed" @refresh="refresh()" />
     <Panel v-if="core" title="Topic 목록">
