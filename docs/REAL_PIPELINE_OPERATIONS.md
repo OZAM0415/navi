@@ -107,3 +107,11 @@ python -B -m tests.operations_scenario "$SYNTHETIC_OPERATIONS" "$SYNTHETIC_PREVI
 Silver는 완료 표지와 네 테이블의 실제 바이트를 체크포인트 커밋과 대조한다. 증거 도입 이전 배치는 필요한 Spark 입력 로그와 Bronze 원본이 남아 있으면 원본으로부터 재검증하고 별도 경로에 증거를 기록한다. 원본이 손상됐거나 복원에 필요한 증거가 부족하면 기존 데이터와 체크포인트를 보존한 채 해당 처리 단계를 차단한다. Topic Input은 같은 실행 참조로 검증된 완료 게시물이 있으면 추가 Spark 실행 없이 남은 실행 기록을 복구한다. F01 교환본을 재사용할 때는 정확한 G01의 독립 Parquet 읽기 증거까지 대조한다. 새 교환본과 검색 게시물은 손상 사본과 구별되는 물리 경로를 쓴다. [Silver 계약](../contracts/silver/bronze_to_silver_v1.md) · [F01 계약](../contracts/search/topic_faiss_v1.md)
 
 `process --job serving`과 `process --job search_export`는 이미 활성화된 동일한 G01 캡처를 검증하여 사용한다. I01 상태가 달라져도 현재 공통 입력과 일치하는 G01에서 검색과 코어 제공을 계속 검증한다. 상위 Topic Input·Catalog·권리·설정이 다르면 해당 수동 Job을 차단한다. Cron은 종료 시 기동·정기 Job을 함께 기다리며 유예 시간 초과를 오류로 기록한다. 수동 명령과 Cron의 마운트 전제조건은 배포 안내를 따른다. [배포 인계와 종료 시간](../infra/ops/README.md#기동과-복구)
+
+### Collector 완료 복구, 독립 색인, Cron 종료 확인
+
+수집 Slot의 호출 예약과 응답 근거를 보존한다. 전체 응답에 대한 선언·반환 건수와 적격 건수를 확인하고, Bronze 게시 전 정확한 파일 해시를 응답 근거에 결합한다. 중단으로 Collector 완료 파일만 빠졌다면 원천 Writer 잠금과 현재 권리를 확인한 뒤 누락된 완료 파일을 동기화하고 다시 읽는다. 준비 증거가 부족하거나 파일이 손상됐으면 같은 외부 요청을 보내지 않고 차단 상태를 남긴다. [출처 권리와 복구 경계](../contracts/input/source_rights_v1.md)
+
+독립 `index`는 완료 기록을 채택할 때도 G01, 원본 스냅샷, Parquet 읽기 증거 및 실제 FAISS 좌표를 대조한다. 증거가 빠졌다면 `search_export`가 동일 G01의 검증된 새 사본을 게시할 때까지 기다린다. S01은 정확한 물리 게시물의 증거를 다시 확인하며, 유효한 공통 코어와 선택 검색을 각각 판단한다. [F01 계약](../contracts/search/topic_faiss_v1.md)
+
+Cron 종료는 신호 시점의 단조 시계로 계산한 공통 마감을 Job 래퍼와 실행기에 전달한다. 자식 그룹 정리와 원장 동기화에 24초, 두 Cron 실행 경로 전체에 30초를 할당한다. Compose의 유예 시간은 45초다. 정리가 확인된 실행 중단은 원장에 `143`을 남기고 Cron은 `0`으로 끝난다. 정리 한도를 넘겨 강제 종료한 경우에는 `124`를 전달한다. 준비 검사나 실행 확정 전에 종료를 확인하면 새 실행 없이 이전 시도 기록을 보존한다. [종료 검증](../tests/test_ops_container_entrypoint.py) · [배포 시간 계약](../infra/ops/README.md#기동과-복구)

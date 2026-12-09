@@ -13,6 +13,7 @@ import subprocess
 import threading
 import time
 from collections.abc import Callable
+from contextlib import nullcontext
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -21,6 +22,7 @@ from uuid import uuid4
 from analysis.event_catalog import atomic_json
 from analysis.search_contract import HASH, fsync_directory
 from analysis.source_rights import unique_fields
+from jobs.operations_shutdown import STOP_FILE_ENV, LaunchGateTimeout, launch_gate, stop_deadline, worker_group_file
 
 IDENTIFIER = re.compile(r"[a-z0-9][a-z0-9_-]{0,127}")
 PUBLICATION_ID = re.compile(r"[0-9a-f]{64}-(?:[0-9a-f]{32}|[a-z0-9_]{8})")
@@ -34,6 +36,8 @@ EXIT_TEMPORARY = 75
 EXIT_BLOCKED = 78
 EXIT_INTERRUPTED = 143
 EXIT_TIMEOUT = 124
+JOB_TERMINATION_GRACE = 3
+REAP_GRACE = 0.5
 
 
 class LaneBusy(RuntimeError):
@@ -98,25 +102,33 @@ def _metrics(*reports: dict | None) -> dict:
     return metrics
 
 
-def _terminate(process: subprocess.Popen) -> None:
-    for signum in (signal.SIGTERM, signal.SIGKILL):
-        try:
-            os.killpg(process.pid, signum)
-        except ProcessLookupError:
+def _signal_group(process: subprocess.Popen, signum: int) -> bool:
+    try:
+        os.killpg(process.pid, signum)
+        return True
+    except ProcessLookupError:
+        return False
+
+
+def _terminate(process: subprocess.Popen, deadline: float | None = None) -> tuple[int, bool]:
+    # Reserve time for the runner to reap its child and commit the attempt record
+    # before the once wrapper must terminate the runner itself.
+    until = deadline - 2 * REAP_GRACE if deadline is not None else time.monotonic() + JOB_TERMINATION_GRACE
+    _signal_group(process, signal.SIGTERM)
+    while True:
+        code = process.poll()
+        if code is not None and not _signal_group(process, 0):
+            return code, False
+        remaining = until - time.monotonic()
+        if remaining <= 0:
             break
-        if signum == signal.SIGTERM:
-            until = time.monotonic() + 3
-            try:
-                process.wait(timeout=3)
-            except subprocess.TimeoutExpired:
-                continue
-            while time.monotonic() < until:
-                try:
-                    os.killpg(process.pid, 0)
-                except ProcessLookupError:
-                    return
-                time.sleep(0.05)
-    process.wait()
+        time.sleep(min(0.05, remaining))
+    _signal_group(process, signal.SIGKILL)
+    try:
+        reap = REAP_GRACE if deadline is None else max(0, min(REAP_GRACE, deadline - time.monotonic()))
+        return process.wait(timeout=reap), True
+    except subprocess.TimeoutExpired:
+        return EXIT_TIMEOUT, True
 
 
 def _last_object(output: bytearray) -> dict | None:
@@ -139,6 +151,7 @@ class Runner:
         *,
         clock: Callable[[], datetime] = lambda: datetime.now(UTC),
         stop: threading.Event | None = None,
+        stop_file: Path | None = None,
         emit: Callable[[dict], None] = _emit,
     ) -> None:
         if dataset not in {"mock", "real"} or not IDENTIFIER.fullmatch(lane):
@@ -147,6 +160,9 @@ class Runner:
         self.root = root / "v1" / dataset / lane
         self.clock = clock
         self.stop = stop or threading.Event()
+        self.stop_file = stop_file
+        self.shutdown_failure: int | None = None
+        self.graceful_shutdown = False
         self.emit = emit
         self._lock = None
 
@@ -221,24 +237,73 @@ class Runner:
             "exit_code": EXIT_TEMPORARY if retryable else EXIT_BLOCKED,
         })
 
-    def _invoke(self, job: Job) -> tuple[int, str, dict | None]:
+    def _stopping(self) -> bool:
+        return self.stop.is_set() or (self.stop_file is not None and self.stop_file.exists())
+
+    def _cancel_reservation(self, started: dict, path: Path, previous: dict | None) -> None:
+        if previous is None:
+            path.unlink()
+            fsync_directory(path.parent)
+        else:
+            _synced_json(path, previous)
+        unused = path.parent.parent / "attempts" / (started["attempt_id"] + ".json")
+        unused.unlink()
+        fsync_directory(unused.parent)
+
+    def _invoke(self, job: Job, started: dict) -> tuple[int, str, dict | None]:
         deadline = time.monotonic() + job.timeout
         output = bytearray()
+        worker_group = None
+        if self.stop_file is None:
+            gate = nullcontext()
+        else:
+            gate = launch_gate(self.stop_file)
+            worker_group = worker_group_file(self.stop_file, os.getpid())
         try:
-            child = subprocess.Popen(
-                job.command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                start_new_session=True, pass_fds=(self._lock.fileno(),),
-            )
-        except OSError:
-            return EXIT_BLOCKED, "cannot_start", None
+            with gate:
+                if self._stopping():
+                    return EXIT_TEMPORARY, "shutdown", None
+                path = self.root / job.name / "inputs" / (job.input_ref + ".json")
+                previous = _json(path)
+                self._record(started, attempt=True)
+                if self._stopping():
+                    self._cancel_reservation(started, path, previous)
+                    return EXIT_TEMPORARY, "shutdown", None
+                try:
+                    child = subprocess.Popen(
+                        job.command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                        start_new_session=worker_group is None, process_group=0 if worker_group is not None else None,
+                        pass_fds=(self._lock.fileno(),),
+                    )
+                except OSError:
+                    return EXIT_BLOCKED, "cannot_start", None
+                if worker_group is not None:
+                    try:
+                        staged = worker_group.with_suffix(".tmp")
+                        staged.write_text(str(child.pid))
+                        staged.replace(worker_group)
+                    except OSError:
+                        _terminate(child)
+                        child.stdout.close()
+                        return EXIT_BLOCKED, "cannot_track_process_group", None
+        except LaunchGateTimeout:
+            return EXIT_TEMPORARY, "shutdown" if self._stopping() else "launch_gate_busy", None
+        cleaned = False
         try:
             with child.stdout, selectors.DefaultSelector() as reader:
                 reader.register(child.stdout, selectors.EVENT_READ)
                 while True:
-                    if self.stop.is_set() or time.monotonic() >= deadline:
-                        _terminate(child)
-                        if self.stop.is_set():
-                            return EXIT_INTERRUPTED, "signal", None
+                    stopping = self._stopping()
+                    if stopping or time.monotonic() >= deadline:
+                        coordinated = stop_deadline(self.stop_file) if stopping and self.stop_file is not None else None
+                        code, forced = _terminate(child, coordinated)
+                        cleaned = True
+                        if stopping:
+                            if forced:
+                                return EXIT_TIMEOUT, "shutdown_timeout", None
+                            if code in (0, -signal.SIGTERM):
+                                return EXIT_INTERRUPTED, "signal", None
+                            return code, "shutdown_child_exit", None
                         return EXIT_TIMEOUT, "timeout", None
                     wait = min(max(0, deadline - time.monotonic()), 0.2)
                     if reader.get_map():
@@ -254,10 +319,14 @@ class Runner:
                             code = child.wait(timeout=wait)
                         except subprocess.TimeoutExpired:
                             continue
+                        if self._stopping():
+                            continue
                         return code, "child_exit", _last_object(output) if code == 0 else None
         finally:
-            if child.poll() is None:
+            if not cleaned and child.poll() is None:
                 _terminate(child)
+            if worker_group is not None and child.poll() is not None:
+                worker_group.unlink(missing_ok=True)
 
     def execute(self, job: Job) -> dict:
         if self._lock is None:
@@ -307,26 +376,37 @@ class Runner:
             return self._record({
                 **previous, "status": "blocked", "reason": "backoff", "exit_code": EXIT_TEMPORARY,
             })
-        if self.stop.is_set():
+        if self._stopping():
+            self.graceful_shutdown = True
             return self.blocked(job.name, job.input_ref, "shutdown", retryable=True)
         if job.preflight and (reason := job.preflight()) is not None:
+            if self._stopping():
+                self.graceful_shutdown = True
+                reason = "shutdown"
             return self.blocked(job.name, job.input_ref, reason, retryable=True)
 
         started = {
             **identity, "attempt": count + 1,
             "attempt_id": uuid4().hex, "status": "running", "started_at": now.isoformat(),
         }
-        self._record(started, attempt=True)
-        code, reason, returned = self._invoke(job)
+        code, reason, returned = self._invoke(job, started)
+        if reason in {"shutdown", "launch_gate_busy"}:
+            self.graceful_shutdown |= reason == "shutdown"
+            return self.blocked(job.name, job.input_ref, reason, retryable=True)
+        if reason == "signal":
+            self.graceful_shutdown = True
+        elif reason == "shutdown_timeout" or (reason == "shutdown_child_exit" and self.shutdown_failure is None):
+            self.shutdown_failure = code
         receipt = job.verify(returned) if code == 0 and job.verify else None
         if code == 0 and job.verify and receipt is None:
             code, reason = EXIT_TEMPORARY, "output_unverified"
         finish = self.clock()
-        transient = reason in {"signal", "timeout"} or code in job.retry_codes or code < 0
+        interrupted = reason in {"signal", "shutdown_timeout"}
+        transient = interrupted or reason == "timeout" or code in job.retry_codes or code < 0
         retry = transient and started["attempt"] < job.attempts and job.replay_interrupted
         next_attempt = finish + timedelta(seconds=job.backoff_seconds * 2 ** (started["attempt"] - 1)) if retry else None
         return self._record({
-            **started, "status": "succeeded" if code == 0 else "interrupted" if reason == "signal" else "failed",
+            **started, "status": "succeeded" if code == 0 else "interrupted" if interrupted else "failed",
             "finished_at": finish.isoformat(), "elapsed_seconds": (finish - now).total_seconds(),
             "exit_code": code, "retryable": retry, "next_attempt_at": next_attempt.isoformat() if next_attempt else None,
             "reason": reason, "receipt": receipt, "metrics": _metrics(returned, receipt),
@@ -364,8 +444,17 @@ def main() -> int:
     signal.signal(signal.SIGTERM, interrupt)
     signal.signal(signal.SIGINT, interrupt)
     try:
-        with Runner(config.state_root, args.lane, config.dataset, stop=stop) as runner:
-            return plan(config, args.lane, runner, args.job)
+        control = os.environ.get(STOP_FILE_ENV)
+        with Runner(config.state_root, args.lane, config.dataset, stop=stop,
+                    stop_file=Path(control) if control else None) as runner:
+            code = plan(config, args.lane, runner, args.job)
+            if runner.shutdown_failure is not None:
+                return runner.shutdown_failure
+            # A cron-managed runner acknowledges verified cleanup to its parent.
+            # Its interrupted job still records 143 in the ledger.
+            if control and runner.graceful_shutdown and code in (0, EXIT_TEMPORARY, EXIT_INTERRUPTED):
+                return 0
+            return code
     except LaneBusy:
         _emit({"status": "skipped", "reason": "lane_busy", "lane": args.lane,
                "dataset": config.dataset, "exit_code": 0})

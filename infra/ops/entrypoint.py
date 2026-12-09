@@ -1,7 +1,6 @@
 """Verify the persistent volume and run independent jobs from foreground Cron."""
 
 import argparse
-import fcntl
 import json
 import os
 import re
@@ -10,9 +9,11 @@ import signal
 import subprocess
 import sys
 import tempfile
-from contextlib import contextmanager
+from collections.abc import Callable
 from pathlib import Path
-from time import monotonic, sleep
+from time import monotonic
+
+from jobs.operations_shutdown import STOP_FILE_ENV, LaunchGateTimeout, launch_gate, stop_deadline, stop_worker_group
 
 DATA = Path("/nabi/data")
 MOUNTINFO = Path("/proc/self/mountinfo")
@@ -56,19 +57,27 @@ def cron_line(schedule: str, lane: str) -> str:
 
 
 class Stop:
-    def __init__(self) -> None:
+    def __init__(self, on_request: Callable[[float], None] | None = None) -> None:
         self.requested = False
+        self.requested_at: float | None = None
+        self.on_request = on_request
         for signum in (signal.SIGTERM, signal.SIGINT):
             signal.signal(signum, self.request)
 
     def request(self, signum, frame) -> None:
-        self.requested = True
+        if self.requested_at is None:
+            self.requested_at = monotonic()
+            self.requested = True
+            if self.on_request is not None:
+                self.on_request(self.requested_at)
 
 
-def wait_child(child: subprocess.Popen, *, seconds: float) -> int:
+def wait_child(child: subprocess.Popen, *, seconds: float, on_timeout: Callable[[], None] | None = None) -> int:
     try:
         return child.wait(timeout=max(0, seconds))
     except subprocess.TimeoutExpired:
+        if on_timeout is not None:
+            on_timeout()
         try:
             os.killpg(child.pid, signal.SIGKILL)
         except ProcessLookupError:
@@ -80,24 +89,10 @@ def wait_child(child: subprocess.Popen, *, seconds: float) -> int:
         return EXIT_TIMEOUT
 
 
-@contextmanager
-def launch_gate(marker: Path, until: float):
-    with marker.with_name("launch.lock").open("a") as lock:
-        while True:
-            try:
-                fcntl.flock(lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-                break
-            except BlockingIOError:
-                if monotonic() >= until:
-                    raise TimeoutError("Cron launch gate did not close")
-                sleep(0.025)
-        yield
-
-
 def run_once(lane: str) -> int:
     volume()
     stop = Stop()
-    control = os.environ.get("NABI_CRON_STOP_FILE")
+    control = os.environ.get(STOP_FILE_ENV)
     marker = Path(control) if control else None
 
     def halted() -> bool:
@@ -110,27 +105,39 @@ def run_once(lane: str) -> int:
     if marker is None:
         job = subprocess.Popen(command, start_new_session=True)
     else:
-        with launch_gate(marker, monotonic() + 1):
+        with launch_gate(marker):
             if halted():
                 return 0
             job = subprocess.Popen(command, start_new_session=True)
     while job.poll() is None and not halted():
         try:
-            return job.wait(timeout=0.25)
+            job.wait(timeout=0.25)
         except subprocess.TimeoutExpired:
             pass
-    if job.poll() is not None:
+    if not halted():
         return job.returncode
-    job.terminate()
-    code = wait_child(job, seconds=JOB_STOP_SECONDS)
-    if code not in (0, 143) and marker is not None:
-        marker.with_name("shutdown-incomplete").touch()
+    deadline = stop_deadline(marker) if marker is not None else None
+    # Managed runners observe the same deadline and signal their own worker
+    # groups. Sending a second signal here can interrupt a runner already exiting.
+    if deadline is None and job.poll() is None:
+        job.terminate()
+    code = wait_child(
+        job, seconds=deadline - monotonic() if deadline is not None else JOB_STOP_SECONDS,
+        on_timeout=(lambda: stop_worker_group(marker, job.pid)) if marker is not None else None,
+    )
+    if code != 0 and marker is not None:
+        marker.with_name("shutdown-timeout" if code == EXIT_TIMEOUT else "shutdown-failed").touch()
     return code
+
+
+def publish_stop(marker: Path, deadline: float, staging_name: str) -> None:
+    staged = marker.with_name(staging_name)
+    staged.write_text(str(deadline))
+    staged.replace(marker)
 
 
 def cron(lane: str) -> int:
     volume()
-    stop = Stop()
     with tempfile.TemporaryDirectory(prefix="nabi-cron-") as control:
         directory = Path(control)
         crontab = directory / "crontab"
@@ -138,9 +145,16 @@ def cron(lane: str) -> int:
         crontab.write_text(cron_line(schedule, lane))
         flags = [CRON, "-no-reap", "-json", "-debug", "-passthrough-logs"]
         marker = directory / "stop"
-        environment = {**os.environ, "TZ": "UTC", "NABI_CRON_STOP_FILE": str(marker)}
+
+        def announce_shutdown(started: float) -> None:
+            publish_stop(marker, started + JOB_STOP_SECONDS, "signal-deadline")
+
+        stop = Stop(announce_shutdown)
+        environment = {**os.environ, "TZ": "UTC", STOP_FILE_ENV: str(marker)}
         environment.pop("SENTRY_DSN", None)
         subprocess.run([*flags, "-test", str(crontab)], env=environment, check=True)
+        if stop.requested:
+            return 0
         service = subprocess.Popen([*flags, str(crontab)], env=environment, start_new_session=True)
         boot = None
         cleanup = []
@@ -157,12 +171,15 @@ def cron(lane: str) -> int:
                 except subprocess.TimeoutExpired:
                     pass
         finally:
-            deadline = monotonic() + CRON_STOP_SECONDS
+            started = stop.requested_at if stop.requested_at is not None else monotonic()
+            deadline = started + CRON_STOP_SECONDS
+            # Publish before waiting for an in-flight launch reservation to resolve.
+            if not marker.exists():
+                publish_stop(marker, started + JOB_STOP_SECONDS, "deadline")
             try:
-                with launch_gate(marker, monotonic() + 1):
-                    marker.touch()
-            except TimeoutError:
-                marker.touch()
+                with launch_gate(marker):
+                    pass
+            except LaunchGateTimeout:
                 cleanup.append(EXIT_TIMEOUT)
             if service.poll() is None:
                 service.terminate()
@@ -170,11 +187,14 @@ def cron(lane: str) -> int:
             if boot is not None:
                 cleanup.append(wait_child(boot, seconds=deadline - monotonic()))
             PID.unlink(missing_ok=True)
-        if EXIT_TIMEOUT in cleanup or marker.with_name("shutdown-incomplete").exists():
+        if EXIT_TIMEOUT in cleanup or marker.with_name("shutdown-timeout").exists():
             print(json.dumps({"event": "ops_cron_shutdown_incomplete", "lane": lane}), file=sys.stderr, flush=True)
             return EXIT_TIMEOUT
         if stop.requested:
-            return 0 if all(code in (0, 143) for code in cleanup) else 1
+            if any(cleanup) or marker.with_name("shutdown-failed").exists():
+                print(json.dumps({"event": "ops_cron_shutdown_failed", "lane": lane}), file=sys.stderr, flush=True)
+                return 1
+            return 0
         return service.returncode or 1
 
 

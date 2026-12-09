@@ -160,7 +160,8 @@ def test_last_interrupted_topic_input_attempt_reconciles_only_intact_output(silv
     clock = datetime(2026, 12, 10, tzinfo=UTC)
     attempts = 0
 
-    def finish(self, job):
+    def finish(self, job, started):
+        self._record(started, attempt=True)
         nonlocal attempts
         attempts += 1
         if attempts < 3:

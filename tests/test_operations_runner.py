@@ -77,6 +77,51 @@ def test_preflight_only_gates_a_new_attempt_and_does_not_consume_attempt(tmp_pat
         assert runner.execute(job)["status"] == "skipped"
 
 
+def test_shutdown_during_preflight_does_not_start_or_consume_an_attempt(tmp_path, monkeypatch):
+    stop = threading.Event()
+
+    def preflight():
+        stop.set()
+        return None
+
+    def no_child(*_args, **_kwargs):
+        pytest.fail("An attempt launched after shutdown during preflight")
+
+    monkeypatch.setattr(subprocess, "Popen", no_child)
+    job = Job("gold", "input", (sys.executable, "-B", "-c", "pass"), preflight=preflight)
+    with Runner(tmp_path, "process", "real", stop=stop) as runner:
+        outcome = runner.execute(job)
+        assert outcome["reason"] == "shutdown"
+        assert not list(runner.root.glob("gold/attempts/*"))
+        assert not list(runner.root.glob("gold/inputs/*"))
+
+
+@pytest.mark.parametrize("with_previous_attempt", [False, True])
+def test_shutdown_during_attempt_reservation_restores_previous_attempt(tmp_path, monkeypatch, with_previous_attempt):
+    stop = threading.Event()
+
+    def stop_at_reservation(record):
+        if record["status"] == "running":
+            stop.set()
+
+    def no_child(*_args, **_kwargs):
+        pytest.fail("A job launched after shutdown interrupted its attempt reservation")
+
+    job = Job("gold", "input", (sys.executable, "-B", "-c", "raise SystemExit(75)"), backoff_seconds=0)
+    if with_previous_attempt:
+        with Runner(tmp_path, "process", "real") as runner:
+            assert runner.execute(job)["attempt"] == 1
+
+    monkeypatch.setattr(subprocess, "Popen", no_child)
+    with Runner(tmp_path, "process", "real", stop=stop, emit=stop_at_reservation) as runner:
+        stored = runner.root / "gold"
+        before = {path: path.read_bytes() for folder in ("inputs", "attempts")
+                  for path in (stored / folder).glob("*.json")}
+        assert runner.execute(job)["reason"] == "shutdown"
+        assert {path: path.read_bytes() for folder in ("inputs", "attempts")
+                for path in (stored / folder).glob("*.json")} == before
+
+
 def test_preexisting_verified_output_neither_starts_child_nor_checks_spark(tmp_path):
     output = tmp_path / "child-launch"
     command = write_file(output, "Unexpected launch")
