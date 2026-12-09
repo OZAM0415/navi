@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { RouterLink, RouterView, useRoute, useRouter } from 'vue-router'
 import Icon from './components/Icon.vue'
 import { session } from './data.ts'
@@ -8,9 +8,12 @@ import { colors, generation, label, time } from './format.ts'
 const route = useRoute()
 const router = useRouter()
 const term = ref('')
+const isTopic = computed(() => route.meta.topic === true)
 const refreshMs = Math.max(1_000, Number(import.meta.env.VITE_REFRESH_MS) || 30_000)
 let timer: number | undefined
-onMounted(() => { void session.refresh(); timer = window.setInterval(() => void session.refresh(), refreshMs) })
+function refreshEvent() { if (!isTopic.value) void session.refresh() }
+onMounted(() => { refreshEvent(); timer = window.setInterval(refreshEvent, refreshMs) })
+watch(isTopic, refreshEvent)
 onUnmounted(() => window.clearInterval(timer))
 
 const links = [
@@ -20,8 +23,9 @@ const links = [
   { name: 'search', to: '/search', icon: 'search', text: '의미 검색' },
   { name: 'sources', to: '/sources', icon: 'sources', text: '데이터 출처' },
   { name: 'status', to: '/status', icon: 'status', text: '시스템 상태' },
+  { name: 'topics', to: '/topics', icon: 'dashboard', text: 'Topic 탐색' },
 ]
-const activeLink = (name: string) => route.name === name || name === 'events' && route.name === 'event'
+const activeLink = (name: string) => route.name === name || name === 'events' && route.name === 'event' || name === 'topics' && isTopic.value
 const active = session.active
 const stateText = computed(() => session.blockedDemo.value ? '실제 데이터 없음' : session.statusError.value
   ? '연결 지연' : session.status.value ? label(session.status.value.data_state) : '상태 확인 중')
@@ -52,11 +56,14 @@ function search() {
       </div>
     </aside>
     <header class="topbar">
-      <form class="global-search" role="search" aria-label="통합 의미 검색" @submit.prevent="search">
+      <div v-if="isTopic" class="topic-header">
+        <RouterLink to="/topics">Topic 탐색</RouterLink>
+      </div>
+      <form v-else class="global-search" role="search" aria-label="통합 의미 검색" @submit.prevent="search">
         <button type="submit" aria-label="검색 실행"><Icon name="search" :size="18" /></button>
         <input v-model="term" maxlength="2000" aria-label="사건 또는 문서 검색" placeholder="사건·문서 의미 검색" />
       </form>
-      <div class="header-meta">
+      <div v-if="!isTopic" class="header-meta">
         <div class="header-field"><small>분석 기준 · UTC</small><strong>{{ time(active?.analysis_as_of) }}</strong></div>
         <div class="header-field generation-field"><small>Serving 세대</small><strong class="mono" :title="active?.serving_generation">{{ generation(active?.serving_generation) }}</strong></div>
         <RouterLink class="header-state" to="/status" :class="session.statusError.value ? 'warning' : colors(session.status.value?.data_state)"><i class="dot" />{{ stateText }}</RouterLink>
@@ -64,9 +71,12 @@ function search() {
       </div>
     </header>
     <main id="main-content" class="content" tabindex="-1">
-      <div v-if="active?.dataset === 'mock'" class="demo-banner" role="status"><b>DEMO DATA</b><span>합성 사건 검증 세대입니다. 산업 거래 금액은 게시된 원본 자료의 값을 표시합니다.</span></div>
-      <div v-if="session.status.value?.data_state === 'previous'" class="generation-warning" role="status"><Icon name="warning" /> 새 세대를 기다리는 동안 이전 정상 데이터를 표시합니다.</div>
-      <RouterView />
+      <div v-if="!isTopic && active?.dataset === 'mock'" class="demo-banner" role="status"><b>DEMO DATA</b><span>합성 사건 검증 세대입니다. 산업 거래 금액은 게시된 원본 자료의 값을 표시합니다.</span></div>
+      <div v-if="!isTopic && session.status.value?.data_state === 'previous'" class="generation-warning" role="status"><Icon name="warning" /> 새 세대를 기다리는 동안 이전 정상 데이터를 표시합니다.</div>
+      <RouterView v-slot="{ Component }">
+        <component :is="Component" v-if="isTopic" :key="route.path" />
+        <component :is="Component" v-else />
+      </RouterView>
     </main>
   </div>
 </template>

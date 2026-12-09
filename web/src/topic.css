@@ -1,0 +1,39 @@
+.topic-header { display: flex; align-items: center; gap: 16px; font-weight: 700; }
+.topic-header a { color: var(--color-text); }
+.topic-header a.router-link-exact-active { color: var(--color-primary-hover); }
+.topic-session { position: relative; margin-bottom: 16px; }
+.topic-refresh { display: flex; justify-content: flex-end; margin-top: 8px; }
+.topic-metadata {
+  display: grid; grid-template-columns: 1.4fr 1fr 1fr .7fr 1fr 1fr; gap: 12px;
+  margin: 0; padding: 12px 16px; border: 1px solid var(--color-border);
+  background: var(--color-surface); border-radius: var(--radius-md);
+}
+.topic-metadata dt, .topic-record-ids dt { color: var(--color-text-secondary); font-size: 11px; }
+.topic-metadata dd { margin: 4px 0 0; font-size: 13px; font-weight: 650; overflow-wrap: anywhere; }
+.topic-filters { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px; margin-bottom: 14px; }
+.topic-filters label, .topic-search-field { display: grid; gap: 5px; min-width: 0; flex: 1 1 140px; }
+.topic-filters label, .topic-search-field > span { color: var(--color-text-secondary); font-size: 13px; }
+.topic-filters button { min-height: 36px; }
+.topic-table th[scope="row"] { max-width: 240px; }
+.topic-tabs { margin: 16px 0; display: flex; flex-wrap: wrap; width: fit-content; }
+.topic-tabs button { min-height: 38px; }
+.topic-timeline-table { margin: 14px 0; }
+.topic-timeline-table summary { cursor: pointer; }
+.topic-timeline-table .table-scroll { margin-top: 12px; }
+.topic-records { display: grid; gap: 8px; padding: 0; margin: 0 0 10px; list-style: none; }
+.topic-records li { padding: 13px; border: 1px solid var(--color-border); border-radius: var(--radius-md); overflow-wrap: anywhere; }
+.topic-record-title { display: flex; align-items: baseline; flex-wrap: wrap; gap: 8px; }
+.topic-record-title a { color: var(--color-primary-hover); }
+.topic-record-ids { display: flex; flex-wrap: wrap; gap: 5px 14px; margin: 8px 0 0; }
+.topic-record-ids div { display: flex; align-items: baseline; gap: 6px; min-width: 0; }
+.topic-record-ids dd { margin: 0; min-width: 0; color: var(--color-text-secondary); }
+
+@media (max-width: 768px) {
+  .topic-metadata { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .topic-table th[scope="row"] { max-width: 180px; }
+}
+@media (max-width: 435px) {
+  .topic-metadata { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .topic-filters label { flex-basis: 125px; }
+  .topic-tabs button { padding-inline: 8px; }
+}

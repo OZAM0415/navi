@@ -953,3 +953,9 @@ OpenAPI 헤더·교차 필드 명세와 동시 실패 시 503 세부 코드 개�
 `feat/topic-dashboard`의 기준은 A01 수용 기록 `c1e2935`다. [ADR 0011](adr/0011-topic-dashboard.md)과 [Topic 화면 계약](../contracts/ui/topic_dashboard_v1.md)에 승인된 화면·프록시·게시물 정책과 네 구현 단위를 기록했다. 합본 OpenAPI에서 Topic 생성 타입을 따로 관리한다. 개발·정적 서버는 같은 프록시로 Topic 요청의 경로, 메서드, 본문 한도와 오류를 처리한다. 화면 상태는 논리·물리 게시물을 고정하고 409, 권리 갱신, 늦은 요청 및 기능별 장애를 처리한다.
 
 저장 HTTP 예제 14개, 잘못된 응답 형태, v1·v2 기대 참조, 경합 및 409 1회 재시작을 기존 Node 회귀로 검증했다. `npm --prefix web run contracts` 후 Event 생성 타입은 기준 커밋과 동일하다. 커밋 메시지는 `feat(web): connect topic API and snapshot contracts`다. P0 상태는 유지한다.
+
+## A02b · Topic 목록 및 상세
+
+`/topics`는 트렌드 순과 정확한 출처·산업 코드 필터를 사용한다. `/topics/:topicId`는 Topic 개요, UTC 창, 소속 문서와 사건 연결을 읽는다. 관측 문서와 분석 문서, 미평가와 기능 불가, 문서 제목과 URL의 null을 구분한다. 기록된 Event Catalog와 ID를 확인한 연결만 보여 주며, 이동 후 실제 Event 상세 응답에서도 같은 두 키를 대조한다. 기존 Event 홈과 독립 탐색을 유지한다.
+
+시각화는 기존 ECharts와 공통 목록·상태 컴포넌트를 재사용한다. 시계열 표와 차트에서 0을 유지한다. 표시 계약의 Node 회귀, Vue 타입 검사 및 Vite 번들 빌드로 확인했다. 메시지는 `feat(web): add topic list and detail views`다. [화면 계약](../contracts/ui/topic_dashboard_v1.md)

@@ -1,0 +1,40 @@
+<script setup lang="ts">
+import type { TopicMetadata } from '../topic-display.ts'
+import { topicFeature } from '../topic-display.ts'
+import { generation, time } from '../format.ts'
+import Badge from './Badge.vue'
+import DataState from './DataState.vue'
+import Icon from './Icon.vue'
+
+defineProps<{ core: TopicMetadata | null; loading: boolean; error: string | null; changed: boolean }>()
+defineEmits<{ refresh: [] }>()
+</script>
+
+<template>
+  <div class="topic-session">
+    <div v-if="changed" class="generation-warning" data-testid="topic-snapshot-changed" role="status">
+      <Icon name="warning" /> 게시물이 변경되었습니다. 첫 조회부터 다시 시작합니다.
+    </div>
+    <div v-if="core" class="demo-banner" data-testid="topic-demo-banner" role="status">
+      <b>DEMO DATA</b><span>합성 Topic 게시물과 Mock 검색을 표시합니다.</span>
+    </div>
+    <div v-if="core?.stale" class="generation-warning" data-testid="topic-stale" role="status">
+      <Icon name="warning" /> 같은 Topic Gold 세대의 이전 정상 게시물을 표시합니다.
+    </div>
+    <dl v-if="core" class="topic-metadata" data-testid="topic-metadata">
+      <div><dt>분석 기준 · UTC</dt><dd>{{ time(core.analysis_as_of) }}</dd></div>
+      <div><dt>논리 세대</dt><dd :title="core.serving_generation" class="mono">{{ generation(core.serving_generation) }}</dd></div>
+      <div><dt>물리 게시물</dt><dd :title="core.serving_publication ?? undefined" class="mono">{{ core.serving_publication ? core.serving_publication.slice(-10) : 'v1' }}</dd></div>
+      <div><dt>데이터셋</dt><dd>{{ core.dataset }}</dd></div>
+      <div v-for="(caption, key) in { industry: '산업', search: '검색' }" :key="key"><dt>{{ caption }}</dt><dd>
+        <Badge :value="topicFeature(core.features[key]).text" :tone="topicFeature(core.features[key]).tone" />
+      </dd></div>
+    </dl>
+    <div v-if="error !== 'demo_disabled'" class="topic-refresh">
+      <button type="button" class="button quiet" :disabled="loading" @click="$emit('refresh')">
+        <Icon name="refresh" :size="15" /> Topic 갱신
+      </button>
+    </div>
+    <DataState v-if="loading || error" :loading="loading" :error="error" @retry="$emit('refresh')" />
+  </div>
+</template>

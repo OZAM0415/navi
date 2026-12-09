@@ -50,5 +50,11 @@ export const messages: Record<string, string> = {
   search_index_not_ready: '현재 세대의 검색 인덱스가 아직 준비되지 않았습니다.',
   search_busy: '검색 요청이 많습니다. 잠시 후 다시 시도해 주세요.',
   invalid_search_query: '검색 문장이 모델의 처리 범위를 넘었습니다. 더 짧은 문장으로 입력해 주세요.',
+  topic_serving_not_ready: '현재 사용할 수 있는 Topic 게시물이 없습니다.',
+  topic_not_found: '현재 게시물에서 해당 Topic을 찾을 수 없습니다.',
+  topic_snapshot_changed: '게시물이 계속 변경되고 있습니다. 수동으로 다시 확인해 주세요.',
+  topic_event_snapshot_changed: '연결에 기록된 정확한 사건 세대를 확인할 수 없습니다.',
+  invalid_time_range: '시작일은 종료일보다 앞서야 합니다.',
+  search_body_too_large: '검색 요청 크기 한도를 넘었습니다.',
   invalid_request: '입력 범위와 필터 값을 확인해 주세요.',
 }

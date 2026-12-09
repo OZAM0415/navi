@@ -2,6 +2,7 @@ import { createApp } from 'vue'
 import { createRouter, createWebHistory } from 'vue-router'
 import App from './App.vue'
 import './style.css'
+import './topic.css'
 
 const router = createRouter({
   history: createWebHistory(),
@@ -14,6 +15,8 @@ const router = createRouter({
     { path: '/search', name: 'search', component: () => import('./pages/Search.vue') },
     { path: '/sources', name: 'sources', component: () => import('./pages/Status.vue'), props: { sourcesPage: true } },
     { path: '/status', name: 'status', component: () => import('./pages/Status.vue') },
+    { path: '/topics', name: 'topics', component: () => import('./pages/Topics.vue'), meta: { topic: true } },
+    { path: '/topics/:topicId', name: 'topic-detail', component: () => import('./pages/TopicDetail.vue'), meta: { topic: true } },
     { path: '/:pathMatch(.*)*', name: 'not-found', component: () => import('./pages/NotFound.vue') },
   ],
 })
