@@ -8,6 +8,7 @@ import pytest
 from ai.consumer import DeliveryError, EmbeddingClient
 from ai.contract import vector_norm
 from ai.model import mock_encode
+from ai.service import EmbeddingService
 from ai.tests.http_peer import TOKEN, peer
 from analysis.events import digest
 from analysis.search_query import SemanticUnavailable
@@ -156,6 +157,62 @@ def test_embedding_failure_has_one_attempt_and_leaves_topic_reads_available(tmp_
         assert search(base) == (503, {"error": {"code": "embedding_unavailable"}})
         assert len(calls) == (0 if fault in {"unauthorized", "unconfigured"} else 1)
         assert request(base, TOPICS)[0] == request(base, f"{TOPICS}/topic-a/industries")[0] == 200
+
+
+@pytest.mark.parametrize(("coordinates", "eligible"), [
+    pytest.param((0.99999001,), False, id="below_float32_tolerance"),
+    pytest.param((0.99999004,), True, id="inside_lower_float32_tolerance"),
+    pytest.param((1.00000544, 0.003), True, id="inside_upper_float32_tolerance"),
+    pytest.param((1.00000996,), False, id="above_float32_tolerance"),
+])
+def test_topic_embedding_is_validated_after_float32_conversion(tmp_path, searchable, monkeypatch,
+                                                              coordinates, eligible):
+    stage(tmp_path)
+    vector = list(coordinates) + [0.0] * (SPACE.dimension - len(coordinates))
+    embed = EmbeddingService.embed
+    boundary_attempts = iter([vector] * (1 if eligible else 4))
+
+    async def embed_with_boundary(service, body):
+        response = await embed(service, body)
+        replacement = next(boundary_attempts, None)
+        if replacement is not None:
+            response["results"][0]["vector"] = replacement
+        return response
+
+    monkeypatch.setattr(EmbeddingService, "embed", embed_with_boundary)
+    with peer() as (origin, calls), running(application(tmp_path, searchable.repository, origin)) as base:
+        if eligible:
+            code, boundary = search(base, top_k=3)
+            assert code == 200
+            view = searchable.repository.open_active()
+            expected = view.search(SPACE, "documents", vector, 3)["matches"]
+            assert [(hit["rank"], hit["document"]["doc_id"], hit["cosine_similarity"])
+                    for hit in boundary["data"]["matches"]] == [
+                        (hit["rank"], hit["reference"]["doc_id"], hit["score"]) for hit in expected
+                    ]
+            assert len(calls) == 1
+        else:
+            # A leaked slot on each failure would exhaust all slots before the next success.
+            for _ in range(4):
+                assert search(base) == (503, {"error": {"code": "embedding_unavailable"}})
+            assert len(calls) == 4
+        assert request(base, TOPICS)[0] == request(base, "/api/v1/events")[0] == 200
+        assert search(base, top_k=1)[0] == 200
+        assert request(base, EVENT_SEARCH, json_body={"query": QUERY})[0] == 200
+
+
+def test_search_preserves_unexpected_error_after_valid_embedding(tmp_path, searchable, monkeypatch):
+    original = topic_serving.TopicServingView.search_part
+
+    def unexpected(*_args, **_kwargs):
+        raise ValueError("Synthetic internal error after query embedding")
+
+    monkeypatch.setattr(topic_serving.TopicServingView, "search_part", unexpected)
+    with peer() as (origin, calls), running(application(tmp_path, searchable.repository, origin)) as base:
+        assert search(base) == (500, {"error": {"code": "internal_error"}})
+        assert len(calls) == 1
+        monkeypatch.setattr(topic_serving.TopicServingView, "search_part", original)
+        assert search(base)[0] == request(base, TOPICS)[0] == 200
 
 
 @pytest.mark.parametrize("failure", ["search", "common"])

@@ -897,3 +897,13 @@ Mock AI와 합성 FAISS로 신규 19개와 기존 Event HTTP 18개가 통과했�
 | 수용 범위 | 승인된 A01 합성 수용 기준을 충족했다. 운영 AMD64, 실제 데이터와 AI, 완전 무캐시 이미지, 대규모 보관과 장시간 동시 부하는 미검증이다. 기존 P0 판정을 유지한다. |
 
 로컬 커밋 메시지는 `test(api): verify topic HTTP integration`이다. A02와 `main` 통합은 각각 별도 승인 범위다. [재현 및 A02 전달](TOPIC_API.md)
+
+## A01 · 임베딩 float32 검증 오류 변환
+
+`feat/topic-api` 기준은 `29038c4`다. 최종 검토에서 발견한 D04 P2를 수정했다. S01은 기존 F01 float32 검사에서 발생한 벡터 검증 실패를 `InvalidTopicSearchVector`로 전달한다. Topic HTTP는 이 예외만 `503 embedding_unavailable`로 변환하기 전에 고정 뷰의 공통 입력을 최종 검증한다. 기존 AI 응답 검증과 Event HTTP 경로, 절대 오차 `1e-5`, 정상 F01 점수·순위는 유지했다. 예상 밖 내부 예외, 인덱스 장애, 공통 입력 불가의 분류도 유지했다. [Topic 계약](../contracts/api/topic_v1.md#텍스트-의미-검색)
+
+- 수정 전에는 float32 상·하한 밖 응답 두 개가 `500 internal_error`를 재현했다. 수정 후에는 모두 `503 embedding_unavailable`을 반환했다. 경계 안 두 벡터의 순위·점수는 동일했고, 유효한 임베딩 이후 주입한 내부 예외는 500이었다. 반복 오류 후 Topic·Event 검색과 일반 조회도 성공했다. [HTTP 회귀](../api/tests/test_topic_search_http.py)
+- 집중 회귀 108개(A01 77개·Event HTTP 18개·S01 복구 13개), 전체 Python 485개(Collector·Spark·S01 305개, Backend·분석 155개, AI 25개), Vue 9개가 통과했다. 실패와 skip은 0개다. 기존 PySpark UDF·OpenTelemetry 경고 각 1개를 확인했다.
+- Mac·Linux ARM64 기존 합성 게시물에서 Topic·Event 루프백을 통과했다. 각 환경에서 오차 범위 안팎 네 벡터 및 차원·자료형·norm 위반 세 벡터를 Mock AI로 검증했다. Linux는 UID/GID 10001 읽기 전용 Backend에서 PySpark 없이 실행했다. Mac의 정상 HTTP 예제 14개와 합본 OpenAPI가 기존 파일과 일치했다. [재현](TOPIC_API.md#임베딩-float32-경계-검증)
+
+로컬 커밋 메시지는 `fix(api): align embedding validation with float32 search contract`다. 기존 최종 검토 기록과 P0 판정을 보존했다. 비차단 과제와 최종 수용 판정은 별도다.

@@ -27,6 +27,10 @@ REASONS = {"ready": None, "not_ready": "not_published", "corrupt": "artifact_ver
            "stale_parent": "parent_generation_mismatch", "unavailable": "eligibility_unverified"}
 
 
+class InvalidTopicSearchVector(ValueError):
+    """The query vector fails F01 validation before index access."""
+
+
 @dataclass
 class LoadedGeneration:
     folder: Path
@@ -425,7 +429,10 @@ class TopicServingView:
                 or (target == "topics" and (sources is not None or topic_id is not None))
                 or space != self.embedding_space):
             raise ValueError("Invalid Topic Serving search request")
-        unit_float32(vector)
+        try:
+            unit_float32(vector)
+        except ValueError as error:
+            raise InvalidTopicSearchVector(str(error)) from error
 
         def materialize(features):
             source = features["search"][1]

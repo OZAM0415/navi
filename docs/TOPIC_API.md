@@ -66,3 +66,14 @@ FAISS 적재·증거의 첫 검증은 별도의 S01 뷰에서 Mac 4.259 ms, Linu
 - [합본 OpenAPI](../contracts/api/openapi.topic.v1.json)와 [루프백 HTTP 예제](../contracts/api/topic_examples/http.json)를 소비 계약으로 사용한다. 기존 Vue의 Event 스냅샷은 별도로 유지한다.
 
 기존 P0 판정을 유지한다. 승인된 실제 데이터와 실제 AI, 운영 AMD64, 대규모 보관과 장시간 동시 부하, 완전 무캐시 이미지 재빌드는 A01 합성 실행의 검증 범위 밖이다.
+
+## 임베딩 float32 경계 검증
+
+기존 합성 `peer()`의 임베딩 응답 벡터만 대체하고 실제 클라이언트 검증·S01·HTTP 경로를 실행한다. 첫 성분이 `1.00000996`인 벡터의 float32 norm은 `1.0000100135803223`이다. 첫 성분이 `0.99999001`인 벡터의 float32 norm은 `0.9999899864196777`이다. 나머지 성분은 0이다. 두 값은 AI 응답 검사에서 허용되지만 F01 float32의 절대 오차 `1e-5`를 넘는다. 기준 `29038c4`의 500은 수정판에서 `503 embedding_unavailable`로 바뀐다. 경계 안의 정상 벡터는 기존 F01 순위·점수를 유지한다.
+
+```bash
+: "${nabi_runtime:?기존 런타임의 .data 절대 경로를 지정하세요}"
+PYTHONPATH="$PWD:$nabi_runtime/spark-dev/.venv/lib/python3.12/site-packages"   "$nabi_runtime/backend-dev/.venv/bin/python" -B -m pytest -q -p no:cacheprovider   api/tests/test_topic_search_http.py   -k 'float32_conversion or unexpected_error_after_valid_embedding'
+```
+
+네 번의 연속 검증 실패 뒤에도 일반 조회와 다음 정상 검색이 성공한다. 정상 임베딩 이후 인위적으로 발생시킨 내부 예외는 `500 internal_error`다. 정상 응답 루프백과 경계 검증을 Mac·Linux ARM64에서 실행했다. [검색 구현](../api/topic_search_service.py) · [HTTP 회귀](../api/tests/test_topic_search_http.py)

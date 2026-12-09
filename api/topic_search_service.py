@@ -10,6 +10,7 @@ from api.topic_schemas import (
     TopicSearchResult, TopicSearchTopicHit, TopicSearchTopics,
 )
 from api.topic_service import FEATURE_ERRORS, TopicRequest
+from api.topic_serving import InvalidTopicSearchVector
 
 
 def semantic_search(
@@ -33,10 +34,14 @@ def semantic_search(
         context.finish({})
         raise HTTPException(503, "embedding_unavailable") from None
 
-    part = view.search_part(
-        space, request.target, vector, request.top_k,
-        sources=frozenset(request.sources) if request.sources else None, topic_id=request.topic_id,
-    )
+    try:
+        part = view.search_part(
+            space, request.target, vector, request.top_k,
+            sources=frozenset(request.sources) if request.sources else None, topic_id=request.topic_id,
+        )
+    except InvalidTopicSearchVector:
+        context.finish({})
+        raise HTTPException(503, "embedding_unavailable") from None
     checked = context.finish({"search": part})
     checked.require_feature("search")
     result = checked.parts["search"]
