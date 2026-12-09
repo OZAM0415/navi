@@ -1,0 +1,302 @@
+"""Exercise forward collection and local-only reconciliation with synthetic responses."""
+
+import json
+import sys
+from datetime import UTC, datetime, timedelta
+from hashlib import sha256
+from types import SimpleNamespace
+
+import pytest
+
+from analysis.events import digest
+from analysis.source_rights import RightsStore
+from collectors.nabi_collector.storage import CollectionStorage
+from jobs import operations_collection as collection
+from jobs.operations_runner import Runner
+
+
+@pytest.fixture
+def forward(tmp_path, monkeypatch):
+    class Clock(datetime):
+        current = datetime.now(UTC).replace(minute=0, second=0, microsecond=0)
+
+        @classmethod
+        def now(cls, zone):
+            return cls.current.astimezone(zone)
+
+    clock = Clock
+    now = clock.current
+    slot = now.strftime("%Y%m%d-%H%M")
+    store = RightsStore(tmp_path / "rights.json")
+    policy = {
+        "dataset": "real", "source": "policy-news", "policy_id": "fixture", "evidence_ref": "synthetic:policy",
+        "effective_from": (now - timedelta(days=1)).isoformat(), "expires_at": None,
+        "permissions": {"collect": list(collection.METADATA), "persist_metadata": list(collection.METADATA)},
+    }
+
+    def grant(**changes):
+        store.replace({"schema_version": 1, "policies": [{**policy, **changes}]})
+
+    grant()
+    approval = tmp_path / "approval.json"
+    approval.write_text(json.dumps({
+        "schema_version": 1, "source": "policy-news", "forward_only": True,
+        "evidence_ref": "synthetic:approval", "provider_conditions_ref": "synthetic:provider",
+        "effective_from": (now - timedelta(days=1)).isoformat(),
+        "expires_at": (now + timedelta(days=1)).isoformat(), "daily_calls": 2,
+        "other_account_calls_reserved": 0, "quota_timezone": "UTC",
+    }))
+    config = SimpleNamespace(collection_approval=approval, rights=store.path, collections=tmp_path / "data",
+                             state_root=tmp_path / "state")
+    receipt = config.state_root / "collection-receipts" / f"{slot}.json"
+    storage = CollectionStorage(config.collections, "policy-news", f"policy-news-forward-{slot}")
+    calls = []
+    case = SimpleNamespace(clock=clock, grant=grant, storage=storage, receipt=receipt, calls=calls, license_code="1",
+                           state_root=config.state_root,
+                           source_empty=False)
+
+    def receive(_, day, audit, opener):
+        calls.append(day)
+        items = "" if case.source_empty else (
+            "<NewsItem><NewsItemId>fixture</NewsItemId><Title>Synthetic title</Title>"
+            "<OriginalUrl>https://www.korea.kr/article</OriginalUrl>"
+            f"<ApproveDate>{day.isoformat()}</ApproveDate><KoglType>{case.license_code}</KoglType></NewsItem>"
+        )
+        body = (
+            "<response><header><resultCode>00</resultCode></header><body>"
+            f"<totalCount>{int(bool(items))}</totalCount>{items}</body></response>"
+        ).encode()
+        audit.http_status = 200
+        audit.response_sha256 = sha256(body).hexdigest()
+        return body
+
+    def invoke(runner, job, started):
+        runner._record(started, attempt=True)
+        with monkeypatch.context() as transport:
+            transport.setattr(sys, "argv", ["jobs.operations_collection", *job.command[4:]])
+            transport.setattr(collection, "_download", receive)
+            try:
+                collection.main()
+            except SystemExit as result:
+                return result.code, "child_exit", None
+        return 0, "child_exit", None
+
+    def run():
+        with Runner(config.state_root, "collect", "real", clock=lambda: clock.current, emit=lambda _: None) as runner:
+            code = collection.collect(config, runner)
+            return code, json.loads((runner.root / "collect/latest.json").read_bytes())
+
+    case.run = run
+    monkeypatch.setenv("NABI_POLICY_NEWS_END_POINT", "https://example.invalid")
+    monkeypatch.setenv("NABI_POLICY_NEWS_SERVICE_KEY", "synthetic-token")
+    monkeypatch.setattr(collection, "datetime", clock)
+    monkeypatch.setattr(Runner, "_invoke", invoke)
+    return case
+
+
+def interrupt_completion(monkeypatch):
+    def fail(*args, **kwargs):
+        raise OSError("synthetic interruption before Collector completion")
+
+    monkeypatch.setattr(CollectionStorage, "write_completion", fail)
+
+
+def test_collection_recovers_completion_after_expiry_and_repeated_interruption(forward, monkeypatch):
+    publish_records = CollectionStorage.publish_records
+    expires = forward.clock.current + timedelta(seconds=1)
+    forward.grant(expires_at=expires.isoformat())
+
+    def publish_then_expire(*args, **kwargs):
+        result = publish_records(*args, **kwargs)
+        forward.clock.current = expires
+        return result
+
+    with monkeypatch.context() as faults:
+        faults.setattr(CollectionStorage, "publish_records", publish_then_expire)
+        code, row = forward.run()
+    assert code == 1 and row["status"] == "failed"
+    assert forward.storage.read_completion() is None
+    assert forward.storage.recover_completion() is not None
+    bronze = next(forward.storage.bronze_dir.glob("*/*.jsonl"))
+    original = bronze.read_bytes()
+    code, row = forward.run()
+    assert code == 78 and row["reason"] == "collection_rights_unavailable"
+    assert forward.storage.read_completion() is None
+
+    forward.grant()
+    with monkeypatch.context() as faults:
+        interrupt_completion(faults)
+        for _ in range(2):
+            code, row = forward.run()
+            assert code == 78 and row["status"] == "blocked" and row["reason"] == "collection_completion_unavailable"
+            assert forward.storage.read_completion() is None
+    code, row = forward.run()
+    assert code == 0 and row["reason"] == "recovered_artifact" and row["attempt"] == 1
+    assert forward.storage.read_completion().record_count == 1
+    assert forward.run()[1]["reason"] == "verified_completion"
+    assert len(forward.calls) == 1 and bronze.read_bytes() == original
+
+
+@pytest.mark.parametrize("corruption, reason", [
+    ("slot", "collection_evidence_invalid"),
+    ("collection_id", "collection_evidence_invalid"),
+    ("request", "collection_evidence_invalid"),
+    ("attempt", "collection_evidence_invalid"),
+    ("response", "collection_response_unverified"),
+    ("response_digest", "collection_response_unverified"),
+    ("response_count", "collection_response_unverified"),
+    ("legacy", "collection_bronze_unverified"),
+    ("bronze_bytes", "collection_bronze_unverified"),
+    ("replaced_with_new_digest", "collection_bronze_unverified"),
+    ("replaced_with_equal_count", "collection_bronze_unverified"),
+])
+def test_collection_blocks_recovery_without_exact_request_response_and_bronze_evidence(
+    forward, monkeypatch, corruption, reason,
+):
+    with monkeypatch.context() as faults:
+        interrupt_completion(faults)
+        assert forward.run()[0] == 1
+    evidence = json.loads(forward.receipt.read_bytes())
+    bronze = next(forward.storage.bronze_dir.glob("*/*.jsonl"))
+    if corruption == "slot":
+        evidence["slot"] = "20001201-1530"
+    elif corruption == "collection_id":
+        evidence["collection_id"] = "policy-news-forward-20001201-1530"
+    elif corruption == "request":
+        evidence.pop("approval_id")
+    elif corruption == "attempt":
+        evidence["attempt_id"] = "f" * 32
+    elif corruption == "response":
+        evidence["response_sha256"] = None
+    elif corruption == "response_digest":
+        evidence["response_sha256"] = "f" * 64
+    elif corruption == "response_count":
+        evidence["declared_count"] = 2
+    elif corruption == "legacy":
+        evidence.pop("bronze_sha256", None)
+    elif corruption == "bronze_bytes":
+        bronze.write_bytes(bronze.read_bytes() + b"\n")
+    else:
+        bronze.write_bytes(bronze.read_bytes().replace(b"Synthetic title", b"Altered content"))
+        if corruption == "replaced_with_new_digest":
+            evidence["bronze_sha256"] = sha256(bronze.read_bytes()).hexdigest()
+    forward.receipt.write_text(json.dumps(evidence))
+
+    code, row = forward.run()
+    assert code == 78 and row["status"] == "blocked" and row["reason"] == reason
+    assert forward.storage.read_completion() is None
+    assert len(forward.calls) == 1
+
+
+def test_collection_recovers_after_marker_rename_without_rewriting_it(forward, monkeypatch):
+    write_completion = CollectionStorage.write_completion
+
+    def write_then_interrupt(*args, **kwargs):
+        write_completion(*args, **kwargs)
+        raise OSError("synthetic interruption after Collector completion rename")
+
+    with monkeypatch.context() as faults:
+        faults.setattr(CollectionStorage, "write_completion", write_then_interrupt)
+        assert forward.run()[0] == 1
+    assert forward.storage.read_completion().record_count == 1
+    marker = forward.storage.completion_path.read_bytes()
+    interrupt_completion(monkeypatch)
+    code, row = forward.run()
+    assert code == 0 and row["reason"] == "recovered_artifact"
+    assert forward.storage.completion_path.read_bytes() == marker
+    assert len(forward.calls) == 1
+
+
+def test_collection_pauses_on_corrupted_canonical_completion_without_rewriting_it(forward):
+    assert forward.run()[0] == 0
+    marker = forward.storage.completion_path
+    marker.write_bytes(b"{")
+    code, row = forward.run()
+    assert code == 78 and row["reason"] == "collection_completion_unverified"
+    assert marker.read_bytes() == b"{" and len(forward.calls) == 1
+
+
+def test_collection_recovers_previous_slot_before_sending_new_slot(forward, monkeypatch):
+    with monkeypatch.context() as faults:
+        interrupt_completion(faults)
+        assert forward.run()[0] == 1
+    assert forward.storage.read_completion() is None
+    forward.clock.current += timedelta(minutes=30)
+    assert forward.run()[0] == 0
+    assert forward.storage.read_completion().record_count == 1
+    assert len(forward.calls) == 2
+
+
+def test_collection_pauses_when_durable_attempt_and_input_reservation_disagree(forward, monkeypatch):
+    with monkeypatch.context() as faults:
+        interrupt_completion(faults)
+        assert forward.run()[0] == 1
+    reservation, = forward.state_root.glob("v1/real/collect/collect/inputs/*.json")
+    record = json.loads(reservation.read_bytes())
+    reservation.write_text(json.dumps({**record, "attempt_id": "f" * 32}))
+    code, row = forward.run()
+    assert code == 78 and row["reason"] == "collection_reservation_unverified"
+    assert forward.storage.read_completion() is None
+    assert len(forward.calls) == 1
+
+
+@pytest.mark.parametrize("local_state", ["response", "reservation"])
+def test_collection_does_not_reserve_new_attempt_when_slot_has_state_without_attempt_history(forward, local_state):
+    job = forward.state_root / "v1" / "real" / "collect" / "collect"
+    input_ref = digest(["policy-news", forward.receipt.stem])
+    existing = forward.receipt if local_state == "response" else job / "inputs" / f"{input_ref}.json"
+    existing.parent.mkdir(parents=True)
+    existing.write_text("{}")
+
+    code, row = forward.run()
+    assert code == 78 and row["reason"] == "collection_reservation_unverified"
+    assert not list((job / "attempts").glob("*.json"))
+    assert existing.read_text() == "{}" and not forward.calls
+
+
+def test_collection_checks_current_rights_at_completion_rename_during_recovery(forward, monkeypatch):
+    with monkeypatch.context() as faults:
+        interrupt_completion(faults)
+        assert forward.run()[0] == 1
+    expires = forward.clock.current + timedelta(seconds=1)
+    forward.grant(expires_at=expires.isoformat())
+    sync = collection.fsync_directory
+
+    def expire_during_verification(path):
+        sync(path)
+        if path == forward.storage.bronze_dir:
+            forward.clock.current = expires
+
+    with monkeypatch.context() as faults:
+        faults.setattr(collection, "fsync_directory", expire_during_verification)
+        code, row = forward.run()
+        assert code == 78 and row["reason"] == "collection_recovery_rights_unavailable"
+    assert forward.storage.read_completion() is None
+    forward.grant()
+    assert forward.run()[0] == 0
+    assert forward.storage.read_completion().record_count == 1
+    assert len(forward.calls) == 1
+
+
+@pytest.mark.parametrize("state", ["published", "source_empty", "filtered_empty"])
+def test_collection_reuses_only_verified_receipt_for_its_own_slot(forward, state):
+    forward.source_empty = state == "source_empty"
+    if state == "filtered_empty":
+        forward.license_code = "4"
+
+    code, row = forward.run()
+    assert code == 0 and row["receipt"] == {"status": state, "documents": int(state == "published")}
+    assert forward.run()[1]["reason"] == "verified_completion"
+    assert len(forward.calls) == 1
+    evidence = json.loads(forward.receipt.read_bytes())
+    if state == "published":
+        assert forward.storage.read_completion().record_count == 1
+        bronze = next(forward.storage.bronze_dir.glob("*/*.jsonl"))
+        assert evidence["bronze_sha256"] == sha256(bronze.read_bytes()).hexdigest()
+        evidence.pop("bronze_sha256")
+    else:
+        assert forward.storage.read_completion() is None
+        evidence["returned_count"] = 2
+    forward.receipt.write_text(json.dumps(evidence))
+    assert forward.run()[0] == 78
+    assert len(forward.calls) == 1

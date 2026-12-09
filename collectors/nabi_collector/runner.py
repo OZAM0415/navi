@@ -10,7 +10,7 @@ from .collection_runs import CollectionJournal, Window
 from .models import BronzeRecord, SourceRecord
 from .policy_news import IncompleteResponse, ResponseAudit
 from .sources import Collector
-from .storage import CollectionStorage, Completion, bronze_line
+from .storage import CollectionStorage, Completion, StorageConflict, bronze_line
 
 
 @dataclass(frozen=True)
@@ -24,24 +24,29 @@ def run_collection(
     receive: Callable[[ResponseAudit], Iterable[SourceRecord]] | None = None,
     completeness_ref: str | None = None,
     publication_guard: Callable[[], AbstractContextManager[Callable[[], None]]] | None = None,
+    prepare_publication: Callable[[Completion, str], None] | None = None,
 ) -> CollectionResult:
     storage = CollectionStorage(data_dir, collector.source, collection_id)
     if completeness_ref is not None and (not isinstance(completeness_ref, str) or not completeness_ref.strip()):
         raise ValueError("Expected a completeness evidence reference")
     if window is None and (receive is not None or completeness_ref is not None):
         raise ValueError("Expected a synthetic coverage window")
-    if window is not None and publication_guard is not None:
+    if window is not None and (publication_guard is not None or prepare_publication is not None):
         raise ValueError("Source rights guards apply to direct collection publications")
     journal = CollectionJournal(data_dir, storage, window) if window else None
     with storage.lock_source():
         completed = storage.read_completion()
         if completed is not None:
+            if prepare_publication is not None:
+                raise StorageConflict("Existing publication requires receipt reconciliation")
             if journal:
                 journal.reconcile(completed)
             return CollectionResult("already_completed", completed)
 
         recovered = storage.recover_completion()
         if recovered is not None:
+            if prepare_publication is not None:
+                raise StorageConflict("Existing Bronze requires receipt reconciliation")
             if journal:
                 journal.reconcile(recovered)
             with publication_guard() if publication_guard is not None else nullcontext() as check_commit:
@@ -61,7 +66,9 @@ def run_collection(
         )
         # Keep the source writer lock while a rights guard serializes both renames.
         with publication_guard() if publication_guard is not None else nullcontext() as check_commit:
-            completion = storage.publish_records(collected_at.date(), records, check_before_commit=check_commit)
+            completion = storage.publish_records(
+                collected_at.date(), records, check_before_commit=check_commit, prepare_publication=prepare_publication,
+            )
             storage.write_completion(completion, check_before_commit=check_commit)
         return CollectionResult("published", completion)
 

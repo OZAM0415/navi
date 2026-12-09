@@ -5,6 +5,7 @@ from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass
 from datetime import date
+from hashlib import sha256
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 from typing import TextIO
@@ -146,15 +147,23 @@ class CollectionStorage:
     def publish_records(
         self, ingest_date: date, records: Iterable[BronzeRecord], *,
         check_before_commit: Callable[[], None] | None = None,
+        prepare_publication: Callable[[Completion, str], None] | None = None,
     ) -> Completion:
         count = 0
+        content = sha256()
         with _publish_text(self.staging_dir, self.bronze_path(ingest_date), check_before_commit=check_before_commit) as stream:
             for record in records:
-                stream.write(bronze_line(record))
+                line = bronze_line(record)
+                stream.write(line)
+                if prepare_publication is not None:
+                    content.update(line.encode("utf-8"))
                 count += 1
             if count == 0:
                 raise ValueError("collection did not yield any records")
-        return Completion(ingest_date, count)
+            completion = Completion(ingest_date, count)
+            if prepare_publication is not None:
+                prepare_publication(completion, content.hexdigest())
+        return completion
 
     def write_completion(
         self, completion: Completion, *, check_before_commit: Callable[[], None] | None = None,

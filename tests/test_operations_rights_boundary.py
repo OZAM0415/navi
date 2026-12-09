@@ -2,6 +2,7 @@
 
 import json
 from datetime import UTC, datetime, timedelta
+from hashlib import sha256
 
 import pytest
 
@@ -41,13 +42,16 @@ def test_collection_blocks_persistence_revoked_after_response_evidence(tmp_path,
     monkeypatch.setattr(collection, "atomic_json", publish_evidence)
 
     def receive(_, day, audit):
-        return (
+        body = (
             "<response><header><resultCode>00</resultCode></header><body><totalCount>1</totalCount>"
             "<NewsItem><NewsItemId>fixture</NewsItemId><Title>Synthetic title</Title>"
             "<OriginalUrl>https://www.korea.kr/article</OriginalUrl>"
             f"<ApproveDate>{day.isoformat()}</ApproveDate><KoglType>1</KoglType>"
             "</NewsItem></body></response>"
         ).encode()
+        audit.http_status = 200
+        audit.response_sha256 = sha256(body).hexdigest()
+        return body
 
     target = tmp_path / "collection"
     try:
