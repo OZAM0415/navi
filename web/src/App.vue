@@ -9,6 +9,10 @@ const route = useRoute()
 const router = useRouter()
 const term = ref('')
 const isTopic = computed(() => route.meta.topic === true)
+const searchTopic = computed(() => {
+  const topic = route.query.topic
+  return typeof topic === 'string' ? topic.trim() : ''
+})
 const refreshMs = Math.max(1_000, Number(import.meta.env.VITE_REFRESH_MS) || 30_000)
 let timer: number | undefined
 function refreshEvent() { if (!isTopic.value) void session.refresh() }
@@ -75,7 +79,8 @@ function search() {
       <div v-if="!isTopic && active?.dataset === 'mock'" class="demo-banner" role="status"><b>DEMO DATA</b><span>합성 사건 검증 세대입니다. 산업 거래 금액은 게시된 원본 자료의 값을 표시합니다.</span></div>
       <div v-if="!isTopic && session.status.value?.data_state === 'previous'" class="generation-warning" role="status"><Icon name="warning" /> 새 세대를 기다리는 동안 이전 정상 데이터를 표시합니다.</div>
       <RouterView v-slot="{ Component }">
-        <component :is="Component" v-if="isTopic" :key="route.path" />
+        <component :is="Component" v-if="route.name === 'topic-search'" :key="searchTopic" :initial-topic="searchTopic" />
+        <component :is="Component" v-else-if="isTopic" :key="route.path" />
         <component :is="Component" v-else />
       </RouterView>
     </main>

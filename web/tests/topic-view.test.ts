@@ -55,6 +55,30 @@ test('superseded requests lose both results and errors even when the loader igno
   assert.equal(view.changed.value, false)
 })
 
+test('an obsolete conflict cannot restart the view or finish the newer loading state', async () => {
+  const obsolete = Promise.withResolvers<typeof a>()
+  const current = deferred<typeof a>()
+  let anchors = 0
+  let resets = 0
+  const view = createTopicView(() => { anchors++; return Promise.resolve(a) }, () => { resets++ })
+  await view.refresh()
+  const previous = view.run(() => obsolete.promise)
+  const pending = view.run(() => current.promise)
+
+  obsolete.reject(new ApiError('topic_snapshot_changed', 409))
+  await previous
+  assert.equal(view.partLoading.value, true)
+  assert.equal(view.partError.value, null)
+  assert.equal(view.changed.value, false)
+  assert.equal(anchors, 1)
+  assert.equal(resets, 0)
+
+  current.resolve({ ...a, data: 'current' })
+  await pending
+  assert.equal(view.partLoading.value, false)
+  assert.equal(view.part.value?.data, 'current')
+})
+
 test('rights refresh empties the previous slice, even when the reference is unchanged', async () => {
   const refreshed = deferred<typeof a>()
   let loads = 0

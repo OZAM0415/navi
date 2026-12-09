@@ -4,7 +4,12 @@ import { resolve } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 
 const [base = 'http://127.0.0.1:18093', folder = '.data/topic-browser', mode = 'http'] = process.argv.slice(2)
-assert.ok(['http', 'http-only', 'controlled', 'no-demo'].includes(mode), `Unknown mode ${mode}`)
+const regression = /^p2-0[12]$/.test(mode)
+  ? await import(`./topic-browser-${mode}.mjs`).catch(error => {
+    if (error.code === 'ERR_MODULE_NOT_FOUND') throw new Error(`Unavailable mode ${mode}`, { cause: error })
+    throw error
+  }) : null
+assert.ok(regression || ['http', 'http-only', 'controlled', 'no-demo'].includes(mode), `Unknown mode ${mode}`)
 const origin = localOrigin(base)
 const debug = localOrigin(process.env.NABI_CHROME_DEBUG_URL || 'http://127.0.0.1:9225')
 const upstream = process.env.NABI_TOPIC_BACKEND_ORIGIN && localOrigin(process.env.NABI_TOPIC_BACKEND_ORIGIN)
@@ -726,7 +731,15 @@ try {
   for (const domain of ['Page', 'Runtime', 'Network']) await send(`${domain}.enable`)
   await send('Page.setLifecycleEventsEnabled', { enabled: true })
   await send('Page.addScriptToEvaluateOnNewDocument', { source: 'performance.setResourceTimingBufferSize(4000)' })
-  if (mode === 'http') await httpBrowser()
+  if (regression) {
+    const first = await json(origin, `${api}?limit=1&sort=trend`)
+    assert.equal(first.dataset, 'mock')
+    const topic = first.data.items[0]?.topic_id
+    assert.ok(topic, 'The synthetic browser fixture must contain a Topic')
+    await viewport(1440, 1000)
+    await regression.run({ origin, fixture: { first, topic }, send, evaluate, navigate, check, pass, element, exists, contains,
+      button, click, choose, key, submit, json, refParts, apiRequests, screenshot })
+  } else if (mode === 'http') await httpBrowser()
   else if (mode === 'controlled') await controlledBrowser()
   else await blockedDemo()
   assert.deepEqual(exceptions, [], 'Unhandled browser exceptions')

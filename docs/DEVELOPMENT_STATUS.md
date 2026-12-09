@@ -975,3 +975,9 @@ OpenAPI 헤더·교차 필드 명세와 동시 실패 시 503 세부 코드 개�
 Mac ARM64 Vite·정적 서버에서 실제 합성 HTTP와 제어 브라우저를 따로 검증했다. 기존 Event 브라우저 검증, Topic의 1440·768·390px 화면, 기본 DEMO 차단을 확인했다. Linux ARM64는 기존 이미지의 Node·Backend를 재사용했다. UID/GID 10001 읽기 전용 및 PySpark 없는 런타임에서 정적 프록시의 7개 Topic 경로와 기존 Event를 검증했다. [실행·환경·스크린샷](TOPIC_DASHBOARD.md)
 
 Mac 실제 합성 실행에서 요청 수·응답 크기·왕복·응답 후 DOM 비용을 기록했다. 실제 데이터와 AI, 운영 AMD64, 완전 무캐시 이미지, Linux 브라우저 및 대규모·장시간 부하는 미검증이다. 이번 기록은 합성 수용 후보이며 통합 완료 판정은 별도다. 메시지는 `test(web): verify topic dashboard integration`이다.
+
+## A02 P2-01 · 검색 범위 전환
+
+`feat/topic-dashboard`의 기준 `8918b59`에서 일반 검색으로 이동한 뒤에도 이전 Topic 검색 필터와 지연된 결과가 남았다. 정규화한 `topic` 쿼리를 검색 화면의 키와 초기 Topic 필터에 사용한다. 키가 바뀌면 이전 뷰를 해제하고 요청을 취소한다. 새 범위는 목적지의 게시물 참조로 기준 GET을 실행하고 검색 제출을 기다린다. 같은 범위의 URL 변경은 화면 상태를 유지한다.
+
+기존 합성 HTTP 200 응답을 탭에서 보류한 회귀는 수정 전 실패했다. 수정 후 같은 브라우저 문서에서 일반 범위로 전환하면 이전 결과를 버리고 다음 POST에서 Topic 필터를 생략했다. 별도의 제어 응답 회귀로 일반→Topic A, Topic A→B, 늦은 실패와 완료, 409 복구를 확인했다. 취소 뒤 늦은 409가 현재 로딩 상태를 바꾸지 않는 Node 회귀를 추가했다. 메시지는 `fix(web): invalidate search state on topic scope changes`다. [실행](TOPIC_DASHBOARD.md#a02-p2-01-검색-범위-회귀)

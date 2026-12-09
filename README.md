@@ -52,7 +52,7 @@
 
 ![Topic 상세의 산업 관계 전체 화면과 공식 거래 근거](docs/images/topic-industries-fullscreen.png)
 
-Topic 화면은 합성 A01 프로필이 설정된 로컬 DEMO 빌드에서 사용할 수 있습니다. [실행·검증과 추가 화면](docs/TOPIC_DASHBOARD.md)
+Topic 화면은 합성 A01 프로필이 설정된 로컬 DEMO 빌드에서 사용할 수 있습니다. 개별 Topic의 문서 검색과 일반 검색을 오가면 새 범위에 맞춰 입력과 결과가 초기화됩니다. [실행·검증과 추가 화면](docs/TOPIC_DASHBOARD.md)
 
 </details>
 

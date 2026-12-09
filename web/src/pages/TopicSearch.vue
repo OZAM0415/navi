@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import { RouterLink, useRoute } from 'vue-router'
+import { RouterLink } from 'vue-router'
 import { topicCall } from '../topic-api.ts'
 import { requireTopicDemo } from '../topic-display.ts'
 import { linkedTopicReference, topicNavigation, useTopicView } from '../topic-view.ts'
@@ -10,11 +10,11 @@ import Panel from '../components/Panel.vue'
 import TopicDocuments from '../components/TopicDocuments.vue'
 import TopicMetadata from '../components/TopicMetadata.vue'
 
-const incomingTopic = useRoute().query.topic
+const props = defineProps<{ initialTopic: string }>()
 const query = ref('')
 const target = ref<'documents' | 'topics'>('documents')
 const sources = ref('')
-const topicId = ref(typeof incomingTopic === 'string' ? incomingTopic : '')
+const topicId = ref(props.initialTopic)
 const topK = ref(10)
 const localError = ref(false)
 const submitted = ref(false)

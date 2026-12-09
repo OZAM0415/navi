@@ -105,3 +105,15 @@ API 왕복은 Resource Timing의 요청 시작부터 수신 완료까지다. 표
 - [무방향 매핑과 공식 거래 전체 화면 · 1440×1000](images/topic-industries-fullscreen.png)
 - [산업 탐색 · 390×844](images/topic-industries-mobile.png)
 - [문서 검색의 순위와 리비전 · 390×844](images/topic-search-mobile.png)
+
+## A02 P2-01 검색 범위 회귀
+
+Topic 상세에서 해당 Topic의 문서 검색으로 이동한 뒤, 같은 탭에서 일반 검색을 열면 필터·결과·오류와 이전 뷰의 요청이 정리된다. 정규화한 쿼리의 Topic ID로 화면 상태를 구분한다. 새 화면은 목적지의 기대 참조로 기준 GET을 실행하며 검색 POST는 사용자 제출로 시작한다.
+
+합성 프로필과 Chrome을 시작한 뒤 기존 스크립트의 독립 모드로 실행한다.
+
+```bash
+node web/scripts/topic-browser-smoke.mjs http://127.0.0.1:18735 "$NABI_A02_RESULTS/p2-01" p2-01
+```
+
+실제 Mock AI 검색의 HTTP 200 본문을 브라우저에서 보류한 사례에서 기준 `8918b59`는 일반 검색 이동 후 Topic 필터와 취소되지 않은 요청을 남겼다. 수정 후 같은 문서의 범위 변경으로 이전 요청이 취소됐고, 본문을 전달해도 결과는 표시되지 않았다. 새 일반 검색의 POST에는 `topic_id`가 없었다. 탭에서 응답을 제어하는 별도 사례에서는 일반→Topic A와 Topic A→B 이동, 이전 요청의 오류와 완료, 409 이후 새 기준 GET과 POST 자동 재제출 방지를 확인한다.
