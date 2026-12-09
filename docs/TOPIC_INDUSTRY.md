@@ -58,4 +58,6 @@ Standalone은 기존 Linux ARM64 Spark 이미지로 Master·Worker·Driver를 �
 
 ## 후속 소비 계약
 
-F01은 고정 G01과 Topic Input/Catalog의 벡터를 사용한다. 산업 필터가 필요한 경우에만 정확한 I01 세대의 `topic_industries`를 연결한다. S01은 `dataset`, `topic_id`, `topic_gold_generation`, 산업 `generation_id` 및 두 Manifest의 권리·계보가 일치할 때 같은 제공 세대로 묶는다. I01의 내부 문서 식별 참조에는 별도의 Evidence 표시 판정이 필요하다. 국내 실제 Topic의 매핑 품질, AMD64, 운영 자동화 및 Topic 검색·Serving·API·UI는 각각 후속 검증과 개발 항목이다.
+F01은 고정 G01과 Topic Input/Catalog의 벡터를 사용한다. 산업 필터가 필요한 경우에만 정확한 I01 세대의 `topic_industries`를 연결한다. S01은 `dataset`, `topic_id`, `topic_gold_generation`, 산업 `generation_id` 및 두 Manifest의 권리·계보가 일치할 때 같은 제공 세대로 묶는다. I01의 내부 문서 식별 참조에는 별도의 Evidence 표시 판정이 필요하다. Topic 검색·Serving·API·UI의 합성 통합을 완료했다. 국내 실제 Topic의 매핑 품질, AMD64와 운영 자동화는 후속 검증이다.
+
+D01은 검증된 2020년 거래표와 1·2홉 로직을 재사용한다. 기존 `synthetic_fixture`에서 사용한 프로파일과 실제 상품코드 33개 프로파일의 생성 근거를 분리한다. 실제 입력은 공식 명칭·정의·대표 상품의 이용 범위를 확인한 뒤 정책뉴스와 동일한 BGE-M3 공간에서 생성한다. 후속 연장표는 원천·기준년·분류·시트·단위를 검증한 별도 입력으로 다룬다. [산업 프로파일과 연장표 검토](D01_SOURCE_READINESS.md#한국은행-2020년-실측표와-산업-프로파일)

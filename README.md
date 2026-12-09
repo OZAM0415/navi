@@ -278,9 +278,9 @@ Complete-link는 미할당 Pending을 대상으로 신규 Topic을 찾습니다.
 | FAISS IndexFlatIP · Topic | 고정 Catalog의 적격 Centroid, 질의 벡터 → 관련 Topic ID와 상위 K 점수 | 전체 Topic의 대표 방향을 비교합니다. 1,024차원 단위 벡터의 내적을 정확 검색의 기준으로 사용합니다. |
 | FAISS IndexFlatIP · 문서 | 고정 Topic Input의 적격 최신 리비전과 질의 벡터 → 문서·리비전별 상위 K 점수 | 미할당 문서도 검색합니다. 출처·Topic 소속 필터를 순위 계산 전에 적용하고 다대다 소속은 별도 연결로 관리합니다. 기존 Event·문서 검색도 독립 경로에서 같은 정확 검색을 사용합니다. |
 | S01 Topic Serving | 고정 G01과 적격 I01·F01 → 검증된 JSONL 읽기 모델과 기능별 상태 | 같은 G01의 결과만 연결합니다. 산업·검색 각각의 검증에 실패해도 적격 코어는 조회할 수 있습니다. |
-| FastAPI · Vue | Event Serving과 활성 합성 Topic Serving → API 응답 | Event MVP 화면을 제공합니다. A01은 Topic 조회 API를 제공하며 Topic 화면은 A02 범위입니다. |
+| FastAPI · Vue | Event Serving과 활성 합성 Topic Serving → API 응답 | 기존 Event 기본 화면과 A01 Topic API·A02 합성 Topic 화면을 제공합니다. |
 
-**구현과 검증 범위.** Topic Input·Catalog, G01 Topic Gold, I01 Topic Industry Gold, F01 Topic 검색과 S01 Topic Serving까지 합성 종단간 검증을 완료했습니다. I01은 실측 한국은행 거래표와 합성 Topic·산업 프로파일을 사용합니다. A01 합성 Topic HTTP 조회·검색은 Mac과 Linux ARM64 루프백을 통과했습니다. 직전 후보 `29038c4`의 수용은 임베딩 응답 경계의 오류 계약 위반으로 보류했습니다. 갱신 후보 `4cbb2c7`은 수정 후 A01 합성 수용 기준을 충족했습니다. Vue 전환은 A02 범위입니다. [최종 판정](docs/DEVELOPMENT_STATUS.md#a01-최종-수용-판정) 실제 산업 매핑·검색 품질과 AMD64 운영 수용은 별도입니다.
+**구현과 검증 범위.** Topic Input·Catalog, G01 Topic Gold, I01 Topic Industry Gold, F01 Topic 검색과 S01 Topic Serving까지 합성 종단간 검증을 완료했습니다. I01은 실측 한국은행 거래표와 합성 Topic·산업 프로파일을 사용합니다. A01 합성 Topic HTTP 조회·검색은 Mac과 Linux ARM64 루프백을 통과했습니다. 직전 후보 `29038c4`의 수용은 임베딩 응답 경계의 오류 계약 위반으로 보류했습니다. 갱신 후보 `4cbb2c7`은 수정 후 A01 합성 수용 기준을 충족했습니다. A02는 기존 Event 기본 홈과 병행하는 합성 Topic 목록·상세·검색 화면으로 통합됐습니다. 실제 산업 매핑·검색 품질과 AMD64 운영 수용은 별도입니다. [A01 최종 판정](docs/DEVELOPMENT_STATUS.md#a01-최종-수용-판정) · [A02 최종 판정](docs/DEVELOPMENT_STATUS.md#a02-최종-독립-수용-판정)
 
 **세대 의존성.** I01은 Catalog·Topic Input·Silver 스냅샷·Coverage·권리가 고정된 G01과 버전·해시가 일치하는 산업 입력을 사용합니다. PIT 재현과 나중에 확보한 입력을 쓰는 Backfill은 게시 경로가 분리되며, 조회 시 현재 권리를 확인합니다. F01은 같은 G01의 최신 리비전과 Catalog Centroid를 고정하고 검색 이용 권리를 확인합니다. 고정 입력과 Parquet·JSONL의 완전성을 검증한 스냅샷으로 재구축할 수 있고, 정확한 보관 조회와 활성 fallback을 별도로 제공합니다. [F01 검색 계약](contracts/search/topic_faiss_v1.md) · [F01 재현과 성능](docs/TOPIC_SEARCH.md#성능-측정) · [S01 계약](contracts/serving/topic_v1.md) · [S01 재현과 성능](docs/TOPIC_SERVING.md#실측)
 
@@ -327,9 +327,9 @@ Complete-link는 미할당 Pending을 대상으로 신규 Topic을 찾습니다.
 |---|---|---|
 | 문화체육관광부 정책브리핑 정책뉴스 | REST API로 수집한 승인 표본 11건과 과거 조회의 고유 메타데이터 125건을 보관합니다. 조회 범위와 응답 건수를 확인하는 동안 추가 호출을 중단한 상태입니다. | 확인한 공공누리 제1유형 메타데이터 범위와 출처 표기를 적용합니다. 원문 저장·재배포 확대와 실제 임베딩·분류·검색은 이용 범위 확인이 필요합니다. `ApproveDate`의 의미와 시간대, 수집 완전성에 대한 확인이 필요합니다. 현재 실제 임베딩은 이용 범위 확인 대기(`blocked_source_rights`), 과거 분석은 기준선 부족(`insufficient_baseline`)으로 표시합니다. |
 | 한국은행 산업연관표 (KOSIS) | 전국 2020년 실측 생산자가격 통합대분류 XLSX의 33×33 거래 블록을 사용합니다. | 출처와 기준연도, 거래 수치·의미를 보존합니다. 2020년 구조로 현재의 인과 효과를 추정하는 기능은 범위 밖입니다. |
-| 확대 후보 | 공식 통계·공개 뉴스 소스와 2024년 연장 산업연관표를 검토할 계획입니다. | 출처마다 수집·저장·표시·재배포·임베딩 범위를 검토한 뒤 도입합니다. |
+| 후속 연도 | 한국은행 2021~2024년 연장표의 공식 공표를 확인했습니다. | 연도별 원본 구조·분류·단위를 별도 검증한 뒤 채택을 검토합니다. 실제 데이터 전환 준비의 뉴스 원천은 정책뉴스로 한정합니다. |
 
-[출처 등록부](docs/SOURCE_REGISTRY.md) · [제공기관 문의 항목](docs/POLICY_NEWS_INQUIRY.md)
+계정의 일일 호출 제한은 1,000회입니다. 과거 조사는 프로젝트 승인 34회 중 20회 사용·14회 잔여 상태입니다. 실제 화면 활성화는 D02 품질 평가 이후 별도 승인합니다. [D01 전환 준비](docs/D01_SOURCE_READINESS.md) · [출처 등록부](docs/SOURCE_REGISTRY.md) · [제공기관 문의 최종본](docs/POLICY_NEWS_INQUIRY.md)
 
 ## 저장소 구조
 
