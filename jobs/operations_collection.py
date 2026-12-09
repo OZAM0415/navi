@@ -5,7 +5,8 @@ import json
 import os
 import re
 import sys
-from contextlib import contextmanager
+from collections.abc import Callable, Iterator
+from contextlib import ExitStack, contextmanager
 from dataclasses import asdict
 from datetime import UTC, date, datetime
 from functools import partial
@@ -24,7 +25,7 @@ from collectors.nabi_collector.policy_news_history import SnapshotCollector, ins
 from collectors.nabi_collector.runner import run_collection
 from collectors.nabi_collector.storage import CollectionStorage, Completion
 from jobs.operations_pipeline import EXPECTED, read
-from jobs.operations_runner import Job
+from jobs.operations_runner import BeforeCommit, Job
 
 SOURCE = "policy-news"
 METADATA = ("source_record_id", "title", "canonical_url", "publisher", "license_code", "approve_date_raw", "ministry_code")
@@ -162,57 +163,76 @@ def checked_completion(storage: CollectionStorage) -> Completion | None:
         raise CollectionUnverified("collection_completion_unavailable") from None
 
 
+def _verify_receipt(storage: CollectionStorage, evidence: dict, check: Callable[[], None]) -> dict:
+    try:
+        bronze = storage.recover_completion()
+    except (OSError, ValueError, TypeError):
+        raise CollectionUnverified("collection_bronze_unverified") from None
+    completion = checked_completion(storage)
+    if evidence["status"] in EMPTY_STATUSES:
+        if bronze is not None or completion is not None:
+            raise CollectionUnverified("collection_bronze_unverified")
+        return {"status": evidence["status"], "documents": 0}
+
+    if (bronze is None or not is_checksum(evidence.get("bronze_sha256"))
+            or bronze.ingest_date.isoformat() != evidence.get("ingest_date")
+            or bronze.record_count != evidence["eligible_count"]
+            or evidence.get("bronze_ref") != bronze_ref(evidence)):
+        raise CollectionUnverified("collection_bronze_unverified")
+    path = storage.bronze_path(bronze.ingest_date)
+    if path.is_symlink() or checksum(path) != evidence["bronze_sha256"]:
+        raise CollectionUnverified("collection_bronze_unverified")
+    fsync_directory(path.parent)
+    fsync_directory(storage.bronze_dir)
+
+    if completion is not None and completion != bronze:
+        raise CollectionUnverified("collection_completion_unverified")
+    try:
+        if completion is None:
+            storage.write_completion(bronze, check_before_commit=check)
+        fsync_directory(storage.completion_path.parent)
+        fsync_directory(storage.completion_path.parent.parent)
+    except CollectionRightsUnavailable:
+        raise
+    except OSError:
+        raise CollectionUnverified("collection_completion_unavailable") from None
+    if checked_completion(storage) != bronze:
+        raise CollectionUnverified("collection_completion_unverified")
+    return {"status": "published", "documents": bronze.record_count}
+
+
+@contextmanager
 def collection_receipt(
     storage: CollectionStorage, evidence_path: Path, slot: str, store: RightsStore, reservation: Path,
     *, expected_attempt: str | None = None,
-) -> tuple[dict | None, str | None]:
-    try:
-        with storage.lock_source(), rights_guard(store) as check:
+) -> Iterator[tuple[dict | None, BeforeCommit | None, str | None]]:
+    with ExitStack() as locks:
+        try:
+            locks.enter_context(storage.lock_source())
+            check = locks.enter_context(rights_guard(store))
             reserved = checked_reservation(reservation, digest([SOURCE, slot]))
             if expected_attempt is not None and reserved["attempt_id"] != expected_attempt:
                 raise CollectionUnverified("collection_reservation_unverified")
             evidence = collection_evidence(evidence_path, slot, storage.collection_id, reserved)
-            try:
-                bronze = storage.recover_completion()
-            except (OSError, ValueError, TypeError):
-                raise CollectionUnverified("collection_bronze_unverified") from None
-            completion = checked_completion(storage)
-            if evidence["status"] in EMPTY_STATUSES:
-                if bronze is not None or completion is not None:
-                    raise CollectionUnverified("collection_bronze_unverified")
-                return {"status": evidence["status"], "documents": 0}, None
+            receipt = _verify_receipt(storage, evidence, check)
+            check()
+        except CollectionUnverified as error:
+            reason = str(error)
+        except CollectionRightsUnavailable:
+            reason = "collection_recovery_rights_unavailable"
+        except EXPECTED:
+            reason = "collection_recovery_unavailable"
+        else:
+            def check_before_commit() -> str | None:
+                try:
+                    check()
+                except CollectionRightsUnavailable:
+                    return "collection_recovery_rights_unavailable"
+                return None
 
-            if (bronze is None or not is_checksum(evidence.get("bronze_sha256"))
-                    or bronze.ingest_date.isoformat() != evidence.get("ingest_date")
-                    or bronze.record_count != evidence["eligible_count"]
-                    or evidence.get("bronze_ref") != bronze_ref(evidence)):
-                raise CollectionUnverified("collection_bronze_unverified")
-            path = storage.bronze_path(bronze.ingest_date)
-            if path.is_symlink() or checksum(path) != evidence["bronze_sha256"]:
-                raise CollectionUnverified("collection_bronze_unverified")
-            fsync_directory(path.parent)
-            fsync_directory(storage.bronze_dir)
-
-            if completion is not None and completion != bronze:
-                raise CollectionUnverified("collection_completion_unverified")
-            try:
-                if completion is None:
-                    storage.write_completion(bronze, check_before_commit=check)
-                fsync_directory(storage.completion_path.parent)
-                fsync_directory(storage.completion_path.parent.parent)
-            except CollectionRightsUnavailable:
-                raise
-            except OSError:
-                raise CollectionUnverified("collection_completion_unavailable") from None
-            if checked_completion(storage) != bronze:
-                raise CollectionUnverified("collection_completion_unverified")
-            return {"status": "published", "documents": bronze.record_count}, None
-    except CollectionUnverified as error:
-        return None, str(error)
-    except CollectionRightsUnavailable:
-        return None, "collection_recovery_rights_unavailable"
-    except EXPECTED:
-        return None, "collection_recovery_unavailable"
+            yield receipt, check_before_commit, None
+            return
+    yield None, None, reason
 
 
 def collect(config, runner):
@@ -250,11 +270,11 @@ def collect(config, runner):
         if matching:
             previous_store = CollectionStorage(config.collections, SOURCE, f"policy-news-forward-{matching.stem}")
             reservation = job_dir / "inputs" / f"{entry['input_ref']}.json"
-            receipt, reason = collection_receipt(previous_store, matching, matching.stem, store, reservation,
-                                                 expected_attempt=entry["attempt_id"])
-            if receipt is not None:
-                continue
-            return runner.blocked("collect", ref, reason)["exit_code"]
+            with collection_receipt(previous_store, matching, matching.stem, store, reservation,
+                                    expected_attempt=entry["attempt_id"]) as (receipt, _, reason):
+                if receipt is not None:
+                    continue
+                return runner.blocked("collect", ref, reason)["exit_code"]
         return runner.blocked("collect", ref, "previous_collection_unresolved")["exit_code"]
     attempted = any(row["input_ref"] == ref for row in attempts)
     reservation = job_dir / "inputs" / f"{ref}.json"
@@ -272,12 +292,14 @@ def collect(config, runner):
                str(reservation))
     verification_reason = None
 
-    def verify(_):
+    @contextmanager
+    def verify_locked(_):
         nonlocal verification_reason
-        receipt, verification_reason = collection_receipt(storage, evidence_path, slot, store, reservation)
-        return receipt
+        with collection_receipt(storage, evidence_path, slot, store, reservation) as (receipt, check, reason):
+            verification_reason = reason
+            yield receipt, check
 
-    execution = runner.execute(Job("collect", ref, command, verify=verify, timeout=60, attempts=1,
+    execution = runner.execute(Job("collect", ref, command, verify_locked=verify_locked, timeout=60, attempts=1,
                                    replay_interrupted=False))
     if verification_reason is not None:
         return runner.blocked("collect", ref, verification_reason)["exit_code"]

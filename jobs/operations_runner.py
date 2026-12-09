@@ -13,13 +13,13 @@ import subprocess
 import threading
 import time
 from collections.abc import Callable
-from contextlib import nullcontext
+from contextlib import AbstractContextManager, ExitStack, nullcontext
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from uuid import uuid4
 
-from analysis.event_catalog import atomic_json
+from analysis.event_catalog import atomic_json, stage_json
 from analysis.search_contract import HASH, fsync_directory
 from analysis.source_rights import unique_fields
 from jobs.operations_shutdown import STOP_FILE_ENV, LaunchGateTimeout, launch_gate, stop_deadline, worker_group_file
@@ -44,6 +44,10 @@ class LaneBusy(RuntimeError):
     """An automatic or manual invocation still holds this lane."""
 
 
+BeforeCommit = Callable[[], str | None]
+Verification = tuple[dict | None, BeforeCommit | None]
+
+
 @dataclass(frozen=True)
 class Job:
     name: str
@@ -57,6 +61,13 @@ class Job:
     replay_interrupted: bool = True
     preflight: Callable[[], str | None] | None = None
     probe_existing: bool = False
+    verify_locked: Callable[[dict | None], AbstractContextManager[Verification]] | None = None
+
+
+def _verify(job: Job, value: dict | None) -> AbstractContextManager[Verification]:
+    if job.verify_locked is not None:
+        return job.verify_locked(value)
+    return nullcontext((job.verify(value) if job.verify is not None else None, None))
 
 
 def _json(path: Path) -> dict | None:
@@ -69,17 +80,21 @@ def _json(path: Path) -> dict | None:
     return value
 
 
-def _synced_json(path: Path, value: dict) -> None:
-    # Sync newly created directory entries as well as the final replacement.
-    missing = []
+def _parent_syncs(path: Path) -> list[Path]:
+    directories = [path.parent]
     directory = path.parent
     while not directory.exists():
-        missing.append(directory)
         directory = directory.parent
+        directories.append(directory)
+    return directories
+
+
+def _synced_json(path: Path, value: dict) -> None:
+    # Sync newly created directory entries as well as the final replacement.
+    directories = _parent_syncs(path)
     atomic_json(path, value)
-    fsync_directory(path.parent)
-    for directory in missing:
-        fsync_directory(directory.parent)
+    for directory in directories:
+        fsync_directory(directory)
 
 
 def _emit(record: dict) -> None:
@@ -194,15 +209,36 @@ class Runner:
             "run_id": hashlib.sha256(material.encode()).hexdigest(),
         }
 
-    def _record(self, record: dict, *, attempt: bool = False) -> dict:
+    def _record(self, record: dict, *, attempt: bool = False, check_before_commit: BeforeCommit | None = None) -> dict:
         job = self.root / record["job"]
+        paths = []
         if attempt:
             if record["attempt_id"] is not None:
-                _synced_json(job / "attempts" / (record["attempt_id"] + ".json"), record)
-            _synced_json(job / "inputs" / (record["input_ref"] + ".json"), record)
+                paths.append(job / "attempts" / (record["attempt_id"] + ".json"))
+            paths.append(job / "inputs" / (record["input_ref"] + ".json"))
         if record["status"] == "succeeded":
-            _synced_json(job / "last-success.json", record)
-        _synced_json(job / "latest.json", record)
+            paths.append(job / "last-success.json")
+        paths.append(job / "latest.json")
+        if check_before_commit is None:
+            for path in paths:
+                _synced_json(path, record)
+        else:
+            with ExitStack() as staging:
+                prepared = []
+                for path in paths:
+                    directories = _parent_syncs(path)
+                    staged = staging.enter_context(stage_json(path, record))
+                    prepared.append((staged, path, directories))
+                reason = check_before_commit()
+                if reason is None:
+                    # The first rename commits the guarded result. Remaining files
+                    # mirror it under the same locks after all staging IO.
+                    for staged, path, directories in prepared:
+                        os.replace(staged, path)
+                        for directory in directories:
+                            fsync_directory(directory)
+            if reason is not None:
+                return self.blocked(record["job"], record["input_ref"], reason)
         self.emit(record)
         return record
 
@@ -340,25 +376,28 @@ class Runner:
         count = previous.get("attempt", 0)
         before = previous.get("status")
         now = self.clock()
-        if before is None and job.probe_existing and job.verify and (adopted := job.verify(None)) is not None:
-            return self._record({
-                **identity, "attempt": 0, "attempt_id": None, "status": "succeeded", "exit_code": 0,
-                "reason": "verified_existing_artifact", "started_at": None, "finished_at": now.isoformat(),
-                "retryable": False, "next_attempt_at": None, "receipt": adopted, "metrics": _metrics(adopted),
-            }, attempt=True)
+        verifies = job.verify is not None or job.verify_locked is not None
+        if before is None and job.probe_existing and verifies:
+            with _verify(job, None) as (adopted, check):
+                if adopted is not None:
+                    return self._record({
+                        **identity, "attempt": 0, "attempt_id": None, "status": "succeeded", "exit_code": 0,
+                        "reason": "verified_existing_artifact", "started_at": None, "finished_at": now.isoformat(),
+                        "retryable": False, "next_attempt_at": None, "receipt": adopted, "metrics": _metrics(adopted),
+                    }, attempt=True, check_before_commit=check)
         if before in {"succeeded", "running", "interrupted", "failed"}:
-            receipt = job.verify(previous.get("receipt")) if job.verify else None
-            if before == "succeeded" and (job.verify is None or receipt is not None):
-                return self._record({
-                    **previous, "status": "skipped", "reason": "verified_completion", "exit_code": 0,
-                    "receipt": receipt, "metrics": _metrics(previous.get("metrics"), receipt),
-                })
-            if before in {"running", "interrupted", "failed"} and receipt is not None:
-                return self._record({
-                    **previous, "status": "succeeded", "reason": "recovered_artifact", "exit_code": 0,
-                    "finished_at": now.isoformat(), "receipt": receipt,
-                    "retryable": False, "next_attempt_at": None, "metrics": _metrics(receipt),
-                }, attempt=True)
+            with _verify(job, previous.get("receipt")) as (receipt, check):
+                if before == "succeeded" and (not verifies or receipt is not None):
+                    return self._record({
+                        **previous, "status": "skipped", "reason": "verified_completion", "exit_code": 0,
+                        "receipt": receipt, "metrics": _metrics(previous.get("metrics"), receipt),
+                    }, check_before_commit=check)
+                if before in {"running", "interrupted", "failed"} and receipt is not None:
+                    return self._record({
+                        **previous, "status": "succeeded", "reason": "recovered_artifact", "exit_code": 0,
+                        "finished_at": now.isoformat(), "receipt": receipt,
+                        "retryable": False, "next_attempt_at": None, "metrics": _metrics(receipt),
+                    }, attempt=True, check_before_commit=check)
         if before in {"running", "interrupted"} and not job.replay_interrupted:
             return self._record({
                 **previous, "status": "blocked", "reason": "ambiguous_attempt",
@@ -397,20 +436,21 @@ class Runner:
             self.graceful_shutdown = True
         elif reason == "shutdown_timeout" or (reason == "shutdown_child_exit" and self.shutdown_failure is None):
             self.shutdown_failure = code
-        receipt = job.verify(returned) if code == 0 and job.verify else None
-        if code == 0 and job.verify and receipt is None:
-            code, reason = EXIT_TEMPORARY, "output_unverified"
-        finish = self.clock()
-        interrupted = reason in {"signal", "shutdown_timeout"}
-        transient = interrupted or reason == "timeout" or code in job.retry_codes or code < 0
-        retry = transient and started["attempt"] < job.attempts and job.replay_interrupted
-        next_attempt = finish + timedelta(seconds=job.backoff_seconds * 2 ** (started["attempt"] - 1)) if retry else None
-        return self._record({
-            **started, "status": "succeeded" if code == 0 else "interrupted" if interrupted else "failed",
-            "finished_at": finish.isoformat(), "elapsed_seconds": (finish - now).total_seconds(),
-            "exit_code": code, "retryable": retry, "next_attempt_at": next_attempt.isoformat() if next_attempt else None,
-            "reason": reason, "receipt": receipt, "metrics": _metrics(returned, receipt),
-        }, attempt=True)
+        verification = _verify(job, returned) if code == 0 else nullcontext((None, None))
+        with verification as (receipt, check):
+            if code == 0 and verifies and receipt is None:
+                code, reason = EXIT_TEMPORARY, "output_unverified"
+            finish = self.clock()
+            interrupted = reason in {"signal", "shutdown_timeout"}
+            transient = interrupted or reason == "timeout" or code in job.retry_codes or code < 0
+            retry = transient and started["attempt"] < job.attempts and job.replay_interrupted
+            next_attempt = finish + timedelta(seconds=job.backoff_seconds * 2 ** (started["attempt"] - 1)) if retry else None
+            return self._record({
+                **started, "status": "succeeded" if code == 0 else "interrupted" if interrupted else "failed",
+                "finished_at": finish.isoformat(), "elapsed_seconds": (finish - now).total_seconds(),
+                "exit_code": code, "retryable": retry, "next_attempt_at": next_attempt.isoformat() if next_attempt else None,
+                "reason": reason, "receipt": receipt, "metrics": _metrics(returned, receipt),
+            }, attempt=True, check_before_commit=check)
 
 
 def main() -> int:

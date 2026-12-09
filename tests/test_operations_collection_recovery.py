@@ -2,15 +2,21 @@
 
 import json
 import sys
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from hashlib import sha256
+from pathlib import Path
+from threading import Event
 from types import SimpleNamespace
 
 import pytest
 
+from analysis import event_catalog
 from analysis.events import digest
 from analysis.source_rights import RightsStore
 from collectors.nabi_collector.storage import CollectionStorage
+from jobs import operations_runner
 from jobs import operations_collection as collection
 from jobs.operations_runner import Runner
 
@@ -275,6 +281,152 @@ def test_collection_checks_current_rights_at_completion_rename_during_recovery(f
     forward.grant()
     assert forward.run()[0] == 0
     assert forward.storage.read_completion().record_count == 1
+    assert len(forward.calls) == 1
+
+
+def interrupt_after_completion(monkeypatch):
+    write_completion = CollectionStorage.write_completion
+
+    def write_then_interrupt(*args, **kwargs):
+        write_completion(*args, **kwargs)
+        raise OSError("synthetic interruption after Collector completion rename")
+
+    monkeypatch.setattr(CollectionStorage, "write_completion", write_then_interrupt)
+
+
+def test_collection_rechecks_rights_after_syncing_an_existing_marker(forward, monkeypatch):
+    with monkeypatch.context() as faults:
+        interrupt_after_completion(faults)
+        assert forward.run()[0] == 1
+    marker = forward.storage.completion_path.read_bytes()
+    expires = forward.clock.current + timedelta(seconds=1)
+    forward.grant(expires_at=expires.isoformat())
+    sync = collection.fsync_directory
+
+    def expire_while_syncing(path):
+        sync(path)
+        if path == forward.storage.bronze_dir:
+            forward.clock.current = expires
+
+    with monkeypatch.context() as faults:
+        faults.setattr(collection, "fsync_directory", expire_while_syncing)
+        code, row = forward.run()
+    assert (code, row["status"], row["reason"]) == (78, "blocked", "collection_recovery_rights_unavailable")
+    assert forward.storage.completion_path.read_bytes() == marker
+    forward.grant()
+    assert forward.run()[1]["reason"] == "recovered_artifact"
+    assert len(forward.calls) == 1
+
+
+def observe_ledger_stage(monkeypatch, observe):
+    original_stage = event_catalog.stage_json
+
+    @contextmanager
+    def stage(path, value, **kwargs):
+        with original_stage(path, value, **kwargs) as staged:
+            if value.get("job") == "collect" and value.get("receipt") and value["exit_code"] == 0:
+                observe()
+            yield staged
+
+    monkeypatch.setattr(event_catalog, "stage_json", stage)
+    monkeypatch.setattr(operations_runner, "stage_json", stage, raising=False)
+
+
+@pytest.mark.parametrize(("prior", "restored"), [
+    ("initial", "recovered_artifact"),
+    ("missing_marker", "recovered_artifact"),
+    ("marker_interrupted", "recovered_artifact"),
+    ("upper_completion_interrupted", "recovered_artifact"),
+    ("upper_replication_interrupted", "recovered_artifact"),
+    ("existing_success", "verified_completion"),
+    ("empty", "recovered_artifact"),
+])
+def test_collection_rechecks_rights_at_the_staged_success_commit(forward, monkeypatch, prior, restored):
+    history = {}
+    with monkeypatch.context() as faults:
+        if prior == "missing_marker":
+            interrupt_completion(faults)
+            assert forward.run()[0] == 1
+        elif prior == "marker_interrupted":
+            interrupt_after_completion(faults)
+            assert forward.run()[0] == 1
+        elif prior == "upper_completion_interrupted":
+            def interrupt_upper_completion():
+                raise OSError("synthetic interruption before upper completion publication")
+
+            observe_ledger_stage(faults, interrupt_upper_completion)
+            with pytest.raises(OSError, match="before upper completion publication"):
+                forward.run()
+        elif prior == "upper_replication_interrupted":
+            replace = operations_runner.os.replace
+
+            def interrupt_replication(staged, destination):
+                if (Path(destination).parent.name == "inputs"
+                        and json.loads(Path(staged).read_bytes())["status"] == "succeeded"):
+                    raise OSError("synthetic interruption after first upper completion rename")
+                replace(staged, destination)
+
+            faults.setattr(operations_runner.os, "replace", interrupt_replication)
+            with pytest.raises(OSError, match="after first upper completion rename"):
+                forward.run()
+            attempt, = forward.state_root.glob("v1/real/collect/collect/attempts/*.json")
+            history[attempt] = attempt.read_bytes()
+            assert json.loads(history[attempt])["status"] == "succeeded"
+        elif prior == "existing_success":
+            assert forward.run()[0] == 0
+        elif prior == "empty":
+            forward.source_empty = True
+    expires = forward.clock.current + timedelta(seconds=1)
+    forward.grant(expires_at=expires.isoformat())
+    last_success = forward.state_root / "v1/real/collect/collect/last-success.json"
+    historical = last_success.read_bytes() if last_success.exists() else None
+
+    def expire_at_commit():
+        forward.clock.current = expires
+
+    with monkeypatch.context() as faults:
+        observe_ledger_stage(faults, expire_at_commit)
+        code, row = forward.run()
+    assert (code, row["status"], row["reason"]) == (78, "blocked", "collection_recovery_rights_unavailable")
+    assert all(path.read_bytes() == record for path, record in history.items())
+    assert (last_success.read_bytes() if last_success.exists() else None) == historical
+    if prior != "empty":
+        assert forward.storage.read_completion().record_count == 1
+    forward.grant()
+    assert forward.run()[1]["reason"] == restored
+    assert len(forward.calls) == 1
+
+
+def test_collection_holds_source_and_rights_locks_until_success_is_durable(forward, monkeypatch):
+    store = RightsStore(forward.state_root.parent / "rights.json")
+    tried = Event()
+    locked = []
+
+    def replace_policy():
+        try:
+            with store.locked(exclusive=True, blocking=False):
+                locked.append(False)
+        except BlockingIOError:
+            locked.append(True)
+        tried.set()
+        forward.grant(permissions={"collect": None, "persist_metadata": None})
+
+    with ThreadPoolExecutor(max_workers=1) as pool, monkeypatch.context() as faults:
+        pending = []
+
+        def attempt_replacement():
+            if not pending:
+                with pytest.raises(BlockingIOError):
+                    with forward.storage.lock_source():
+                        pass
+                pending.append(pool.submit(replace_policy))
+                assert tried.wait(timeout=5)
+                assert locked == [True]
+
+        observe_ledger_stage(faults, attempt_replacement)
+        assert forward.run()[1]["status"] == "succeeded"
+        pending[0].result(timeout=5)
+    assert forward.run()[1]["reason"] == "collection_rights_unavailable"
     assert len(forward.calls) == 1
 
 
