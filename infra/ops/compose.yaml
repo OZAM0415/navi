@@ -1,0 +1,204 @@
+name: ${NABI_COMPOSE_PROJECT:?Set the existing data Compose project name}
+
+x-service: &service
+  platform: linux/amd64
+  init: true
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+  restart: unless-stopped
+  stop_grace_period: 45s
+  tmpfs: ["/tmp:mode=1777,exec"]
+  logging:
+    driver: json-file
+    options: {max-size: "10m", max-file: "3"}
+
+x-data: &data
+  type: bind
+  source: ${NABI_SPARK_DATA_DIR:?Set the existing absolute persistent data path}
+  target: /nabi/data
+  bind: {create_host_path: false}
+
+x-run-config: &run-config
+  type: bind
+  source: ${NABI_OPERATIONS_CONFIG_FILE:?Set the operations configuration path}
+  target: /run/nabi/operations.json
+  read_only: true
+  bind: {create_host_path: false}
+
+x-writer-env: &writer-env
+  NABI_DATA_VOLUME_ID: ${NABI_DATA_VOLUME_ID:?Set the verified data volume marker value}
+
+x-writer: &writer
+  <<: *service
+  user: "${NABI_DATA_UID:?Set the existing writer UID}:${NABI_DATA_GID:?Set the existing writer GID}"
+
+x-spark: &spark
+  <<: *writer
+  image: ${NABI_SPARK_IMAGE:?Set the Spark release image reference}
+  networks: [spark-local]
+
+x-cron-health: &cron-health
+  test: [CMD, python, -B, /opt/nabi/infra/ops/entrypoint.py, health]
+  interval: 15s
+  timeout: 3s
+  retries: 4
+  start_period: 15s
+
+services:
+  collector:
+    <<: *writer
+    image: ${NABI_COLLECTOR_IMAGE:?Set the Collector release image reference}
+    command: [cron, collect]
+    env_file:
+      - path: ${NABI_COLLECTOR_ENV_FILE:-./collector.env}
+        required: false
+        format: raw
+    environment:
+      <<: *writer-env
+      NABI_OPERATIONS_CONFIG: /run/nabi/operations.json
+      NABI_CRON_COLLECT_SCHEDULE: "${NABI_CRON_COLLECT_SCHEDULE:-*/30 * * * *}"
+    volumes: [*data, *run-config]
+    healthcheck: *cron-health
+
+  spark-master:
+    <<: *spark
+    hostname: spark-master
+    environment:
+      <<: *writer-env
+      SPARK_LOCAL_IP: spark-master
+      SPARK_DAEMON_JAVA_OPTS: "-Dspark.deploy.recoveryMode=FILESYSTEM -Dspark.deploy.recoveryDirectory=/nabi/data/spark-master-recovery"
+    command: [exec, spark-class, org.apache.spark.deploy.master.Master, --host, spark-master, --port, "7077", --webui-port, "8080"]
+    volumes: [*data]
+    ports:
+      - "127.0.0.1:${NABI_SPARK_UI_PORT:-18088}:8080"
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - >-
+          import json; from urllib.request import urlopen;
+          master = json.load(urlopen('http://spark-master:8080/json/', timeout=2));
+          raise SystemExit(master.get('status') != 'ALIVE')
+      interval: 10s
+      timeout: 3s
+      retries: 6
+
+  spark-worker:
+    <<: *spark
+    hostname: spark-worker
+    environment:
+      <<: *writer-env
+      SPARK_LOCAL_IP: spark-worker
+    depends_on:
+      spark-master: {condition: service_started}
+    command:
+      - exec
+      - spark-class
+      - org.apache.spark.deploy.worker.Worker
+      - --host
+      - spark-worker
+      - --cores
+      - "${NABI_SPARK_WORKER_CORES:-2}"
+      - --memory
+      - "${NABI_SPARK_WORKER_MEMORY:-1g}"
+      - --work-dir
+      - /nabi/data/worker
+      - spark://spark-master:7077
+    volumes: [*data]
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - >-
+          import json; from urllib.request import urlopen;
+          master = json.load(urlopen('http://spark-master:8080/json/', timeout=2));
+          raise SystemExit(not any(w['host'] == 'spark-worker' and w['state'] == 'ALIVE' for w in master['workers']))
+      interval: 10s
+      timeout: 3s
+      retries: 6
+
+  spark-driver:
+    <<: *spark
+    hostname: spark-driver
+    networks: [spark-local, default]
+    command: [cron, process]
+    env_file:
+      - path: ${NABI_PIPELINE_ENV_FILE:-./pipeline.env}
+        required: false
+        format: raw
+    environment:
+      <<: *writer-env
+      SPARK_LOCAL_IP: spark-driver
+      NABI_OPERATIONS_CONFIG: /run/nabi/operations.json
+      NABI_CRON_PROCESS_SCHEDULE: "${NABI_CRON_PROCESS_SCHEDULE:-*/10 * * * *}"
+    volumes: [*data, *run-config]
+    healthcheck: *cron-health
+
+  topic-indexer:
+    <<: *writer
+    image: ${NABI_SEARCH_IMAGE:?Set the search release image reference}
+    command: [cron, index]
+    environment:
+      <<: *writer-env
+      NABI_OPERATIONS_CONFIG: /run/nabi/operations.json
+      NABI_CRON_INDEX_SCHEDULE: "${NABI_CRON_INDEX_SCHEDULE:-*/10 * * * *}"
+    volumes: [*data, *run-config]
+    healthcheck: *cron-health
+
+  backend:
+    <<: *service
+    image: ${NABI_BACKEND_IMAGE:?Set the Backend release image reference}
+    # The private Topic artifacts use the writer UID. The mounts stay read-only.
+    user: "${NABI_DATA_UID}:${NABI_DATA_GID}"
+    env_file:
+      - path: ${NABI_BACKEND_ENV_FILE:-./backend.env}
+        required: false
+        format: raw
+    environment:
+      NABI_API_SERVING_ROOT: /nabi/serving
+      NABI_API_SEARCH_ROOT: /nabi/search
+      NABI_API_REFRESH_SECONDS: ${NABI_API_REFRESH_SECONDS:-5}
+      NABI_API_TOPIC_PROFILE: ${NABI_API_TOPIC_PROFILE:-}
+      NABI_API_TOPIC_REAL_ROOT: ${NABI_API_TOPIC_REAL_ROOT:-}
+    volumes:
+      - <<: *data
+        read_only: true
+      - type: bind
+        source: ${NABI_SERVING_DATA:-${NABI_SPARK_DATA_DIR}/serving}
+        target: /nabi/serving
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: ${NABI_SEARCH_DATA:-${NABI_SPARK_DATA_DIR}/indexes}
+        target: /nabi/search
+        read_only: true
+        bind: {create_host_path: false}
+    ports:
+      - "${NABI_API_BIND_IP:-127.0.0.1}:${NABI_API_PORT:-18092}:8000"
+    healthcheck:
+      test: [CMD, python, -c, "from urllib.request import urlopen; urlopen('http://127.0.0.1:8000/health', timeout=2).close()"]
+      interval: 10s
+      timeout: 3s
+      retries: 6
+
+  frontend:
+    <<: *service
+    image: ${NABI_WEB_IMAGE:?Set the Frontend release image reference}
+    environment:
+      NABI_WEB_BACKEND_ORIGIN: http://backend:8000
+      NABI_WEB_TOPIC_DATASET: ${NABI_WEB_TOPIC_DATASET:-mock}
+      NABI_WEB_ENABLE_REAL_QUERY: ${NABI_WEB_ENABLE_REAL_QUERY:-0}
+    ports:
+      - "${NABI_WEB_BIND_IP:-127.0.0.1}:${NABI_WEB_PORT:-18093}:8080"
+    healthcheck:
+      test: [CMD, node, -e, "fetch('http://127.0.0.1:8080/healthz').then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))"]
+      interval: 10s
+      timeout: 3s
+      retries: 6
+
+networks:
+  spark-local:
+    driver: bridge

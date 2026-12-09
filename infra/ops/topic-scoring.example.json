@@ -1,0 +1,18 @@
+{
+  "scoring": {
+    "time_basis": "collected_at",
+    "sources": ["policy-news"],
+    "window_seconds": 86400,
+    "report_windows": 1,
+    "baseline_windows": 28,
+    "min_baseline_windows": 28,
+    "min_baseline_documents": 1,
+    "persistence_windows": 1,
+    "allowed_lateness_seconds": 0,
+    "volume_cap": 100,
+    "growth_prior": 4
+  },
+  "collections": {
+    "policy-news": {"scope": "approved-silver", "mode": "live"}
+  }
+}

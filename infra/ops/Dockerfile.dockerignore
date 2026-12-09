@@ -1,0 +1,16 @@
+**
+!jobs/*.py
+!jobs/batch/*.py
+!jobs/streaming/*.py
+!analysis/*.py
+!analysis/*.json
+!ai/contract.py
+!ai/consumer.py
+!api/serving.py
+!collectors/nabi_collector/*.py
+!contracts/**/*.md
+!contracts/**/*.json
+!infra/ops/entrypoint.py
+!infra/ops/requirements-spark.txt
+!infra/spark/spark-defaults.conf
+!infra/search/requirements.txt

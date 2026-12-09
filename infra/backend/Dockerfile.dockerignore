@@ -11,6 +11,8 @@
 !analysis/vector_search.py
 !infra/backend/requirements.txt
 !analysis/source_rights.py
+!analysis/real_preview.py
+!analysis/topic_industry_rights.py
 !analysis/topic_catalog.py
 !analysis/topic_inputs.py
 !analysis/topics.py
