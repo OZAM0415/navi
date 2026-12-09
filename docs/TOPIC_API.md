@@ -59,6 +59,8 @@ FAISS 적재·증거의 첫 검증은 별도의 S01 뷰에서 Mac 4.259 ms, Linu
 
 ## A02 전달
 
+A01 검증은 직접 FastAPI의 `/api/v1/topics`를 사용한다. 기존 Vue 동일 출처 프록시의 허용 목록은 Event용이다. A02의 같은 출처 연동은 Topic 경로와 검색 POST 전달을 함께 검증해야 한다. [기존 프록시](../web/serve.mjs)
+
 - 화면은 첫 응답의 `serving_generation`과 `serving_publication`을 데이터 묶음 전체에 유지한다. v1의 물리 ID는 null이며 쿼리에서는 생략한다. 같은 논리 ID라도 물리 사본이 바뀌면 409가 발생한다. 오래된 묶음을 폐기하고 첫 페이지부터 다시 요청한다.
 - 빈 목록·관측 0·미확인 null·503·`stale`을 각각 표시한다. `features` 안에 키가 없는 기능은 그 요청에서 평가하지 않았다. 상세의 `industry: null`은 같은 응답의 산업 상태를 함께 확인한다.
 - Event 연결에는 정확한 `event_generation`과 `event_id`가 있다. Event 상세의 `catalog_generation`이 달라지면 현재 Event 화면을 그 연결의 정확한 상세로 표시할 수 없다. 표시 가능한 근거가 없어도 연결은 보존된다.
@@ -77,3 +79,5 @@ PYTHONPATH="$PWD:$nabi_runtime/spark-dev/.venv/lib/python3.12/site-packages"   "
 ```
 
 네 번의 연속 검증 실패 뒤에도 일반 조회와 다음 정상 검색이 성공한다. 정상 임베딩 이후 인위적으로 발생시킨 내부 예외는 `500 internal_error`다. 정상 응답 루프백과 경계 검증을 Mac·Linux ARM64에서 실행했다. [검색 구현](../api/topic_search_service.py) · [HTTP 회귀](../api/tests/test_topic_search_http.py)
+
+갱신 후보 `4cbb2c7`의 최종 수용 검증에서 두 ARM64 환경의 정상 루프백과 임베딩 응답 7개를 다시 확인했다. Mac에서 다시 캡처한 HTTP 예제 14개와 합본 OpenAPI는 저장 파일과 바이트 단위로 일치했다. [최종 판정](DEVELOPMENT_STATUS.md#a01-최종-수용-판정)
