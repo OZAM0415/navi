@@ -211,3 +211,13 @@ OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1 \
 기준 `a7139f0`에서는 이 회귀 21개가 실패했다. 수정 후 모두 통과했다. 독립 점검에서 체크섬과 논리 다이제스트가 일치하는 합성 사본도 대조했다. 기준판이 허용했던 `members`의 `null`, `vectors`의 배열 행, `changes`의 `doc_id` 누락 행은 수정 후 거부됐다.
 
 Mac의 기존 v1·v2 합성 Fixture에서 Topic Input 임시 사본만 바꿔 Active·PIT·Backfill 세 모드를 확인했다. 세 JSONL의 비객체 행을 적용한 18개 조합에서 신규 조회는 `None`, 고정 뷰의 재검증 및 응답 조합은 기존 세대·게시물 참조를 담은 `unavailable`이었다. 정상 바이트를 복원한 뒤 Manifest, 멤버, 세대 ID, 게시물 ID, 응답을 다시 대조했다. 추가 전용 적격 이전 세대 선택, 권리 철회 및 리비전 교체 시 제공 차단도 확인했다. 원본 합성 파일과 포인터는 보존했다.
+
+## 63610ca 최종 수용 검증
+
+직전 검토 후보 `a7139f0`는 런타임 `ed7a5d7`에서 전체 Python 387개, Vue 9개, 집중 회귀 144개가 통과했고 Topic Input의 비객체 변경 행에서 예외 전파를 재현했다. 현재 실행 후보 `63610ca`의 소스와 기존 합성 입력으로 다음 결과를 새로 확인했다. [최종 수용 판정](DEVELOPMENT_STATUS.md#s01--63610ca-최종-수용-판정)
+
+- Mac ARM64에서 전체 Python 408개와 Vue 9개, 집중 회귀 165개가 통과했다. Python에는 Collector·Spark·S01 305개, 기존 Event HTTP·Backend·분석·FAISS 78개, AI 25개가 포함된다. 기존 PySpark UDF와 OpenTelemetry 경고는 각 1건이었다.
+- Mac·Linux ARM64의 실제 Spark `local[2]`에서 Active·PIT·Backfill을 각각 재검증했다. 새 복구 사본의 디렉터리 동기화 실패가 이전 포인터를 보존했고, 다음 시도에 같은 물리 사본을 활성화했다. 정상 재사용에서는 포인터가 유지됐다. v1·v2 정확 참조, I01 간선 및 F01 문서 검색 키·순위·점수를 비교했다.
+- Linux ARM64의 기존 Backend 이미지에서 UID/GID 10001, 읽기 전용 마운트 및 PySpark 미탑재를 확인했다. 구형 Reader가 v1 정확 참조를 읽고 v2 활성 포인터를 거부하는 점도 두 환경에서 확인했다. 신형 Reader가 v1을 지원하므로 Reader-first 전환이 가능하다. [게시와 복구 계약](../contracts/serving/topic_v1.md#물리-게시물-및-포인터-v2)
+- 환경별로 세 JSONL × 세 모드 × 두 저장 버전의 18개 조합을 검사했다. 임시 사본에서 물리 체크섬이 일치하는 비객체 행을 사용했고, 신규 조회는 `None`, 고정 뷰의 읽기·재검증·응답 조합은 기존 식별자가 담긴 `unavailable`을 반환했다. 정상 입력을 복원하면 Manifest, 멤버, 세대·게시물 ID, 응답이 일치했다. 원본 Fixture와 포인터는 보존했다.
+- 실제 전원 장애, 새 프로필 상위 경로의 내구성, 운영 AMD64와 승인된 실제 데이터, 대규모 보관 및 동시 요청은 미검증이다. 정확한 Python 베이스 이미지가 로컬에 없어 완전 무캐시 빌드도 미검증이다. 위 성능 표는 각 실행 조건의 과거 측정값으로 유지한다.
