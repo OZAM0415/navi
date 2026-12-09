@@ -169,8 +169,18 @@ def scenario(root: Path) -> dict:
             assert request(base, f"{topic}?serving_generation={'f' * 64}")[0] == 409
             assert request(base, topic + "/industries")[0] == 503
             assert request(base, "/api/v1/topics/search", json_body={"query": "합성 테스트"})[0] == 503
+            initial_policy, = rights.policies
+            narrower = {**initial_policy["permissions"], "analyze": ["vector", "collected_at"]}
+            rights_store.replace({"schema_version": 1, "policies": [{**initial_policy, "permissions": narrower}]})
+            try:
+                assert request(base, "/api/v1/topics")[0] == 503
+                assert repository.open_exact(serving["generation"], publication=serving["publication"]) is None
+                assert topic_search.open_search(scope, search_root, publication=search["publication"]) is None
+            finally:
+                rights_store.replace({"schema_version": 1, "policies": [initial_policy]})
         return {"topic_count": 1, "eligible_documents": len(members), "search_hits": len(matches),
-                "industry": "unavailable", "baseline": trend.baseline_status, "http": 200}
+                "industry": "unavailable", "baseline": trend.baseline_status, "http": 200,
+                "origin_revocation": "blocked"}
     finally:
         spark.stop()
 

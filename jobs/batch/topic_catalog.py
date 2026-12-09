@@ -10,7 +10,7 @@ from pathlib import Path
 from analysis.events import ALGORITHM as EVENT_ALGORITHM, canonical, digest
 from analysis.source_rights import RightsSnapshot, RightsStore, nonempty
 from analysis.topic_batch import BatchInputs, rebuild
-from analysis.topic_catalog import TopicCatalog
+from analysis.topic_catalog import TopicCatalog, origin_access
 from analysis.topic_discovery import evidence_for
 from analysis.topic_inputs import TopicInput, locked_input
 from analysis.topics import TopicDocument, load_policy, load_space
@@ -104,15 +104,21 @@ def run_batch(
             event_generation, event_rows = event_snapshot(events, catalog)
             unit_id = digest([unit, view.generation, catalog.policy.key, corroboration, event_generation])
             if unit_id in old.get("completed_units", []):
-                if not catalog.visible(old, view, rights):
+                if catalog.visible(old, view, rights):
+                    return {"generation": head, "reused": True, **old["metrics"]}
+                if catalog.space.dataset != "real":
                     raise ValueError("Previously completed catalog no longer meets current rights")
-                return {"generation": head, "reused": True, **old["metrics"]}
             now = datetime.now(UTC)
             presentation = evidence_for(corroboration, view.documents, rights, now, dataset=catalog.space.dataset)
             historical = historical_vectors(source, old.get("input_generation"), rights, now)
             stream = streaming_decisions(evidence, view, catalog, head)
         cohort = discovery_keys(spark, source, view, catalog.policy.pending_days) if spark is not None else None
-        inputs = BatchInputs(view, catalog.policy, historical, presentation, stream, cohort, event_generation, event_rows)
+
+        def allowed(document, fields):
+            return origin_access(rights, document, fields, now)
+
+        inputs = BatchInputs(view, catalog.policy, historical, presentation, stream, cohort, event_generation, event_rows,
+                             allowed if catalog.space.dataset == "real" else None)
         output = rebuild(old, inputs, unit_id)
         with locked_input(source, view.generation) as current:
             if not catalog.visible(output, current, source.rights.load()):

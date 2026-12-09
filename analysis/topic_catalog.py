@@ -2,7 +2,8 @@
 
 import fcntl
 import json
-from collections.abc import Iterator
+from collections import defaultdict
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import asdict
 from datetime import UTC, datetime
@@ -15,6 +16,42 @@ from analysis.search_contract import HASH, fsync_directory, read_topic_pointer
 from analysis.source_rights import RightsSnapshot
 from analysis.topic_inputs import TopicInput
 from analysis.topics import ALGORITHM, TopicPolicy, supports
+
+
+ORIGIN_FIELDS = ("origin_ref", "canonical_url")
+
+
+def origin_access(rights: RightsSnapshot, document: dict, fields: tuple[str, ...], at: datetime) -> bool:
+    return rights.decide("real", document["source"], document["doc_id"], document["revision_id"],
+                         "analyze", fields, at=at).status == "allowed"
+
+
+def valid_discovery_evidence(
+    topic: dict, members: list[dict], allowed: Callable[[dict, tuple[str, ...]], bool], minimum: int,
+) -> bool:
+    proof = topic.get("discovery_evidence")
+    if not isinstance(proof, list):
+        return False
+    by_id = {row["document"]["doc_id"]: row for row in members}
+    origins = set()
+    seen = set()
+    for reference in proof:
+        if not isinstance(reference, dict) or set(reference) != {"document", "fields"}:
+            return False
+        document, fields = reference["document"], reference["fields"]
+        if (not isinstance(document, dict) or not isinstance(document.get("doc_id"), str)
+                or not isinstance(fields, list) or not fields or any(field not in ORIGIN_FIELDS for field in fields)
+                or len(fields) != len(set(fields))):
+            return False
+        key = document["doc_id"]
+        member = by_id.get(key)
+        if key in seen or member is None or member["document"] != document or not allowed(document, tuple(fields)):
+            return False
+        seen.add(key)
+        group = member.get("independent_group")
+        if "origin_ref" in fields and isinstance(group, str) and HASH.fullmatch(group):
+            origins.add(group)
+    return len(origins) >= minimum
 
 
 class TopicCatalog:
@@ -39,11 +76,26 @@ class TopicCatalog:
             raise ValueError("Topic catalog generation is invalid")
         return data
 
+    def origins_current(self, data: dict, rights: RightsSnapshot, now: datetime) -> bool:
+        if self.space.dataset != "real":
+            return True
+        members = defaultdict(list)
+        for member in data["members"]:
+            members[member["topic_id"]].append(member)
+
+        def allowed(document, fields):
+            return origin_access(rights, document, fields, now)
+
+        return all(valid_discovery_evidence(topic, members[topic["topic_id"]], allowed, self.policy.min_independent)
+                   for topic in data["topics"] if topic["status"] == "active")
+
     def visible(self, data: dict, view: TopicInput, rights: RightsSnapshot) -> bool:
         if (data["rights_generation"] != view.rights_generation or rights.generation != view.rights_generation
                 or any(doc.space != self.space for doc in view.documents.values())):
             return False
         now = datetime.now(UTC)
+        if not self.origins_current(data, rights, now):
+            return False
         if any(not supports(row["document"], view.documents) for row in (*data["members"], *data["pending"])):
             return False
         for topic in data["topics"]:

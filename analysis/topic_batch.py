@@ -2,10 +2,11 @@
 
 import math
 from collections import defaultdict
+from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import datetime
 
 from analysis.events import cosine
+from analysis.topic_catalog import ORIGIN_FIELDS, valid_discovery_evidence
 from analysis.topic_discovery import (
     Evidence, bounded_groups, direction, independent_groups, overlaps, representative, vector_sum,
 )
@@ -23,6 +24,17 @@ class BatchInputs:
     discovery_keys: set[str] | None = None
     event_generation: str | None = None
     events: tuple[dict, ...] = ()
+    origin_access: Callable[[dict, tuple[str, ...]], bool] | None = None
+
+
+def discovery_evidence(documents: list[TopicDocument], presentation: dict[str, Evidence]) -> list[dict]:
+    result = []
+    for document in sorted(documents, key=lambda doc: doc.order()):
+        corroboration = presentation.get(document.doc_id, Evidence())
+        fields = [field for field in ORIGIN_FIELDS if getattr(corroboration, field)]
+        if fields:
+            result.append({"document": document.ref(), "fields": fields})
+    return result
 
 
 def update_sum(
@@ -133,7 +145,6 @@ def rebuild(old: dict, inputs: BatchInputs, unit_id: str) -> dict:
     cutoff = view.manifest["identity"]["silver_as_of"]
     previous_links = defaultdict(list)
     links = defaultdict(list)
-    assigned = set()
     bases = {topic["topic_id"]: topic for topic in old.get("topics", [])}
     for row in old.get("members", []):
         key = row["topic_id"]
@@ -141,7 +152,22 @@ def rebuild(old: dict, inputs: BatchInputs, unit_id: str) -> dict:
         previous_links[key].append(ref)
         if supports(ref, view.documents):
             links[key].append(row)
-            assigned.add(ref["doc_id"])
+    if inputs.origin_access is not None:
+        for key, base in bases.items():
+            if valid_discovery_evidence(base, links[key], inputs.origin_access, policy.min_independent):
+                continue
+            # Keep the existing Topic identity if its surviving discovery cohort still qualifies.
+            current = [view.documents[row["document"]["doc_id"]] for row in links[key]
+                       if row["method"] == "complete_link"]
+            independent = independent_groups(current, inputs.presentation)
+            if len(set(independent.values())) < policy.min_independent:
+                bases[key] = {**base, "discovery_evidence": []}
+                links[key].clear()
+                continue
+            bases[key] = {**base, "discovery_evidence": discovery_evidence(current, inputs.presentation)}
+            links[key] = [{**row, "independent_group": independent.get(row["document"]["doc_id"])}
+                          if row["method"] == "complete_link" else row for row in links[key]]
+    assigned = {row["document"]["doc_id"] for rows in links.values() for row in rows}
 
     # Reconcile invalidated contributions before using a Topic to score new documents.
     basis = [render_topic(base, links[key], previous_links[key], inputs)[0] for key, base in sorted(bases.items())]
@@ -183,6 +209,8 @@ def rebuild(old: dict, inputs: BatchInputs, unit_id: str) -> dict:
         if key not in bases:
             bases[key] = new_topic(anchor, cutoff)
             new_count += 1
+        if inputs.origin_access is not None:
+            bases[key] = {**bases[key], "discovery_evidence": discovery_evidence(group, inputs.presentation)}
         for doc in group:
             links[key].append(link(doc, {"topic_id": key, "role": "primary",
                                         "anchor_cosine": cosine(doc.vector, anchor.vector),
@@ -197,12 +225,13 @@ def rebuild(old: dict, inputs: BatchInputs, unit_id: str) -> dict:
                      key=lambda row: (row["topic_id"], row["document"]["source"], row["document"]["doc_id"]))
     pending = [{"document": doc.ref(), "reason": reasons.get(doc.doc_id, "no_match")}
                for doc in sorted(unassigned, key=lambda value: value.order()) if doc.doc_id not in assigned]
+    completed = old.get("completed_units", [])
     return {
         "input_generation": view.generation, "rights_generation": view.rights_generation, "silver_as_of": cutoff,
         "topics": topics, "members": members, "pending": pending, "changes": catalog_changes(old, topics, members, view),
         "topic_events": event_links(members, inputs.event_generation, inputs.events),
         "event_generation": inputs.event_generation, "discovery_cursor": cursor,
-        "completed_units": [*old.get("completed_units", []), unit_id],
+        "completed_units": completed if unit_id in completed else [*completed, unit_id],
         "metrics": {"new_topics": new_count, "pair_comparisons": comparisons, "stream_verified": stream_verified,
                     "incremental_topics": sum(used for _, used in final), "pending": len(pending)},
     }

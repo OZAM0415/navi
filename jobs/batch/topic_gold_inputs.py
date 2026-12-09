@@ -214,16 +214,20 @@ def silver_files(root: Path, batches: list[Path]) -> dict[str, str]:
     return {str(path.relative_to(root)): checksum(path) for path in files}
 
 
+def capture_profile(profile: dict, settings: Settings) -> dict:
+    return {
+        "scoring": asdict(settings), "collections": profile["collections"],
+        "publishers": {key: {source: sorted(labels) for source, labels in mappings.items()}
+                       for key, mappings in profile.get("publishers", {}).items()},
+    }
+
+
 def capture_inputs(inputs: Inputs, profile: dict, root: Path, analysis_as_of: str | None = None) -> Path:
     dataset = inputs.source.space.dataset
     if inputs.catalog.space != inputs.source.space:
         raise ValueError("Topic Gold requires matching Topic Input and Catalog spaces")
     settings = scoring_settings(profile, dataset)
-    profile = {
-        "scoring": asdict(settings), "collections": profile["collections"],
-        "publishers": {key: {source: sorted(labels) for source, labels in mappings.items()}
-                       for key, mappings in profile.get("publishers", {}).items()},
-    }
+    profile = capture_profile(profile, settings)
     start = datetime.now(UTC)
     horizon = instant(analysis_as_of) if analysis_as_of is not None else start
     if horizon > start:
@@ -238,6 +242,8 @@ def capture_inputs(inputs: Inputs, profile: dict, root: Path, analysis_as_of: st
                 or catalog["rights_generation"] != rights.generation
                 or catalog["silver_as_of"] != manifest["identity"]["silver_as_of"]):
             raise ValueError("Topic Catalog and Topic Input do not reference the same generation")
+        if dataset == "real" and not inputs.catalog.origins_current(catalog, rights, datetime.now(UTC)):
+            raise PermissionError("Topic Catalog no longer meets current origin rights")
     files = silver_files(inputs.silver, batches)
     collected = []
     scope_collections = []
@@ -256,6 +262,8 @@ def capture_inputs(inputs: Inputs, profile: dict, root: Path, analysis_as_of: st
                 or inputs.source.rights.load().generation != rights.generation):
             raise ValueError("Topic Gold inputs changed during capture")
         known = datetime.now(UTC)
+        if dataset == "real" and not inputs.catalog.origins_current(catalog, rights, known):
+            raise PermissionError("Topic Catalog no longer meets current origin rights")
     # If capture straddled a window boundary, the newly closed window stays unknown until the next capture.
     record = {
         "schema_version": 1, "dataset": dataset, "active": analysis_as_of is None,
@@ -350,6 +358,10 @@ def _locked_current_rights(
                     and not permitted(rights, row, "publisher", now, dataset))
             ):
                 raise PermissionError("Topic Gold contribution no longer meets current field rights")
+        if dataset == "real":
+            catalog = inputs.catalog.read(snapshot["topic_catalog_generation"])
+            if not inputs.catalog.origins_current(catalog, rights, now):
+                raise PermissionError("Topic Gold contribution no longer meets current origin rights")
         stale = (manifest["generation"] != snapshot["topic_input_generation"]
                  or inputs.catalog.pointers().get("current") != snapshot["topic_catalog_generation"])
         if exact_head and stale:
