@@ -823,3 +823,19 @@ nabi_runtime=/absolute/path/to/navi/.data
 - Mac ARM64의 기존 합성 Fixture로 실제 Spark Active·PIT·Backfill 투영에서 실패·복구 재시도·정상 재사용을 확인했다. PySpark 없는 Backend의 v1·v2 정확 조회와 I01 간선·F01 문서 검색 결과도 대조했다. 집중 회귀는 144개가 통과했다. 전체 Python은 Collector·Spark·S01 284개, Event HTTP를 포함한 Backend·분석·FAISS 78개, AI 25개로 합계 387개이며 Vue 9개도 통과했다. 실패와 skip은 0건이다. 기존 PySpark UDF와 OpenTelemetry 경고는 각각 1건이다.
 - 약 2.35 MiB의 합성 JSONL에서 모드별 7회 측정한 파일·디렉터리 직접 동기화 p50은 정상 재사용 0.0158–0.0194 ms, 성공한 복구 재시도 0.0152–0.0171 ms다. 실제 전원 장애 및 새 프로필의 상위 경로 전체의 내구성은 미검증이다. [측정 조건과 세부 수치](TOPIC_SERVING.md#게시-재시도-동기화와-최종-가드)
 - 로컬 커밋 메시지는 `fix(serving): preserve publication durability across retries`다. 과거 수용 검토의 게시 관련 재현은 이 수정으로 해소했다. 셸 예제 수정과 갱신된 후보의 최종 수용 판정은 후속이며 `main` 병합 보류 및 기존 P0 판정을 유지한다.
+
+## S01 · 최신 수용 재검토
+
+2026-12-09 `00c5ae2..b8adb7f`의 11개 커밋을 검토했다. `ed7a5d7` 이후 실행 코드 변경은 없다. `b8adb7f`에서 재현 명령의 경로 자리표시자 세 곳과 macOS 임시 경로의 별칭을 정리했다. 앞의 `296b62a`와 `79432e3` 절은 각 후보의 당시 결함과 판정 기록이다.
+
+| 최초 결함 | 최신 판정 |
+| --- | --- |
+| Topic Input Manifest 자료형 | 배열형 `files`, 중복 키, 엄격한 자료형·시각 처리와 적격 이전 세대 선택을 확인했다. 행의 구조 검증은 아래 별도의 신규 수용 결함에 해당한다. |
+| 조합 응답 표시 권리 | Topic–Event 첫 읽기부터 정확한 리비전의 근거를 제한한다. 권리가 회복돼도 기존 캡처에 근거를 추가하지 않으며 새 요청은 현재 권리로 판정한다. |
+| 게시 확정 경계 | 권리 만료와 검증·동기화 실패가 포인터 교체 이전에 발생하면 이전 포인터를 유지한다. 교체 후 I/O 실패는 호출자에게 전달되고 같은 사본의 재동기화가 가능하다. |
+| F01 물리 벡터 | 원본 증거와 실제 좌표의 일치, 공유 벡터, 검색 순위·점수, 캐시 적중 시 현재 권리를 확인했다. |
+| 선택 산출물 재게시 복구 | 정상 재사용과 실패 후 동일 물리 사본 재시도를 Mac·Linux ARM64 세 모드에서 확인했다. 최종 가드는 파일 목록·Manifest·체크섬을 검사하고 기존 정확 참조를 보존한다. |
+
+**P2 가용성 결함으로 수용과 병합을 보류한다.** 정상 Mac 합성 Fixture의 Topic Input만 임시 복사했다. `changes.jsonl`의 JSON 객체 행을 `null`로 바꾸고 Manifest의 물리 체크섬만 일치시켰다. 기존 논리 ID와 다이제스트는 유지했다. `TopicInputs._read()`가 논리 다이제스트 비교 전에 `change.pop()`을 호출해 `AttributeError`를 전파했다. 기본 체크섬 불일치에서는 신규 조회가 `None`, 고정 뷰가 `unavailable`을 반환했다. 물리 체크섬이 맞는 사례에서는 신규 `open_active()`와 기존 고정 뷰의 `overview()`에서 모두 예외가 재현됐다. 데이터는 반환되지 않았으며 공통 입력 실패를 전달하는 구조화된 응답 계약에 어긋난다. 원본 Fixture는 보존했다. [Topic Input 읽기](../jobs/batch/topic_input.py#L164) · [Serving 계약](../contracts/serving/topic_v1.md#읽기-및-복구)
+
+동일 G01의 fallback과 요청별 물리 사본 고정, 공통 권리와 I01·F01 부분 제공 및 A01의 같은 뷰 `finalize_response()` 호출 계약을 확인했다. 새 CLI·HTTP 기능은 이번 검토 범위에 없다. Mac ARM64 전체 Python 387개, Vue 9개, 집중 회귀 144개가 통과했고 기존 Event HTTP와 P0 판정은 유지된다. Linux ARM64의 UID/GID 10001 읽기 전용 Backend, PySpark 비의존성, 구형·신형 Reader 및 Mermaid 재검증을 기록했다. [환경별 실행 결과](TOPIC_SERVING.md#최신-s01-수용-재검토)

@@ -187,3 +187,13 @@ OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1 \
   "$nabi_runtime/backend-dev/.venv/bin/python" -B -m benchmarks.topic_serving \
   "$nabi_fixture" --recovery --repetitions 5
 ```
+
+## 최신 S01 수용 재검토
+
+`00c5ae2..b8adb7f`를 검토했다. 실행 코드는 `ed7a5d7`과 동일하다. 앞의 `79432e3` 기록은 당시 후보의 결과다. 이번 검토에서 최초 결함 다섯 건의 수정 결과를 확인했으며, 공통 Topic Input에 구조가 잘못된 행이 들어올 때의 예외 전파를 별도로 재현했다. S01 수용과 `main` 병합은 보류한다. [결함별 최신 판정](DEVELOPMENT_STATUS.md#s01--최신-수용-재검토)
+
+- 수정한 셸 예제 3개를 문서에서 추출해 Mac ARM64에서 실행했다. 공백이 있는 XLSX 경로로 새 합성 준비, F01 색인, Spark 게시, Backend 조회가 이어졌고 검색 40회와 복구 모드별 5회 예제도 종료 코드 0을 반환했다. macOS의 `/tmp` 별칭을 거친 경로는 G01 Bronze 경로 검사와 달라질 수 있어 `pwd -P`로 실제 경로를 고정했다. 문서의 Bash 블록 7개가 모두 `bash -n`을 통과했다.
+- Mac과 Linux ARM64에서 실제 Spark `local[2]`로 Active·PIT·Backfill을 검증했다. 별도 합성 사본에서 첫 게시 디렉터리 동기화 장애가 이전 포인터를 보존했다. 재시도는 남은 같은 물리 사본을 활성화했고 정상 재사용은 포인터를 유지했다. v1 정확 참조는 손상된 원래 사본을 열었고 v2 정확·활성·보관 조회는 정상 복구본의 I01 간선과 F01 문서 검색 키·순위·점수를 확인했다.
+- Linux Backend는 기존 패키지 이미지에서 UID/GID 10001, 읽기 전용 루트·소스·합성 입력·출력 마운트와 PySpark 미탑재를 확인했다. 구형 Reader `8176366`은 v1 정확 참조를 열고 v2 포인터는 거부했다. 새 Reader가 v1을 읽을 수 있어 Reader-first 전환이 가능하다. v2 활성화 후 구형 Reader로의 롤백은 적격 v1 사본과 포인터가 필요하다. [저장 계약](../contracts/serving/topic_v1.md#물리-게시물-및-포인터-v2)
+- Python 387개, Vue 9개, S01 집중 144개가 통과했다. 기존 Event HTTP 회귀를 포함하며 Mermaid 11.12.0과 Chrome에서 README의 두 도식을 각각 SVG로 렌더링했다. 실행 예제의 검색 p50/p95 20.108/21.984 ms와 정상 재사용 p50 80.705–81.415 ms는 새 합성 실행 1회의 결과다. 위의 교대 측정과 재시도 동기화 비용은 각 조건의 기록을 유지한다.
+- 완전 무캐시 이미지는 기존 환경에 정확한 Python 베이스 이미지와 오프라인 설치 재료가 없어 미검증이다. 실제 전원 장애, 새 프로필의 상위 경로 전체의 내구성, 운영 AMD64, 대규모 물리 사본 보관 및 동시 요청은 이번 검토 범위에서 검증되지 않았다.
