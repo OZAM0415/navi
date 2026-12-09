@@ -7,6 +7,7 @@ import type { TopicIndustryResponse } from '../generated/topic-api.ts'
 import { externalLink, number, ratio } from '../format.ts'
 import { roleLabels, tradePath, type Direction } from '../industry-layout.ts'
 import { topicIndustryLayout, topicMappingLayout } from '../topic-graph-layout.ts'
+import DataState from './DataState.vue'
 import Icon from './Icon.vue'
 
 type Hop = 1 | 2
@@ -14,56 +15,59 @@ type Trade = TopicIndustryResponse['data']['edges'][number]
 type Path = TopicIndustryResponse['data']['paths'][number]
 type Selection = { kind: 'mapping' | 'industry' | 'trade' | 'path'; id: string }
 
-const props = defineProps<{ graph: TopicIndustryResponse; hops: Hop; compact?: boolean; loading?: boolean }>()
-const emit = defineEmits<{ changeHops: [hops: Hop]; focusIndustry: [code: string] }>()
+const props = defineProps<{ graph?: TopicIndustryResponse; hops: Hop; compact?: boolean; loading?: boolean; error?: string | null }>()
+const emit = defineEmits<{ changeHops: [hops: Hop]; focusIndustry: [code: string]; retry: [] }>()
 const instance = useId()
 const dialogId = instance + '-topic-graph'
 const flow = useVueFlow({ id: instance })
+const shell = ref<HTMLElement | null>(null)
 const canvas = ref<HTMLElement | null>(null)
 const dialog = ref<HTMLDialogElement | null>(null)
 const fullscreenButton = ref<HTMLButtonElement | null>(null)
+const hopControls = ref<HTMLElement | null>(null)
 const full = ref(false)
 const narrow = ref(false)
 const reduceMotion = ref(false)
 const centerChoice = ref('')
+const centerFallback = ref('')
 const direction = ref<Direction>('both')
 const selection = ref<Selection | null>(null)
 
-const response = computed(() => props.graph.data)
-const topicMap = computed(() => topicMappingLayout(response.value.mappings, 6))
-const activeHops = computed(() => props.compact || response.value.max_hops === 1 || props.hops === 1 ? 1 : 2)
-const view = computed(() => topicIndustryLayout(response.value, {
+const response = computed(() => props.graph?.data)
+const topicMap = computed(() => topicMappingLayout(response.value?.mappings ?? [], 6))
+const activeHops = computed(() => props.compact || response.value?.max_hops === 1 || props.hops === 1 ? 1 : 2)
+const view = computed(() => response.value && topicIndustryLayout(response.value, {
   center: centerChoice.value, direction: direction.value, hops: activeHops.value,
   innerLimit: narrow.value || props.compact ? 6 : 12, outerLimit: props.compact ? 0 : narrow.value ? 6 : 12,
 }))
-const vertices = computed(() => new Map(view.value.nodes.map(vertex => [vertex.node.id, vertex])))
-const industryNames = computed(() => new Map(response.value.nodes.map(node => [node.id, node.industry_name])))
+const vertices = computed(() => new Map(view.value?.nodes.map(vertex => [vertex.node.id, vertex])))
+const industryNames = computed(() => new Map(response.value?.nodes.map(node => [node.id, node.industry_name])))
 const selectedMapping = computed(() => selection.value?.kind === 'mapping'
   ? topicMap.value.items.find(item => item.industry_code === selection.value?.id) : undefined)
 const selectedIndustry = computed(() => {
   const item = selectedMapping.value
   if (item) return { id: item.industry_code, industry_code: item.industry_code, industry_name: item.industry_name }
-  if (selection.value?.kind === 'industry') return view.value.relatedNodes.find(node => node.id === selection.value?.id)
-  return selection.value ? undefined : view.value.center
+  if (selection.value?.kind === 'industry') return view.value?.relatedNodes.find(node => node.id === selection.value?.id)
+  return selection.value ? undefined : view.value?.center
 })
 const selectedTrade = computed(() => selection.value?.kind === 'trade'
-  ? view.value.relatedEdges.find(edge => edge.id === selection.value?.id) : undefined)
+  ? view.value?.relatedEdges.find(edge => edge.id === selection.value?.id) : undefined)
 const selectedPath = computed(() => selection.value?.kind === 'path'
-  ? view.value.relatedPaths.find(path => path.route_id === selection.value?.id) : undefined)
-const tradesById = computed(() => new Map(response.value.edges.map(edge => [edge.id, edge])))
-const visibleTradeIds = computed(() => new Set(view.value.edges.map(edge => edge.id)))
-const visiblePathIds = computed(() => new Set(view.value.paths.map(path => path.route_id)))
+  ? view.value?.relatedPaths.find(path => path.route_id === selection.value?.id) : undefined)
+const tradesById = computed(() => new Map(response.value?.edges.map(edge => [edge.id, edge])))
+const visibleTradeIds = computed(() => new Set(view.value?.edges.map(edge => edge.id)))
+const visiblePathIds = computed(() => new Set(view.value?.paths.map(path => path.route_id)))
 const pathTrades = computed(() => (selectedPath.value?.edge_ids ?? []).flatMap(id => {
   const trade = tradesById.value.get(id)
   return trade ? [trade] : []
 }))
-const mapping = computed(() => response.value.mappings.find(item => item.industry_code === selectedIndustry.value?.id))
+const mapping = computed(() => response.value?.mappings.find(item => item.industry_code === selectedIndustry.value?.id))
 const highlightEdges = computed(() => {
   if (selectedTrade.value) return new Set([selectedTrade.value.id])
   if (selectedPath.value) return new Set(selectedPath.value.edge_ids)
   if (selection.value?.kind === 'industry' && selectedIndustry.value) {
     const code = selectedIndustry.value.id
-    return new Set(view.value.edges.filter(edge => edge.source === code || edge.target === code).map(edge => edge.id))
+    return new Set(view.value?.edges.filter(edge => edge.source === code || edge.target === code).map(edge => edge.id))
   }
   return new Set<string>()
 })
@@ -79,30 +83,31 @@ const highlightNodes = computed(() => {
 const outsideCanvas = computed(() => selectedIndustry.value ? !vertices.value.has(selectedIndustry.value.id)
   : selectedTrade.value ? !visibleTradeIds.value.has(selectedTrade.value.id)
     : selectedPath.value ? !visiblePathIds.value.has(selectedPath.value.route_id) : false)
-const matchingPaths = computed(() => view.value.relatedPaths.filter(path => selectedTrade.value
-  ? path.edge_ids.includes(selectedTrade.value.id) : selectedIndustry.value && path.path_codes.includes(selectedIndustry.value.id)))
-const sourceUrl = computed(() => externalLink(response.value.provenance.source_url))
-const unit = computed(() => response.value.provenance.unit === 'million_KRW' ? '백만원' : response.value.provenance.unit)
-const priceBasis = computed(() => response.value.provenance.price_basis === 'producer_price' ? '생산자가격' : response.value.provenance.price_basis)
-const emptyMessage = computed(() => ({
+const matchingPaths = computed(() => view.value?.relatedPaths.filter(path => selectedTrade.value
+  ? path.edge_ids.includes(selectedTrade.value.id) : selectedIndustry.value && path.path_codes.includes(selectedIndustry.value.id)) ?? [])
+const sourceUrl = computed(() => externalLink(response.value?.provenance.source_url))
+const unit = computed(() => response.value?.provenance.unit === 'million_KRW' ? '백만원' : response.value?.provenance.unit)
+const priceBasis = computed(() => response.value?.provenance.price_basis === 'producer_price' ? '생산자가격' : response.value?.provenance.price_basis)
+const emptyMessage = computed(() => response.value && ({
   inactive: '비활성 주제의 산업 관계는 제공되지 않습니다.',
   no_match: '비교한 산업 프로필 범위에서 연결된 산업이 없습니다.',
   insufficient_evidence: '산업을 연결할 근거가 충분하지 않습니다.',
   mapped: '현재 응답에 표시할 중심 산업이 없습니다.',
 })[response.value.status.mapping_status])
 
-const nodes = computed<Node[]>(() => view.value.nodes.map(({ node, position, radius, role, hop }) => ({
+const nodes = computed<Node[]>(() => view.value?.nodes.map(({ node, position, radius, role, hop }) => ({
   id: node.id, type: 'industry', position: { x: position.x - 52, y: position.y - radius },
   data: {
     node, radius, role, hop,
     dim: highlightNodes.value.size > 0 && !outsideCanvas.value && !highlightNodes.value.has(node.id) && role !== 'anchor',
   },
   selected: selection.value?.kind === 'industry' && selection.value.id === node.id,
-})))
+})) ?? [])
 const edges = computed<Edge[]>(() => {
-  const pairs = new Set(view.value.edges.map(edge => edge.source + ':' + edge.target))
-  const maxAmount = Math.max(1, ...view.value.edges.map(edge => Math.abs(edge.amount_million_krw)))
-  return view.value.edges.map(trade => {
+  const trades = view.value?.edges ?? []
+  const pairs = new Set(trades.map(edge => edge.source + ':' + edge.target))
+  const maxAmount = Math.max(1, ...trades.map(edge => Math.abs(edge.amount_million_krw)))
+  return trades.map(trade => {
     const source = vertices.value.get(trade.source)!
     const target = vertices.value.get(trade.target)!
     const marked = highlightEdges.value.has(trade.id)
@@ -137,16 +142,18 @@ function select(kind: Selection['kind'], id: string) { selection.value = id ? { 
 function selectOption(kind: Selection['kind'], event: Event) { select(kind, (event.target as HTMLSelectElement).value) }
 function selectEdge(event: EdgeMouseEvent) { select('trade', event.edge.id) }
 function changeCenter(code: string) {
-  if (!view.value.centers.some(node => node.id === code)) return
+  if (!view.value?.centers.some(node => node.id === code)) return
   centerChoice.value = code
+  centerFallback.value = ''
   selection.value = null
   emit('focusIndustry', code)
 }
 
 function fit() {
-  if (!canvas.value || !view.value.nodes.length) return
-  const width = Math.max(52, ...view.value.nodes.map(vertex => Math.abs(vertex.position.x) + 55))
-  const height = Math.max(67, ...view.value.nodes.map(vertex => Math.abs(vertex.position.y) + 67))
+  const vertices = view.value?.nodes
+  if (!canvas.value || !vertices?.length || !flow.viewportHelper.value.viewportInitialized) return
+  const width = Math.max(52, ...vertices.map(vertex => Math.abs(vertex.position.x) + 55))
+  const height = Math.max(67, ...vertices.map(vertex => Math.abs(vertex.position.y) + 67))
   const zoom = Math.max(.27, Math.min(1.12, (canvas.value.clientWidth - 24) / (2 * width), (canvas.value.clientHeight - 22) / (2 * height)))
   void flow.setCenter(0, 0, { zoom, duration: 0 })
 }
@@ -195,11 +202,32 @@ watch(canvas, (current, previous) => {
   if (previous) canvasSize?.unobserve(previous)
   if (current) { canvasSize?.observe(current); fit() }
 }, { flush: 'post' })
-watch(() => props.graph, () => { selection.value = null }, { flush: 'sync' })
-watch(view, current => {
-  if (centerChoice.value && !current.centers.some(node => node.id === centerChoice.value)) centerChoice.value = ''
+watch(() => props.graph, async graph => {
+  const focusWasInside = shell.value?.contains(document.activeElement)
+  selection.value = null
+  centerFallback.value = ''
+  if (graph) {
+    const center = view.value?.center
+    if (centerChoice.value && centerChoice.value !== center?.id) {
+      centerFallback.value = center
+        ? `${centerChoice.value} 산업을 현재 응답에서 중심으로 표시할 수 없어 ${center.industry_name} (${center.id})을 중심으로 표시합니다.`
+        : `${centerChoice.value} 산업을 현재 응답에서 중심으로 표시할 수 없습니다.`
+    }
+    centerChoice.value = center?.id ?? ''
+    return
+  }
+
+  flow.setEdges([])
+  flow.setNodes([])
+  if (focusWasInside) {
+    await nextTick()
+    if (document.activeElement === document.body || document.activeElement === dialog.value) {
+      hopControls.value?.querySelector<HTMLButtonElement>('button[aria-pressed="true"]')?.focus()
+    }
+  }
+}, { immediate: true })
+watch(view, () => {
   if (selection.value && !selectedIndustry.value && !selectedTrade.value && !selectedPath.value) selection.value = null
-  if (!current.center && full.value) dialog.value?.close()
   fit()
 }, { flush: 'post' })
 </script>
@@ -207,9 +235,9 @@ watch(view, current => {
 <template>
   <dialog :id="dialogId" ref="dialog" class="graph-dialog topic-graph-dialog" aria-label="주제 산업 관계 전체 화면" @close="closeFullscreen" />
   <Teleport :to="'#' + dialogId" :disabled="!full">
-    <section v-if="view.center" class="topic-graph" :class="{ 'topic-graph--compact': compact }" aria-label="산업 거래 네트워크">
-      <p v-if="full && graph.dataset === 'mock'" class="demo-banner"><strong>DEMO DATA</strong> 합성 주제 검증 세대</p>
-      <div v-if="!compact && topicMap.items.length" class="topic-map" data-testid="topic-industry-mapping">
+    <section ref="shell" class="topic-graph" :class="{ 'topic-graph--compact': compact }" aria-label="산업 거래 네트워크">
+      <p v-if="full" class="demo-banner"><strong>DEMO DATA</strong> 합성 주제 검증 세대</p>
+      <div v-if="!compact && view?.center && topicMap.items.length" class="topic-map" data-testid="topic-industry-mapping">
         <div class="topic-map-controls">
           <h3>Topic 산업 매핑</h3>
           <label>산업 매핑 근거<select :value="selectedMapping?.industry_code ?? ''" @change="selectOption('mapping', $event)">
@@ -240,7 +268,7 @@ watch(view, current => {
         </div>
       </div>
       <div v-if="!compact" class="topic-graph-controls">
-        <div class="topic-graph-hops" role="group" aria-label="연결 범위">
+        <div ref="hopControls" class="topic-graph-hops" role="group" aria-label="연결 범위">
           <button v-for="hop in ([1, 2] as const)" :key="hop" type="button" class="button" :aria-pressed="hops === hop"
                   @click="emit('changeHops', hop)">{{ hop }}홉</button>
         </div>
@@ -249,7 +277,7 @@ watch(view, current => {
           <option value="supply">중심 산업에 공급</option>
           <option value="use">중심 산업의 생산물 사용</option>
         </select></label>
-        <label v-if="view.centers.length > 1">중심 산업<select :value="view.center.id" @change="changeCenter(($event.target as HTMLSelectElement).value)">
+        <label v-if="view?.center && view.centers.length > 1">중심 산업<select :value="view.center.id" @change="changeCenter(($event.target as HTMLSelectElement).value)">
           <option v-for="option in view.centers" :key="option.id" :value="option.id">{{ option.industry_name }} · {{ option.id }}</option>
         </select></label>
         <button type="button" class="button" :disabled="!selection" @click="selection = null">선택 초기화</button>
@@ -257,8 +285,12 @@ watch(view, current => {
           {{ full ? '전체 화면 닫기' : '전체 화면' }}
         </button>
       </div>
-      <p v-if="loading" class="topic-graph-note" role="status">{{ hops }}홉 산업 거래를 불러오는 중입니다.</p>
-      <div class="topic-graph-body">
+      <p :class="{ 'topic-graph-note': centerFallback }" :data-testid="centerFallback ? 'topic-industry-center-fallback' : undefined"
+         role="status">{{ centerFallback }}</p>
+      <p v-if="loading" class="topic-graph-note" data-testid="topic-industry-pending" role="status">{{ hops }}홉 산업 거래를 불러오는 중입니다.</p>
+      <DataState v-else-if="error" :error="error" @retry="emit('retry')" />
+      <p v-else-if="response && !view?.center" class="data-state compact" data-testid="topic-industry-empty" role="status">{{ emptyMessage }}</p>
+      <div v-if="response && view?.center" class="topic-graph-body">
         <div ref="canvas" class="topic-graph-canvas" data-testid="topic-industry-graph" :data-hops="activeHops" :aria-busy="loading || undefined">
           <div class="topic-graph-tools" role="group" aria-label="그래프 보기 설정">
             <button class="button icon-only" type="button" aria-label="그래프 확대" @click="zoom('in')"><Icon name="plus" :size="16" /></button>
@@ -268,7 +300,7 @@ watch(view, current => {
           <p v-if="!view.edges.length" class="topic-graph-no-trades">이 범위에 표시할 거래가 없습니다.</p>
           <VueFlow :id="instance" :nodes="nodes" :edges="edges" :min-zoom=".27" :max-zoom="3"
                    :nodes-draggable="false" :nodes-connectable="false" :zoom-on-double-click="false" :zoom-on-scroll="false"
-                   :delete-key-code="null" @edge-click="selectEdge" @pane-click="selection = null">
+                   :delete-key-code="null" @init="fit" @edge-click="selectEdge" @pane-click="selection = null">
             <template #node-industry="{ data }">
               <button type="button" :class="['topic-graph-node', data.role, { 'is-dimmed': data.dim }]"
                       :style="{ '--topic-orb-size': data.radius * 2 + 'px' }"
@@ -368,7 +400,7 @@ watch(view, current => {
           </details>
         </aside>
       </div>
-      <footer class="topic-graph-footer">
+      <footer v-if="response && view?.center" class="topic-graph-footer">
         <ul class="topic-graph-legend" aria-label="그래프 범례">
           <li><i class="anchor" /> 중심 산업</li><li><i class="supplier" /> 공급 산업</li>
           <li><i class="consumer" /> 사용 산업</li><li><i class="both" /> 공급·사용 산업</li>
@@ -385,7 +417,6 @@ watch(view, current => {
         <p>화살표는 공급 → 사용을, 선 굵기는 표시된 공식 거래액의 절댓값을 나타냅니다.</p>
       </footer>
     </section>
-    <p v-else class="data-state compact" data-testid="topic-industry-empty">{{ emptyMessage }}</p>
   </Teleport>
 </template>
 

@@ -96,6 +96,7 @@ function select(value: Tab) {
 }
 
 function changeHops(value: 1 | 2) {
+  if (hops.value === value) return
   hops.value = value
   void run(loadPart)
 }
@@ -140,7 +141,10 @@ function move(value: number) {
           <label v-if="selected === 'timeline'">종료일 · UTC (미포함)<input v-model="end" type="date" /></label>
           <button class="button" type="submit">적용</button>
         </form>
-        <DataState v-if="partLoading || partError || !part" :loading="partLoading" :error="partError" @retry="run(loadPart)" />
+        <TopicIndustryGraph v-if="selected === 'industries'" :graph="part?.kind === 'industries' ? part : undefined"
+                            :hops="hops" :loading="partLoading" :error="partError"
+                            @change-hops="changeHops" @retry="run(loadPart)" />
+        <DataState v-else-if="partLoading || partError || !part" :loading="partLoading" :error="partError" @retry="run(loadPart)" />
         <template v-else-if="part.kind === 'timeline'">
           <template v-if="rows.length">
             <TrendChart :rows="plotted" basis="분석 창" observed />
@@ -179,7 +183,6 @@ function move(value: number) {
           </ul>
           <DataState v-else empty="게시된 사건 연결이 없습니다." />
         </template>
-        <TopicIndustryGraph v-else-if="part.kind === 'industries'" :graph="part" :hops="hops" @change-hops="changeHops" />
         <Pagination v-if="page" :offset="page.offset" :limit="page.limit" :total="page.total" @move="move" />
       </Panel>
     </template>
