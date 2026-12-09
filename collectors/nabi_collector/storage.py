@@ -1,7 +1,7 @@
 import fcntl
 import json
 import os
-from collections.abc import Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass
 from datetime import date
@@ -27,7 +27,9 @@ def bronze_line(record: BronzeRecord) -> str:
 
 
 @contextmanager
-def _publish_text(staging: Path, destination: Path) -> Iterator[TextIO]:
+def _publish_text(
+    staging: Path, destination: Path, *, check_before_commit: Callable[[], None] | None = None,
+) -> Iterator[TextIO]:
     staging.mkdir(mode=0o700, parents=True, exist_ok=True)
     destination.parent.mkdir(parents=True, exist_ok=True)
     if os.path.lexists(destination):
@@ -45,6 +47,8 @@ def _publish_text(staging: Path, destination: Path) -> Iterator[TextIO]:
         # All publishers for this source hold the same lock across this check and rename.
         if os.path.lexists(destination):
             raise FileExistsError("the destination already exists")
+        if check_before_commit is not None:
+            check_before_commit()
         os.rename(temporary_path, destination)
     finally:
         temporary_path.unlink(missing_ok=True)
@@ -139,9 +143,12 @@ class CollectionStorage:
             raise StorageConflict("published file is empty")
         return Completion(ingest_date, count)
 
-    def publish_records(self, ingest_date: date, records: Iterable[BronzeRecord]) -> Completion:
+    def publish_records(
+        self, ingest_date: date, records: Iterable[BronzeRecord], *,
+        check_before_commit: Callable[[], None] | None = None,
+    ) -> Completion:
         count = 0
-        with _publish_text(self.staging_dir, self.bronze_path(ingest_date)) as stream:
+        with _publish_text(self.staging_dir, self.bronze_path(ingest_date), check_before_commit=check_before_commit) as stream:
             for record in records:
                 stream.write(bronze_line(record))
                 count += 1
@@ -149,8 +156,10 @@ class CollectionStorage:
                 raise ValueError("collection did not yield any records")
         return Completion(ingest_date, count)
 
-    def write_completion(self, completion: Completion) -> None:
-        with _publish_text(self.staging_dir, self.completion_path) as stream:
+    def write_completion(
+        self, completion: Completion, *, check_before_commit: Callable[[], None] | None = None,
+    ) -> None:
+        with _publish_text(self.staging_dir, self.completion_path, check_before_commit=check_before_commit) as stream:
             metadata = {
                 "ingest_date": completion.ingest_date.isoformat(),
                 "record_count": completion.record_count,

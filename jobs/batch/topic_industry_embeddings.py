@@ -4,12 +4,13 @@ import argparse
 import fcntl
 import json
 import os
+from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 
 from ai.consumer import DeliveryError, EmbeddingClient
 from ai.contract import make_item, model_for
-from analysis.event_catalog import atomic_json
+from analysis.event_catalog import stage_json
 from analysis.events import digest
 from analysis.industry import load_trade_table
 from analysis.real_preview import validate_topic_space
@@ -19,14 +20,23 @@ from analysis.topic_industry_rights import APPROVED_BOK_SHA256, PROFILE_FIELDS, 
 from analysis.topics import load_space
 
 
-def require_rights(rights, code, revision, at):
+def require_rights(rights, code, revision, at, *, embedding=True):
     purposes = (
-        ("embed", ("description",)), ("persist_vector", ("vector",)),
+        ("persist_vector", ("vector",)),
         ("persist_metadata", (*PROFILE_FIELDS, "description_ref")),
     )
+    if embedding:
+        purposes = (("embed", ("description",)), *purposes)
     if any(rights.decide("real", PROFILE_SOURCE, code, revision, purpose, fields, at=at).status != "allowed"
            for purpose, fields in purposes):
         raise PermissionError("profile_rights_unavailable")
+
+
+@contextmanager
+def profile_send_guard(store: RightsStore, code: str, revision: str):
+    with store.locked(read_only=True, blocking=False):
+        require_rights(store.load(), code, revision, datetime.now(UTC))
+        yield
 
 
 def build(raw, table, space, store: RightsStore, client, output: Path) -> dict:
@@ -45,21 +55,21 @@ def build(raw, table, space, store: RightsStore, client, output: Path) -> dict:
             exact = {row["code"]: ref for row, _, ref in records}
             if {code: proof["revision_id"] for code, proof in existing.verification.items()} != exact:
                 raise ValueError("Profile bundle path belongs to a different immutable input")
-            with store.locked(read_only=True):
+            with store.locked(read_only=True, blocking=False):
                 rights = store.load()
                 for code, revision in exact.items():
                     require_rights(rights, code, revision, datetime.now(UTC))
             return {"status": "reused", "profile_count": len(records), "bundle_sha256": existing.sha256}
-        with store.locked(read_only=True):
+        with store.locked(read_only=True, blocking=False):
             rights = store.load()
             for row, _, revision in records:
                 require_rights(rights, row["code"], revision, datetime.now(UTC))
         published = []
         for row, description, revision in records:
-            with store.locked(read_only=True):
-                require_rights(store.load(), row["code"], revision, datetime.now(UTC))
             item = make_item(model, "real", digest([PROFILE_SOURCE, row["code"]]), revision, description)
-            response, request_sha, response_sha = client.send_profiles(model, [item])
+            response, request_sha, response_sha = client.send_profiles(
+                model, [item], before_send=lambda: profile_send_guard(store, row["code"], revision),
+            )
             result = response[item.embedding_key]
             if result["status"] != "embedded":
                 raise DeliveryError(result["error_code"], result["status"] == "retryable_error")
@@ -70,11 +80,18 @@ def build(raw, table, space, store: RightsStore, client, output: Path) -> dict:
             }})
         bundle = {**raw, "profiles": published}
         load_profile_set(json.dumps(bundle).encode(), table, space)
-        with store.locked(read_only=True):
+        with store.locked(read_only=True, blocking=False):
             rights = store.load()
-            for row, _, revision in records:
-                require_rights(rights, row["code"], revision, datetime.now(UTC))
-            atomic_json(output, bundle)
+
+            def check_storage() -> None:
+                now = datetime.now(UTC)
+                for row, _, revision in records:
+                    require_rights(rights, row["code"], revision, now, embedding=False)
+
+            check_storage()
+            with stage_json(output, bundle) as staged:
+                check_storage()
+                os.replace(staged, output)
         return {"status": "published", "profile_count": len(records),
                 "bundle_sha256": load_profile_set(output.read_bytes(), table, space).sha256}
 

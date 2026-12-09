@@ -1,5 +1,8 @@
 import asyncio
+import http.client
+import io
 import json
+from contextlib import nullcontext
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -123,8 +126,9 @@ class FixtureTransport:
         self.deliveries = []
         self.during_send = during_send
 
-    def send(self, model, dataset, items):
-        self.deliveries.append(json.loads(encode_request(model, dataset, items)))
+    def send(self, model, dataset, items, *, before_send=None):
+        with before_send() if before_send is not None else nullcontext():
+            self.deliveries.append(json.loads(encode_request(model, dataset, items)))
         self.during_send()
         return {item.embedding_key: {
             "status": "embedded", "vector": [1.0] + [0.0] * 1023, "embedded_at": "2026-12-09T00:00:00Z",
@@ -203,3 +207,81 @@ def test_real_consumer_discards_vector_when_storage_grant_changes_before_respons
     assert (state["source"], state["dataset"], state["inference_mode"]) == ("policy-news", "real", "cuda")
     assert state["vector"][:2] == [1.0, 0.0]
     assert TITLE not in str(state)
+
+
+def revoke_before_request_write(monkeypatch, revoke):
+    """Substitute the wire only. urllib still builds and sends the real request."""
+    writes = []
+
+    class Socket:
+        def sendall(self, data):
+            writes.append(data)
+            raise ConnectionResetError("synthetic transport stopped")
+
+        def close(self):
+            pass
+
+    def connect(connection):
+        revoke()
+        connection.sock = Socket()
+
+    monkeypatch.setattr(http.client.HTTPConnection, "connect", connect)
+    return writes
+
+
+def test_real_consumer_blocks_revocation_committed_during_connect(tmp_path, monkeypatch):
+    rights = RightsStore(tmp_path / "rights.json")
+    rights.replace(grants())
+    writes = revoke_before_request_write(monkeypatch, lambda: rights.replace(grants(revoked=True)))
+    client = pending_delivery.EmbeddingClient("http://synthetic.invalid", TOKEN)
+    consumer = PendingConsumer(tmp_path / "state", MODEL, client, dataset="real", rights=rights)
+    item = make_item(MODEL, "real", DOC, REVISION, TITLE)
+
+    counts = consumer.run([item])
+
+    assert writes == []
+    assert counts == {"blocked_source_rights": 1}
+    state = json.loads(consumer.path(item).read_bytes())
+    assert state["status"] == "blocked_source_rights" and state["attempt"] == 0
+
+
+def test_real_socket_write_holds_rights_and_response_allows_revocation(tmp_path, monkeypatch):
+    rights = RightsStore(tmp_path / "rights.json")
+    rights.replace(grants())
+    item = make_item(MODEL, "real", DOC, REVISION, TITLE)
+    written = bytearray()
+
+    class Socket:
+        def sendall(self, data):
+            with pytest.raises(BlockingIOError):
+                with rights.locked(exclusive=True, blocking=False):
+                    pytest.fail("policy replacement acquired the write lock during transmission")
+            written.extend(data)
+
+        def makefile(self, *_):
+            with rights.locked(exclusive=True, blocking=False):
+                pass
+            rights.replace(grants(permissions={"embed": ["title"], "persist_vector": None}))
+            body = json.dumps({
+                **MODEL.identity(), "dataset": "real", "dimension": 1024, "inference_mode": "cuda",
+                "inference_ms": 0, "results": [{
+                    **item.link(), "status": "embedded", "vector": [1.0] + [0.0] * 1023,
+                    "embedded_at": "2026-12-09T00:00:00Z",
+                }],
+            }).encode()
+            return io.BytesIO(f"HTTP/1.1 200 OK\r\nContent-Length: {len(body)}\r\n\r\n".encode() + body)
+
+        def close(self):
+            pass
+
+    def connect(connection):
+        connection.sock = Socket()
+
+    monkeypatch.setattr(http.client.HTTPConnection, "connect", connect)
+    client = pending_delivery.EmbeddingClient("http://synthetic.invalid", TOKEN)
+    consumer = PendingConsumer(tmp_path / "state", MODEL, client, dataset="real", rights=rights)
+
+    assert consumer.run([item]) == {"blocked_source_rights": 1}
+    assert TITLE.encode() in written
+    state = json.loads(consumer.path(item).read_bytes())
+    assert state["status"] == "blocked_source_rights" and "vector" not in state

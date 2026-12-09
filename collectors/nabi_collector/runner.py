@@ -1,4 +1,5 @@
 from collections.abc import Callable, Iterable
+from contextlib import AbstractContextManager, nullcontext
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from hashlib import sha256
@@ -22,12 +23,15 @@ def run_collection(
     collector: Collector, data_dir: Path, collection_id: str, *, window: Window | None = None,
     receive: Callable[[ResponseAudit], Iterable[SourceRecord]] | None = None,
     completeness_ref: str | None = None,
+    publication_guard: Callable[[], AbstractContextManager[Callable[[], None]]] | None = None,
 ) -> CollectionResult:
     storage = CollectionStorage(data_dir, collector.source, collection_id)
     if completeness_ref is not None and (not isinstance(completeness_ref, str) or not completeness_ref.strip()):
         raise ValueError("Expected a completeness evidence reference")
     if window is None and (receive is not None or completeness_ref is not None):
         raise ValueError("Expected a synthetic coverage window")
+    if window is not None and publication_guard is not None:
+        raise ValueError("Source rights guards apply to direct collection publications")
     journal = CollectionJournal(data_dir, storage, window) if window else None
     with storage.lock_source():
         completed = storage.read_completion()
@@ -40,7 +44,8 @@ def run_collection(
         if recovered is not None:
             if journal:
                 journal.reconcile(recovered)
-            storage.write_completion(recovered)
+            with publication_guard() if publication_guard is not None else nullcontext() as check_commit:
+                storage.write_completion(recovered, check_before_commit=check_commit)
             return CollectionResult("recovered", recovered)
 
         collected_at = datetime.now(UTC)
@@ -54,8 +59,10 @@ def run_collection(
             )
             for record in collector.collect()
         )
-        completion = storage.publish_records(collected_at.date(), records)
-        storage.write_completion(completion)
+        # Keep the source writer lock while a rights guard serializes both renames.
+        with publication_guard() if publication_guard is not None else nullcontext() as check_commit:
+            completion = storage.publish_records(collected_at.date(), records, check_before_commit=check_commit)
+            storage.write_completion(completion, check_before_commit=check_commit)
         return CollectionResult("published", completion)
 
 

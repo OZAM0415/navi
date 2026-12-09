@@ -129,12 +129,15 @@ class RightsStore:
         return RightsSnapshot.parse(json.loads(self.path.read_bytes(), object_pairs_hook=unique_fields))
 
     @contextmanager
-    def locked(self, *, exclusive: bool = False, read_only: bool = False) -> Iterator[None]:
+    def locked(
+        self, *, exclusive: bool = False, read_only: bool = False, blocking: bool = True,
+    ) -> Iterator[None]:
         lock_path = self.path.with_name(f".{self.path.name}.lock")
         if read_only and exclusive:
             raise ValueError("Read-only rights locks must be shared")
         with lock_path.open("rb" if read_only else "a") as lock:
-            fcntl.flock(lock.fileno(), fcntl.LOCK_EX if exclusive else fcntl.LOCK_SH)
+            operation = fcntl.LOCK_EX if exclusive else fcntl.LOCK_SH
+            fcntl.flock(lock.fileno(), operation if blocking else operation | fcntl.LOCK_NB)
             yield
 
     def replace(self, value: dict) -> RightsSnapshot:

@@ -197,8 +197,9 @@ def test_profile_bundle_is_pinned_to_reviewed_text_and_current_rights(tmp_path):
         calls = 0
         revoke = False
 
-        def send_profiles(self, model, items):
-            self.calls += 1
+        def send_profiles(self, model, items, *, before_send):
+            with before_send():
+                self.calls += 1
             item, = items
             row = bundle["profiles"][self.calls - 1]
             revision = profile_revision(bundle["profile_version"], APPROVED_BOK_SHA256, row)
@@ -229,3 +230,41 @@ def test_profile_bundle_is_pinned_to_reviewed_text_and_current_rights(tmp_path):
     before = output.read_bytes()
     assert build(bundle, table, SPACE, rights, client, output)["status"] == "reused"
     assert client.calls == 33 and output.read_bytes() == before
+
+
+def test_profile_transmission_blocks_revocation_committed_during_connect(tmp_path, monkeypatch):
+    from datetime import timedelta
+
+    from ai.consumer import EmbeddingClient
+    from ai.tests.test_real_preview import TOKEN, revoke_before_request_write
+    from analysis.source_rights import RightsStore
+    from analysis.topic_industry_rights import APPROVED_BOK_SHA256, PROFILE_FIELDS, PROFILE_SOURCE
+    from jobs.batch.topic_industry_embeddings import build
+
+    table, bundle = profile_fixture()
+    table = replace(table, source_sha256=APPROVED_BOK_SHA256)
+    bundle["trade_table_sha256"] = APPROVED_BOK_SHA256
+    for row in bundle["profiles"]:
+        row.pop("vector")
+        row.pop("inference")
+    rights = RightsStore(tmp_path / "rights.json")
+    policy = {
+        "dataset": "real", "source": PROFILE_SOURCE, "policy_id": "fixture-profiles", "evidence_ref": "fixture:review",
+        "effective_from": (datetime.now(UTC) - timedelta(days=1)).isoformat(), "expires_at": None,
+        "permissions": {
+            "embed": ["description"], "persist_vector": ["vector"],
+            "persist_metadata": [*PROFILE_FIELDS, "description_ref"],
+        },
+    }
+    rights.replace({"schema_version": 1, "policies": [policy]})
+    writes = revoke_before_request_write(
+        monkeypatch, lambda: rights.replace({"schema_version": 1, "policies": [{**policy, "revoked": True}]}),
+    )
+
+    output = tmp_path / "profiles.json"
+    try:
+        with pytest.raises(PermissionError, match="profile_rights_unavailable"):
+            build(bundle, table, SPACE, rights, EmbeddingClient("http://synthetic.invalid", TOKEN), output)
+    finally:
+        assert writes == []
+        assert not output.exists()

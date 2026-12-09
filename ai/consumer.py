@@ -6,16 +6,18 @@ import os
 import tempfile
 import time
 from collections import Counter
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
+from contextlib import AbstractContextManager, ExitStack, contextmanager
 from datetime import UTC, datetime
 from email.utils import parsedate_to_datetime
+from functools import partial
 from hashlib import sha256
-from http.client import HTTPException
+from http.client import HTTPConnection, HTTPException, HTTPSConnection
 from pathlib import Path
 from typing import TYPE_CHECKING
 from urllib.error import HTTPError
 from urllib.parse import urlsplit
-from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
+from urllib.request import HTTPHandler, HTTPRedirectHandler, HTTPSHandler, ProxyHandler, Request, build_opener
 
 from ai.contract import (
     DIMENSION, MAX_BODY, MAX_ITEMS, REAL_PREVIEW_SOURCE, REAL_PROFILE_SOURCE, REAL_QUERY_SOURCE,
@@ -28,6 +30,7 @@ if TYPE_CHECKING:
 
 MAX_RESPONSE = 2 * 1024 * 1024
 MAX_ATTEMPTS = 5
+SendGuard = Callable[[], AbstractContextManager[None]]
 
 
 class DeliveryError(Exception):
@@ -40,6 +43,52 @@ class DeliveryError(Exception):
 class RejectRedirects(HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         return None
+
+
+class HandoffRejected(Exception):
+    """Keep authorization errors distinct from socket errors urllib wraps as URLError."""
+
+    def __init__(self, error: OSError) -> None:
+        super().__init__(str(error))
+        self.error = error
+
+
+class _GuardedConnection:
+    def __init__(self, *args, before_send: SendGuard, **kwargs) -> None:
+        self.before_send = before_send
+        super().__init__(*args, **kwargs)
+
+    def send(self, data) -> None:
+        if self.sock is None:
+            self.connect()
+        # The HTTP client can write headers and body separately. Check both writes,
+        # after connection setup and under the same lock used by policy replacement.
+        with ExitStack() as stack:
+            try:
+                stack.enter_context(self.before_send())
+            except OSError as error:
+                raise HandoffRejected(error) from error
+            super().send(data)
+
+
+class _GuardedHTTPConnection(_GuardedConnection, HTTPConnection):
+    pass
+
+
+class _GuardedHTTPSConnection(_GuardedConnection, HTTPSConnection):
+    pass
+
+
+def guarded_opener(before_send: SendGuard):
+    class GuardedHTTPHandler(HTTPHandler):
+        def http_open(self, request):
+            return self.do_open(partial(_GuardedHTTPConnection, before_send=before_send), request)
+
+    class GuardedHTTPSHandler(HTTPSHandler):
+        def https_open(self, request):
+            return self.do_open(partial(_GuardedHTTPSConnection, before_send=before_send), request)
+
+    return build_opener(ProxyHandler({}), RejectRedirects(), GuardedHTTPHandler(), GuardedHTTPSHandler())
 
 
 def retry_seconds(header: str | None) -> float:
@@ -65,24 +114,37 @@ class EmbeddingClient:
         self.token, self.timeout = token, timeout
         self.opener = build_opener(ProxyHandler({}), RejectRedirects())
 
-    def send(self, model: Model, dataset: str, items: list[Item]) -> dict[str, dict]:
-        return self._send(model, dataset, items, REAL_PREVIEW_SOURCE)[0]
+    def send(
+        self, model: Model, dataset: str, items: list[Item], *, before_send: SendGuard | None = None,
+    ) -> dict[str, dict]:
+        if dataset == "real" and before_send is None:
+            raise ValueError("Real document delivery requires a rights guard")
+        return self._send(model, dataset, items, REAL_PREVIEW_SOURCE, before_send=before_send)[0]
 
     def send_query(self, model: Model, items: list[Item]) -> dict[str, dict]:
         return self._send(model, "real", items, REAL_QUERY_SOURCE)[0]
 
-    def send_profiles(self, model: Model, items: list[Item]) -> tuple[dict[str, dict], str, str]:
-        return self._send(model, "real", items, REAL_PROFILE_SOURCE)
+    def send_profiles(
+        self, model: Model, items: list[Item], *, before_send: SendGuard,
+    ) -> tuple[dict[str, dict], str, str]:
+        return self._send(model, "real", items, REAL_PROFILE_SOURCE, before_send=before_send)
 
-    def _send(self, model: Model, dataset: str, items: list[Item], source: str) -> tuple[dict[str, dict], str, str]:
+    def _send(
+        self, model: Model, dataset: str, items: list[Item], source: str, *, before_send: SendGuard | None = None,
+    ) -> tuple[dict[str, dict], str, str]:
         request_body = encode_request(model, dataset, items, real_source=source)
         request = Request(
             self.url, data=request_body, method="POST",
             headers={"Authorization": f"Bearer {self.token}", "Content-Type": "application/json"},
         )
+        if before_send is not None and (not math.isfinite(self.timeout) or self.timeout <= 0):
+            raise ValueError("Guarded HTTP writes require a finite positive timeout")
+        opener = guarded_opener(before_send) if before_send is not None else self.opener
         try:
-            with self.opener.open(request, timeout=self.timeout) as response:
+            with opener.open(request, timeout=self.timeout) as response:
                 body = response.read(MAX_RESPONSE + 1)
+        except HandoffRejected as error:
+            raise error.error from None
         except HTTPError as error:
             with error:
                 status = error.code
@@ -136,6 +198,12 @@ def validate_response(model: Model, dataset: str, items: list[Item], data: dict)
     return validated
 
 
+class _RevokedDelivery(PermissionError):
+    def __init__(self, keys: set[str]) -> None:
+        super().__init__("embedding_rights_unavailable")
+        self.keys = keys
+
+
 class PendingConsumer:
     def __init__(
         self, root: Path, model: Model, client: EmbeddingClient, *, dataset: str = "mock",
@@ -153,7 +221,9 @@ class PendingConsumer:
     def path(self, item: Item) -> Path:
         return self.root / item.embedding_key[:2] / f"{item.embedding_key}.json"
 
-    def _write(self, item: Item, attempt: int, result: dict) -> None:
+    def _write(
+        self, item: Item, attempt: int, result: dict, *, check_before_replace: Callable[[], None] | None = None,
+    ) -> None:
         path = self.path(item)
         path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         record = {
@@ -169,6 +239,8 @@ class PendingConsumer:
                 json.dump(record, temp, ensure_ascii=False, allow_nan=False)
                 temp.flush()
                 os.fsync(temp.fileno())
+            if check_before_replace is not None:
+                check_before_replace()
             os.replace(temporary, path)
         finally:
             temporary.unlink(missing_ok=True)
@@ -187,11 +259,19 @@ class PendingConsumer:
         if self.rights is not None:
             self._check_item(item)
             if "vector" in result:
-                with self.rights.locked(read_only=True):
-                    if not self._allowed(self.rights.load(), item, "persist_vector", "vector", datetime.now(UTC)):
+                with self.rights.locked(read_only=True, blocking=False):
+                    rights = self.rights.load()
+
+                    def permitted() -> None:
+                        if not self._allowed(rights, item, "persist_vector", "vector", datetime.now(UTC)):
+                            raise _RevokedDelivery({item.embedding_key})
+
+                    try:
+                        permitted()
+                        self._write(item, attempt, result, check_before_replace=permitted)
+                    except _RevokedDelivery:
                         self._write(item, max(0, attempt - 1), {"status": "blocked_source_rights"})
                         return False
-                    self._write(item, attempt, result)
                     return True
         self._write(item, attempt, result)
         return True
@@ -202,7 +282,7 @@ class PendingConsumer:
                 self.write(item, attempt, {"status": "in_progress"})
             return items
 
-        with self.rights.locked(read_only=True):
+        with self.rights.locked(read_only=True, blocking=False):
             snapshot = self.rights.load()
             prepared = []
             for item, attempt in items:
@@ -221,17 +301,41 @@ class PendingConsumer:
                     counts["blocked_source_rights"] += 1
         return ready
 
+    @contextmanager
+    def _send_guard(self, batch: list[Item]):
+        with self.rights.locked(read_only=True, blocking=False):
+            rights = self.rights.load()
+            denied = {item.embedding_key for item in batch if not self._can_send(rights, item)}
+            if denied:
+                raise _RevokedDelivery(denied)
+            yield
+
     def process_batch(self, items: list[tuple[Item, int]], counts: Counter) -> None:
         items = self._prepare(items, counts)
-        if not items:
+        while items:
+            batch = [item for item, _ in items]
+            options = {"before_send": partial(self._send_guard, batch)} if self.rights is not None else {}
+            try:
+                outcomes = self.client.send(self.model, self.dataset, batch, **options)
+                retry_after = 0
+                break
+            except _RevokedDelivery as error:
+                for item, attempt in items:
+                    if item.embedding_key in error.keys:
+                        self._write(item, attempt - 1, {"status": "blocked_source_rights"})
+                        counts["blocked_source_rights"] += 1
+                items = [(item, attempt) for item, attempt in items if item.embedding_key not in error.keys]
+            except BlockingIOError:
+                for item, attempt in items:
+                    self._write(item, attempt - 1, {"status": "in_progress"})
+                raise
+            except DeliveryError as error:
+                status = "retryable_error" if error.retryable else "permanent_error"
+                outcomes = {item.embedding_key: {"status": status, "error_code": str(error)} for item in batch}
+                retry_after = error.retry_after
+                break
+        else:
             return
-        try:
-            outcomes = self.client.send(self.model, self.dataset, [item for item, _ in items])
-            retry_after = 0
-        except DeliveryError as error:
-            status = "retryable_error" if error.retryable else "permanent_error"
-            outcomes = {item.embedding_key: {"status": status, "error_code": str(error)} for item, _ in items}
-            retry_after = error.retry_after
 
         for item, attempt in items:
             outcome = outcomes[item.embedding_key]

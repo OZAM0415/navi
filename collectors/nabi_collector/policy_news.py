@@ -54,7 +54,8 @@ class _NoDoctype(ET.TreeBuilder):
 
 
 def _download(
-    settings: PolicyNewsSettings, day: date, end_day: date | None = None, *, audit: ResponseAudit | None = None,
+    settings: PolicyNewsSettings, day: date, end_day: date | None = None, *,
+    audit: ResponseAudit | None = None, opener=None,
 ) -> bytes:
     endpoint = urlsplit(settings.endpoint)
     if (
@@ -76,7 +77,8 @@ def _download(
     })
     request = Request(f"https://{HOST}{LIST_PATH}?{query}", headers={"Accept": "application/xml"})
     try:
-        opener = build_opener(ProxyHandler({}), _NoRedirect())
+        if opener is None:
+            opener = build_opener(ProxyHandler({}), _NoRedirect())
         with opener.open(request, timeout=20) as response:
             if audit is not None:
                 audit.http_status = response.status

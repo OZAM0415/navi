@@ -4,11 +4,14 @@ import argparse
 import json
 import os
 import sys
+from contextlib import contextmanager
 from dataclasses import asdict
 from datetime import UTC, datetime
+from functools import partial
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
+from ai.consumer import HandoffRejected, guarded_opener
 from analysis.event_catalog import atomic_json
 from analysis.events import digest, utc
 from analysis.search_contract import fsync_directory
@@ -44,16 +47,31 @@ def approved(path, at):
     return approval, ZoneInfo(approval["quota_timezone"])
 
 
+def require_rights(rights, at):
+    if any(rights.decide("real", SOURCE, None, None, purpose, METADATA, at=at).status != "allowed"
+           for purpose in ("collect", "persist_metadata")):
+        raise PermissionError("policy_news_collection_rights_unavailable")
+    # The API response is fetched in whole-day batches. Pause on item exceptions for review.
+    if any(rule["dataset"] == "real" and rule["source"] == SOURCE and "doc_id" in rule
+           and datetime.fromisoformat(rule["effective_from"]) <= at for rule in rights.policies):
+        raise PermissionError("policy_news_collection_has_document_exceptions")
+
+
 def permit(store, at):
-    with store.locked(read_only=True):
+    with store.locked(read_only=True, blocking=False):
+        require_rights(store.load(), at)
+
+
+@contextmanager
+def rights_guard(store):
+    with store.locked(read_only=True, blocking=False):
         rights = store.load()
-        if any(rights.decide("real", SOURCE, None, None, purpose, METADATA, at=at).status != "allowed"
-               for purpose in ("collect", "persist_metadata")):
-            raise PermissionError("policy_news_collection_rights_unavailable")
-        # The API response is fetched in whole-day batches. Pause on item exceptions for review.
-        if any(rule["dataset"] == "real" and rule["source"] == SOURCE and "doc_id" in rule
-               and datetime.fromisoformat(rule["effective_from"]) <= at for rule in rights.policies):
-            raise PermissionError("policy_news_collection_has_document_exceptions")
+
+        def check():
+            require_rights(rights, datetime.now(UTC))
+
+        check()
+        yield check
 
 
 def collection_receipt(storage, evidence_path):
@@ -107,7 +125,7 @@ def collect(config, runner):
                               timeout=60, attempts=1, replay_interrupted=False))["exit_code"]
 
 
-def one_slot(approval_path, rights, collection, slot, day, evidence_path, receive=_download):
+def one_slot(approval_path, rights, collection, slot, day, evidence_path, receive=None):
     now = datetime.now(UTC)
     approval, zone = approved(approval_path, now)
     if now.astimezone(zone).date() != day:
@@ -123,8 +141,14 @@ def one_slot(approval_path, rights, collection, slot, day, evidence_path, receiv
         file.flush()
         os.fsync(file.fileno())
     fsync_directory(evidence_path.parent)
+    guarded_rights = partial(rights_guard, store)
+    if receive is None:
+        receive = partial(_download, opener=guarded_opener(guarded_rights))
     try:
-        body = receive(policy_news_settings(os.environ), day, audit=audit)
+        try:
+            body = receive(policy_news_settings(os.environ), day, audit=audit)
+        except HandoffRejected as error:
+            raise error.error from None
         summary, records, issue = inspect_response(body, day, day, audit)
         if issue:
             raise PolicyNewsError(issue)
@@ -135,7 +159,10 @@ def one_slot(approval_path, rights, collection, slot, day, evidence_path, receiv
         atomic_json(evidence_path, evidence)
         fsync_directory(evidence_path.parent)
         if records:
-            run_collection(SnapshotCollector(records), collection, f"policy-news-forward-{slot}")
+            run_collection(
+                SnapshotCollector(records), collection, f"policy-news-forward-{slot}",
+                publication_guard=guarded_rights,
+            )
     except Exception as error:
         evidence.update(status="failed", reason=str(error) if isinstance(error, PolicyNewsError) else type(error).__name__,
                         audit=asdict(audit))
