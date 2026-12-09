@@ -14,13 +14,17 @@ from fastapi import Depends, FastAPI, HTTPException, Query, Response
 from fastapi.exceptions import RequestValidationError, ResponseValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
-from pydantic import AwareDatetime, BaseModel
+from pydantic import AwareDatetime
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from ai.consumer import EmbeddingClient
+from analysis.topic_serving_store import INVALID as TOPIC_PROFILE_ERRORS
 from api import schemas as s
 from api import service
 from api.repository import ReadState, Repository
+from api.topic_profile import TopicProfile
+from api.topic_routes import TopicNoStore, topic_router
+from api.topic_serving import TopicServingRepository
 
 PREFIX = "/api/v1"
 MAX_SEARCH_BYTES = 32 * 1024
@@ -37,6 +41,7 @@ class Settings:
     ai_token: str | None = None
     ai_timeout: float = 5.0
     cors_origins: tuple[str, ...] = ()
+    topic_profile: Path | None = None
 
     def __post_init__(self) -> None:
         if not 0.05 <= self.refresh_seconds <= 3600 or not 0.05 <= self.ai_timeout <= 30:
@@ -52,11 +57,13 @@ class Settings:
     @classmethod
     def from_env(cls) -> "Settings":
         search_root = os.getenv("NABI_API_SEARCH_ROOT")
+        topic_profile = os.getenv("NABI_API_TOPIC_PROFILE")
         return cls(Path(os.getenv("NABI_API_SERVING_ROOT", ".data/serving")), Path(search_root) if search_root else None,
                    float(os.getenv("NABI_API_REFRESH_SECONDS", "5")), os.getenv("NABI_API_AI_ORIGIN"),
                    os.getenv("NABI_AI_TOKEN") if os.getenv("NABI_API_AI_ORIGIN") else None,
                    float(os.getenv("NABI_API_AI_TIMEOUT", "5")),
-                   tuple(origin.strip() for origin in os.getenv("NABI_API_CORS_ORIGINS", "").split(",") if origin.strip()))
+                   tuple(origin.strip() for origin in os.getenv("NABI_API_CORS_ORIGINS", "").split(",") if origin.strip()),
+                   Path(topic_profile) if topic_profile else None)
 
 
 class SearchBodyLimit:
@@ -91,22 +98,18 @@ class SearchBodyLimit:
         await self.app(scope, replay, send)
 
 
-class Paging(BaseModel):
-    limit: Annotated[int, Query(ge=1, le=100)] = 20
-    offset: Annotated[int, Query(ge=0)] = 0
-
-    def page[T](self, records: list[T] | tuple[T, ...]) -> s.Page[T]:
-        return s.Page(items=list(records[self.offset:self.offset + self.limit]), limit=self.limit,
-                      offset=self.offset, total=len(records))
-
-
 def envelope[T](state: ReadState, data: T) -> dict:
     return {**state.view.generation.model_dump(), "stale": state.previous, "data": data}
 
 
-def create_app(settings: Settings | None = None) -> FastAPI:
+def create_app(settings: Settings | None = None, *, topic_repository: TopicServingRepository | None = None) -> FastAPI:
     settings = settings or Settings.from_env()
     repo = Repository(settings.serving_root, settings.search_root)
+    if topic_repository is None and settings.topic_profile is not None:
+        try:
+            topic_repository = TopicProfile.model_validate_json(settings.topic_profile.read_bytes()).repository()
+        except TOPIC_PROFILE_ERRORS:
+            LOG.warning("topic_profile_unavailable")
     client = EmbeddingClient(settings.ai_origin, settings.ai_token, settings.ai_timeout) if settings.ai_origin else None
     search_slots = BoundedSemaphore(4)
 
@@ -134,6 +137,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         app.add_middleware(CORSMiddleware, allow_origins=list(settings.cors_origins), allow_methods=["GET", "POST"],
                            allow_headers=["Content-Type"], expose_headers=["X-NABI-Serving-Generation"])
 
+    app.add_middleware(TopicNoStore)
+    app.include_router(topic_router(topic_repository))
+
     @app.exception_handler(RequestValidationError)
     async def invalid_request(_request, _error):
         return JSONResponse({"error": {"code": "invalid_request"}}, status_code=422)
@@ -156,7 +162,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return state
 
     Active = Annotated[ReadState, Depends(active)]
-    Pagination = Annotated[Paging, Depends()]
+    Pagination = Annotated[s.Paging, Depends()]
     Sort = Literal["recent", "trend", "documents"]
 
     @app.get("/health")

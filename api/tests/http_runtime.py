@@ -4,6 +4,7 @@ import json
 import socket
 import time
 from contextlib import contextmanager
+from pathlib import Path
 from threading import Thread
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
@@ -58,3 +59,20 @@ def await_ready_generation(base, generation, status="ready"):
             return body
         time.sleep(0.04)
     raise AssertionError("The requested Serving generation did not become ready")
+
+
+def event_openapi(combined: dict) -> dict:
+    """Validate and return the unchanged Event projection of the Backend schema."""
+    baseline = Path(__file__).resolve().parents[2] / "contracts/api/openapi.v1.json"
+    expected = json.loads(baseline.read_bytes())
+    projected = {
+        **combined,
+        "paths": {key: value for key, value in combined["paths"].items()
+                  if key != "/api/v1/topics" and not key.startswith("/api/v1/topics/")},
+        "components": {
+            **combined["components"],
+            "schemas": {key: combined["components"]["schemas"][key] for key in expected["components"]["schemas"]},
+        },
+    }
+    assert projected == expected
+    return projected

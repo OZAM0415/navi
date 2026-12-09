@@ -3,6 +3,7 @@
 from datetime import date, datetime
 from typing import Annotated, Literal
 
+from fastapi import Query
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, computed_field
 
 Code = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=128)]
@@ -43,6 +44,15 @@ class Page[T](Record):
     limit: int
     offset: int
     total: int
+
+
+class Paging(BaseModel):
+    limit: Annotated[int, Query(ge=1, le=100)] = 20
+    offset: Annotated[int, Query(ge=0)] = 0
+
+    def page[T](self, records: list[T] | tuple[T, ...]) -> Page[T]:
+        return Page(items=list(records[self.offset:self.offset + self.limit]), limit=self.limit,
+                      offset=self.offset, total=len(records))
 
 
 class Health(Record):

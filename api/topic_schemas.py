@@ -1,22 +1,31 @@
 """Topic HTTP input and allowlisted output models."""
 
+from datetime import datetime
 from typing import Annotated, Literal, Self, TypedDict
 
 from fastapi import Query
 from pydantic import (
-    AwareDatetime, BaseModel, ConfigDict, Field, StringConstraints, computed_field, model_validator,
+    AwareDatetime, BaseModel, BeforeValidator, ConfigDict, Field, StringConstraints, computed_field, model_validator,
 )
 
 from analysis.search_contract import HASH
 from analysis.topic_serving_store import PUBLICATION, PublicationRef
-from api.schemas import Code, Page, Record
+from api.schemas import Code, Page, Paging, Record
 
 ServingGeneration = Annotated[str, StringConstraints(pattern=f"^{HASH.pattern}$")]
 ServingPublication = Annotated[str, StringConstraints(pattern=f"^{PUBLICATION.pattern}$")]
 EventLinksStatus = Literal["linked", "not_linked"]
 
 
+def parse_query_datetime(value: str | datetime) -> datetime:
+    return datetime.fromisoformat(value) if isinstance(value, str) else value
+
+
+TopicQueryDatetime = Annotated[AwareDatetime, BeforeValidator(parse_query_datetime)]
+
+
 class TopicReference(BaseModel):
+    model_config = ConfigDict(extra="forbid")
     serving_generation: ServingGeneration | None = None
     serving_publication: ServingPublication | None = None
 
@@ -29,20 +38,12 @@ class TopicReference(BaseModel):
         return self
 
 
-class TopicPaging(TopicReference):
-    limit: Annotated[int, Query(ge=1, le=100)] = 20
-    offset: Annotated[int, Query(ge=0)] = 0
-
+class TopicPaging(TopicReference, Paging):
     @model_validator(mode="after")
     def check_paging_reference(self) -> Self:
         if self.offset and self.serving_generation is None:
             raise ValueError("An offset requires its logical generation")
         return self
-
-    def page[T](self, records: list[T] | tuple[T, ...]) -> Page[T]:
-        return Page(items=list(records[self.offset:self.offset + self.limit]), limit=self.limit,
-                    offset=self.offset, total=len(records))
-
 
 class TopicListQuery(TopicPaging):
     source: Code | None = None
@@ -52,8 +53,8 @@ class TopicListQuery(TopicPaging):
 
 class TopicTimelineQuery(TopicPaging):
     source: Code | None = None
-    start: AwareDatetime | None = None
-    end: AwareDatetime | None = None
+    start: TopicQueryDatetime | None = None
+    end: TopicQueryDatetime | None = None
 
 
 class TopicDocumentsQuery(TopicPaging):
@@ -296,7 +297,6 @@ class TopicIndustryGraph(Record):
 
 
 class TopicSearchRequest(TopicReference):
-    model_config = ConfigDict(extra="forbid")
     query: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=2000)]
     target: Literal["documents", "topics"] = "documents"
     top_k: int = Field(default=10, strict=True, ge=1, le=50)

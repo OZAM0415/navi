@@ -52,3 +52,7 @@ I01이 준비됐지만 해당 Topic이 `inactive`, `no_match`, `insufficient_evi
 오류는 Event와 동일한 `{"error":{"code":"..."}}`를 사용한다. 응답 DTO는 공개 필드만 포함한다. 내부 경로, 인증값, 원시 Manifest, 임베딩 키·벡터·벡터 해시, 권리 판정 참조는 노출하지 않는다. Event 연결로 이동하는 클라이언트는 Event 응답의 Catalog 세대가 연결의 `event_generation`과 일치하는지 확인한다.
 
 A02는 화면 묶음에 정확한 Serving 조합을 넘기고 409에서 묶음 전체를 폐기한다. 필터나 정렬을 바꾸면 offset을 0으로 초기화한다. 200 빈 결과, null 수치, 관측 0, 기능 불가, stale 및 그래프 잘림을 각각 표시한다. `event_links_status`는 Event 연결 존재 여부이고 근거 표시 여부와 독립적이다.
+
+## Backend 프로필 설정
+
+`NABI_API_TOPIC_PROFILE`은 서버 시작 시 읽는 JSON 설정 파일을 가리킨다. 필수 절대 경로는 `serving_root`, `topic_gold_profile`, `silver`, `collections`, `input`, `catalog`, `rights`, `space`, `policy`다. 선택 연결에는 `industry_profile`과 `industry_captures` 또는 `search_root`와 비어 있지 않은 `search_snapshots` 목록을 함께 지정한다. Snapshot 목록은 F01의 정확한 원본 Spark 교환본을 가리킨다. 설정은 합성 `v1/mock/active` G01 프로필 한 개를 연다. 설정이 없거나 파싱에 실패하면 Topic 경로에서 503을 반환하며 Event 설정은 별개다.

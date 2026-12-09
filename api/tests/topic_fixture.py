@@ -150,8 +150,8 @@ def core_rows(*, event_links: bool) -> dict[str, list[dict]]:
     ]
     publishers = [
         publisher_row(earlier, "publisher-a", 0, 0, 0.0), publisher_row(earlier, None, 0, None, None),
-        publisher_row(latest, "publisher-a", 1, 1, 1.0), publisher_row(latest, None, 1, 1, 1.0),
-        publisher_row(second_topic, "publisher-a", 0, 0, 0.0), publisher_row(second_topic, None, 1, 1, 1.0),
+        publisher_row(latest, "publisher-a", 1, 1, 1.0), publisher_row(latest, None, 1, None, None),
+        publisher_row(second_topic, "publisher-a", 0, 0, 0.0), publisher_row(second_topic, None, 1, None, None),
     ]
     documents = [
         {**key, "title": f"Synthetic {key['doc_id']}", "canonical_url": f"https://example.invalid/{key['doc_id']}",
@@ -190,7 +190,7 @@ def industry_rows() -> dict[str, list[dict]]:
              for code, name in (("A", "공급"), ("C01", "가공"), ("C05", "사용"))]
     edges = [{**main, "source_sha256": SOURCE_HASH, "cell": cell, "supplier_code": supplier, "using_code": user,
               "amount_million_krw": amount}
-             for cell, supplier, user, amount in (("E7", "A", "C01", -10), ("I9", "C01", "C05", 0))]
+             for cell, supplier, user, amount in (("E7", "A", "C01", -10), ("I9", "C01", "C05", 7))]
     paths = [{**main, "route_id": digest(["A", "supply_downstream", size]),
               "anchor_industry_code": "A", "direction": "supply_downstream", "hop_count": size,
               "path_codes": ["A", "C01", "C05"][:size + 1], "cells": ["E7", "I9"][:size]}

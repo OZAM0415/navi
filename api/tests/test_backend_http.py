@@ -12,7 +12,7 @@ from api.app import Settings, create_app
 from api import serving
 from api.serving import candidates
 from api.tests.fixture import stage
-from api.tests.http_runtime import await_ready_generation, request, running
+from api.tests.http_runtime import await_ready_generation, event_openapi, request, running
 
 API = "/api/v1"
 SEARCH = f"{API}/search"
@@ -80,8 +80,8 @@ def test_openapi_and_events_pagination(ready_api):
     status, envelope, headers = request(base, f"{API}/events?limit=1&offset=1")
     assert status == 200 and headers["X-NABI-Serving-Generation"] == generation and envelope["dataset"] == "mock"
     assert envelope["data"]["items"][0]["event_id"] == "event-b" and envelope["data"]["total"] == 3
-    spec = request(base, "/openapi.json")[1]
-    assert len(spec["paths"]) == 12 and "requestBody" in spec["paths"][SEARCH]["post"]
+    spec = event_openapi(request(base, "/openapi.json")[1])
+    assert "requestBody" in spec["paths"][SEARCH]["post"]
     assert spec["paths"][f"{API}/events"]["get"]["responses"]["422"]["content"]["application/json"]["schema"]["$ref"].endswith("ErrorBody")
     assert request(base, f"{API}/events?limit=101")[0] == 422
 

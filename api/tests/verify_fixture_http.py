@@ -6,7 +6,7 @@ import statistics
 import time
 from pathlib import Path
 
-from api.tests.http_runtime import request
+from api.tests.http_runtime import event_openapi, request
 
 
 def run(base: str, out: Path) -> dict:
@@ -54,8 +54,7 @@ def run(base: str, out: Path) -> dict:
     sources = checked("/api/v1/sources")["data"]
     real, = (row for row in sources if row["source"] == "policy-news")
     assert real["metadata_count"] == 125 and real["embedding_state"] == "blocked_source_rights"
-    spec = request(base, "/openapi.json")[1]
-    assert len(spec["paths"]) == 12
+    spec = event_openapi(request(base, "/openapi.json")[1])
     for name, obj in (("trends", trends), ("timeline", timeline), ("industries", graph), ("search", search), ("openapi", spec)):
         save(name, obj)
 

@@ -367,7 +367,16 @@ class TopicServingView:
                     if feature is None or statuses[feature] == "ready":
                         _restrict_response_display(value, rights, now)
                         eligible[name] = value
-                return self._response("ready", features=statuses, parts=eligible)
+                references = {}
+                for name, state in statuses.items():
+                    if state != "ready":
+                        continue
+                    reference = states[name]["reference"]
+                    details = {key: reference[key] for key in ("generation", "publication") if key in reference}
+                    if name == "industry" and "assets" in reference:
+                        details["table"] = deepcopy(reference["assets"]["table"])
+                    references[name] = details
+                return self._response("ready", features=statuses, feature_references=references, parts=eligible)
 
             return result
 

@@ -870,3 +870,9 @@ Mac·Linux ARM64에서 각 18개 손상 행 조합을 검증했다. 신규 활�
 `feat/topic-api`의 기준은 `194360a`다. 승인된 A01-D01~D05를 [ADR 0010](adr/0010-topic-http-api.md)과 [Topic HTTP 계약](../contracts/api/topic_v1.md)에 기록했다. 기존 응답 구조와 별도로 공개 Topic DTO를 정의하고, 저장 형식을 사용하는 합성 Fixture로 요청·표시 필드 및 페이지 참조를 검증한다. A01b는 6개 읽기 경로, A01c는 검색, A01d는 합본 응답과 환경별 검증을 담당한다. 기존 P0 판정을 유지한다.
 
 공개 DTO 및 요청 모델의 Mac 검증 27개가 통과했다. 기준 전체 회귀는 Python 408개와 Vue 9개다. 합성 Fixture는 S01 v1·v2 포인터, null·0 관측, 다중 소속, 정확한 Event 연결과 I01 참조를 사용한다. 로컬 커밋 메시지는 `docs(api): define topic HTTP contract and fixtures`다.
+
+## A01b · Topic 읽기 API
+
+A01a `7ca2ea2`에 목록·상세·시계열·문서·Event 연결·산업 그래프를 추가했다. 요청마다 선택한 뷰의 최종 조각을 조합한다. 기대 논리·물리 참조, 동일 G01의 fallback, v1 정확 참조와 v2 복구 후 409, 확정 권리와 적격한 최초 캡처 범위를 합성 HTTP에서 확인했다. I01 내부 참조는 최종 검증된 공개 세대와 표 출처에만 사용한다. 그래프는 홉 선택 후 노드·간선·경로 한도를 적용하고 참조가 닫힌 결과를 제공한다. [공식 계약](../contracts/api/topic_v1.md)
+
+Mac 집중 회귀 83개가 통과했다. 기존 Event HTTP 18개와 전체 Event OpenAPI 투영의 동등성, Topic 권리·입력 실패·페이지 전환·그래프·DTO를 검증했다. 입력 정책의 비정상적으로 큰 정수가 Topic 설정을 읽는 동안 앱 시작까지 중단하는 사례를 검토에서 확인했고, 기존 입력 오류 범위로 처리해 Topic만 503을 반환하도록 수정했다. 숫자 epoch를 타임존 있는 HTTP 기간으로 받아들이던 입력도 제한했다. 기존 P0 판정을 유지한다. 로컬 커밋 메시지는 `feat(api): serve pinned topic read responses`다.
