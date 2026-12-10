@@ -67,7 +67,8 @@ A02 갱신 후보의 두 P2 수정은 독립 회귀를 통과했습니다. 같�
 ```bash
 mkdir -p .data
 export NABI_DEMO_ROOT="$(mktemp -d "$PWD/.data/readme-demo.XXXXXX")"
-export NABI_API_UID="$(id -u)" NABI_API_GID="$(id -g)"
+export NABI_API_UID="$(id -u)" NABI_API_GID=1000
+export NABI_DATA_GID="$(id -g)"
 export NABI_SERVING_DATA="$NABI_DEMO_ROOT/serving" NABI_SEARCH_DATA="$NABI_DEMO_ROOT/index"
 export NABI_API_AI_ORIGIN=http://mock-ai:8000 NABI_WEB_ALLOW_DEMO=true
 export NABI_API_BIND_IP=127.0.0.1 NABI_WEB_BIND_IP=127.0.0.1
@@ -332,6 +333,8 @@ Complete-link는 미할당 Pending을 대상으로 신규 Topic을 찾습니다.
 계정의 일일 호출 제한은 1,000회입니다. 과거 조사는 프로젝트 승인 34회 중 20회 사용·14회 잔여 상태입니다. 실제 화면 활성화는 D02 품질 평가 이후 별도 승인합니다. [D01 전환 준비](docs/D01_SOURCE_READINESS.md) · [출처 등록부](docs/SOURCE_REGISTRY.md) · [제공기관 문의 최종본](docs/POLICY_NEWS_INQUIRY.md)
 
 승인된 실제 Topic을 확인하는 개발 경로와 AMD64 이미지 기반 Cron 구성은 별도로 제공됩니다. Collector, Spark 처리, FAISS를 각 런타임에서 자동 실행하며 기존 Event 홈과 Mock 경로를 유지합니다. CUDA와 외부 수집은 권리와 환경을 확인한 뒤 선택합니다. [실제 파이프라인과 운영 검증](docs/REAL_PIPELINE_OPERATIONS.md) · [이미지 및 Compose 인계](infra/ops/README.md)
+
+0.0.2 작업 브랜치는 실제 프로필의 `/topics/candidates`에서 유사 기사 그룹을 제공합니다. 현재 표시와 저장 권리가 유효한 제목과 링크를 보여 줍니다. Confirmed Topic은 계속 독립 출처가 필요합니다. 데이터 실행 이미지는 `1000:1000` 기본 빌드 계정을 사용합니다. [Candidate 저장 계약](contracts/topics/candidates_v1.md) · [0.0.2 빌드와 롤백](infra/ops/RELEASE_0.0.2.md)
 
 ## 저장소 구조
 

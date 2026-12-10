@@ -13,11 +13,11 @@
 | Collector + Cron | `infra/ops/Dockerfile` · `collector` | `NABI_DATA_UID`, `NABI_DATA_GID` · `NABI_COLLECTOR_IMAGE` | AMD64 데이터 서버 / Python 3.14.7, Collector 자체 코드와 표준 라이브러리 |
 | Spark Master·Worker·Driver + Driver Cron | `infra/ops/Dockerfile` · `spark` | 같은 UID/GID · `NABI_SPARK_IMAGE` | AMD64 데이터 서버 / Python 3.12.16, Java 17, Spark 4.1.4. CPU FAISS는 S01이 F01 물리 벡터를 검증하는 데 쓰인다. |
 | F01 빌더 + Cron | `infra/ops/Dockerfile` · `search` | 같은 UID/GID · `NABI_SEARCH_IMAGE` | AMD64 데이터 서버 / Python 3.12.16, FAISS CPU. Spark 애플리케이션 없이 인덱스를 구축한다. |
-| FastAPI | `infra/backend/Dockerfile` | `NABI_BACKEND_IMAGE` | AMD64 데이터 서버 / Python 3.12.16, FastAPI, CPU FAISS. PySpark 설치가 필요하지 않다. |
+| FastAPI | `infra/backend/Dockerfile` | 같은 UID/GID · `NABI_BACKEND_IMAGE` | AMD64 데이터 서버 / Python 3.12.16, FastAPI, CPU FAISS. PySpark 설치가 필요하지 않다. |
 | Vue | `infra/web/Dockerfile` · 최종 Stage | `VITE_ALLOW_DEMO=false` · `NABI_WEB_IMAGE` | AMD64 데이터 서버 / Node.js 22, 승인된 API 스키마에서 생성한 정적 자산 |
 | CUDA AI | `infra/ai/Dockerfile.gpu` | `NABI_AI_GPU_IMAGE` | 별도 Ubuntu AMD64 A5000 서버 / Python 3.12.16, CUDA 12.8, 고정 BGE-M3 모델 공간 |
 
-세 데이터 처리 이미지와 Backend, Frontend, CUDA AI를 이 릴리스의 코드로 빌드한다. 기존 개발 이미지와 모델 캐시를 비워야 할 이유는 없다. Collector·Spark·F01 이미지의 기존 작성자 UID/GID는 빌드와 실행 설정에서 일치시킨다. 새 빌드의 컨텍스트에 원본 뉴스, 한국은행 XLSX, 체크포인트, 개인 환경 파일, GPU 캐시를 넣지 않는다. [Dockerfile 허용 목록](Dockerfile.dockerignore) · [기존 GPU 이미지 가이드](../ai/README.md)
+0.0.2에서는 Collector·Spark·F01·Backend·Web을 교체하고 기존 CUDA AI 0.0.1을 재사용한다. 네 데이터 접근 이미지는 빌드와 실행의 UID/GID를 동일하게 설정한다. 빌드 기본은 `1000:1000`이며 이미지에 `nabi` 사용자 및 그룹을 등록한다. 시작 시 실제 실행 ID와 설정값이 이미지에 등록된 ID와 일치하는지 확인한 뒤에만 볼륨과 서비스에 접근한다. `HOME`, Python 임시 경로, Java 사용자 홈과 임시 경로는 쓰기 가능한 `/tmp`다. 새 빌드의 컨텍스트에는 실제 데이터, 한국은행 XLSX, 체크포인트, 개인 환경 파일과 GPU 캐시를 넣지 않는다. [0.0.2 릴리스 명령과 롤백](RELEASE_0.0.2.md) · [Dockerfile 허용 목록](Dockerfile.dockerignore) · [기존 GPU 이미지 가이드](../ai/README.md)
 
 Cron 구현은 비특권 계정으로 포그라운드에서 동작하고, 컨테이너의 환경과 로그 스트림을 그대로 전달하는 Supercronic v0.2.51을 사용한다. AMD64와 ARM64용 바이너리의 SHA-256을 고정하며 배포 파일은 AMD64로 제한한다. 배포 서버에 새 데몬을 설치할 필요가 없다. [공식 릴리스 파일과 해시](https://github.com/aptible/supercronic/releases/expanded_assets/v0.2.51)
 
@@ -36,6 +36,8 @@ Cron 구현은 비특권 계정으로 포그라운드에서 동작하고, 컨테
 기존 Bronze v1, Silver, Spark 체크포인트는 배포 전 `_stream.json`과 `_silver_target`을 대조해 경로를 맞춘다. 구분된 기존 Bronze 루트가 있다면 `collections`에 해당하는 컨테이너 경로를 넣는다. 모델·임베딩·카탈로그·Gold·I01·F01·Serving과 실행 상태의 설정은 업무 승인 범위와 맞춘다. 새 실제 파생물은 별도의 `workspace` 경로 아래에 게시한다. 운영을 옮길 때 기존 권리 및 원장, 한국은행 2020년 공식 원본과 실측 정규화 증거를 그대로 보존한다. 다른 경로에 기록한 체크포인트나 저장 세대를 직접 고쳐 호환성을 만들지 않는다. [D01 전환 준비](../../docs/D01_SOURCE_READINESS.md) · [S01 저장 계약](../../contracts/serving/topic_v1.md)
 
 Backend의 접근은 읽기 전용이다. 기존 Event Serving·인덱스 경로를 쓸 때는 `NABI_SERVING_DATA`, `NABI_SEARCH_DATA`를 선택한다. 실제 Topic 파일은 기존 비공개 작성자 권한을 사용하므로 Backend도 같은 데이터 UID/GID로 읽고, Spark와 같은 절대 경로에서 무결성을 확인한다. 실제 화면은 유효한 `/nabi/data/topic-profile.json`을 대상으로 `NABI_API_TOPIC_REAL_ROOT=/nabi/data`, `NABI_WEB_TOPIC_DATASET=real`을 설정한 경우 선택한다. 기본 화면과 Mock 정책은 기존 동작을 사용한다. 실제 질의 추론은 별도 승인된 질의 자격 증명과 서버·화면 설정이 필요하다. [Topic HTTP 계약](../../contracts/api/topic_v1.md)
+
+같은 실제 프로필 설정에서 Candidate는 별도 `/nabi/data/topic-candidate-profile.json`을 사용한다. Spark Driver의 `topic_candidates` Job이 기존 Topic Input을 사용할 수 있을 때 이를 원자적으로 게시한다. 운영 JSON의 `candidate_similarity_threshold`는 생략 시 0.60이다. 기존 `discovery_min` 및 Confirmed Topic의 독립 표본 기준과 별개다. [Candidate 저장 계약](../../contracts/topics/candidates_v1.md)
 
 GPU 서버의 `NABI_AI_MODEL_VOLUME`은 이미 사용 중인 Named Volume의 정확한 이름이다. 외부 볼륨으로 참조하므로 신규 캐시를 생성하지 않는다. CUDA 컨테이너의 `/models`와 `HF_HUB_OFFLINE=1`을 유지한다. `NABI_AI_BIND_IP`는 검증 중 루프백을 사용하고 서버 간 연동 때는 개발자가 승인한 사설 LAN 또는 WireGuard 주소를 넣는다. 별도 Model 인증·GPU·권리 증거가 확보될 때 문서, 산업 프로파일, 질의 설정을 각각 활성화한다. [A5000 실행 및 권리 경계](../ai/README.md)
 

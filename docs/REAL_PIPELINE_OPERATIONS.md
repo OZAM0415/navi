@@ -87,6 +87,8 @@ Collector는 독립 Lane을 사용한다. 분석 Lane은 Bronze와 커밋된 Spa
 
 ## 검증과 배포 승인
 
+0.0.2의 Spark Driver는 Topic Input 뒤에 독립 `topic_candidates` Job을 실행한다. 동일한 적격 Input에서 기존 벡터와 유효한 후보 세대를 재사용한다. 개별 실행은 `python -B -m jobs.operations_runner --config /run/nabi/operations.json process --job topic_candidates`를 사용한다. 컨테이너에서 실행할 때 기존 UID/GID 및 마운트 사전 검사를 포함한다. [Candidate 실행 계약](../contracts/topics/candidates_v1.md) · [0.0.2 빌드·교체·롤백](../infra/ops/RELEASE_0.0.2.md)
+
 - 합성 로컬 검증은 기존 Collector·Spark·FAISS·Backend·Vue 회귀와 자동화의 중단·중복·권리·체크포인트 경계를 대상으로 한다. 환경의 실제 Docker 서비스 상태를 모사한 테스트와 실제 컨테이너 실행은 서로 다른 증거다.
 - 배포 릴리스는 동일 커밋의 `linux/amd64` 이미지를 사용자 레지스트리에 올려 인계한다. 운영 서버는 빌드 없이 승인된 기존 프로젝트 이름, 이미지·포트·볼륨 설정으로 기동한다. [서비스별 빌드 경로와 볼륨](../infra/ops/README.md#이미지-빌드-정보)
 - 이전 태그로 복귀할 경우 해당 Reader와 현재 저장 형식의 호환성 및 권리·활성 세대 상태를 먼저 확인한다. 현재 데이터·원장과 모델 캐시는 보존하고, 이전 검증 구성의 이미지 참조·서버 프로필로 복귀한다. [운영 수용과 롤백](../infra/ops/README.md#빌드와-배포-수용)

@@ -31,6 +31,8 @@ Spark는 게시된 JSONL을 명시적 행 스키마로 읽고 [Bronze → Silver
 | Gold | `quality_runs` | 출처·run·시각·버전, 입력·출력·중복·격리·pending 건수 및 분모·신선도 |
 | 서빙·인덱스 | 검색 Parquet 스냅샷, 문서·사건 FAISS, ID 매핑과 manifest | 참조 Silver·Gold·카탈로그, 모델 공간, 카운트·체크섬·시각, 출처 근거. [FAISS v1 계약](../contracts/search/faiss_v1.md) |
 
+Topic Candidate는 최신 Topic Input과 모델 공간에 연결된 별도 배치 산출물이다. 현재 분석 권리가 유효한 두 문서 이상의 Complete-link 그룹과 그룹 내 코사인 범위를 제공한다. Confirmed Topic의 Catalog, Gold, 산업, 검색의 입력으로 사용하지 않는다. [Topic Candidate v1 계약](../contracts/topics/candidates_v1.md)
+
 ## 한국은행 산업연관표 입력
 
 [전국 2020년 실측표 변환 계약](../contracts/industry/bok_2020_v1.md)은 생산자가격 통합대분류의 공식 출처, 33×33 중간거래 블록과 정규화 형식을 정의한다. 공급 측과 사용 측의 상품코드, 거래액 단위와 셀 위치를 보존한다. 이 표에서 제공하는 직접 거래 및 최대 2홉 연결은 공식 거래 데이터로 기록한다. 사건 연관의 의미 유사도와 AI 영향 가설은 별도 산출물로 관리한다.

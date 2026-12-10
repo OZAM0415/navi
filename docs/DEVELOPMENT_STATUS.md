@@ -1,5 +1,23 @@
 # 개발 진행 장부
 
+## 2026-12-10 UTC · NABI 0.0.2 Topic Candidate와 컨테이너 실행 사용자
+
+작업 브랜치는 `feat/nabi-0.0.2`, 기준은 `e15dffb58e988db307509c934f679f9ace3bf742`다. 실행 사용자 수정 `58a6aea`와 후보 구현 `762b74f`를 분리했다. 기존 P0 수용 판정과 마일스톤 기록을 유지한다.
+
+| 항목 | 결과 |
+| --- | --- |
+| 제공받은 0.0.1 운영 결과 | 정책뉴스 136건, Bronze JSONL 12개, Spark Silver 136건 15.115572초, 중복·격리 0건. A5000의 BGE-M3 CUDA 1,024차원 임베딩 136건 12.425345초와 벡터 136건 재사용. 단일 제공처의 Catalog는 Confirmed Topic 0개, Pending 136건이었다. 위 수치는 개발자의 기존 배포 보고다. 이번 작업에서 실제 원천과 GPU를 재실행하지 않았다. |
+| 후보 설정 | 운영 관찰에서 9,180쌍의 코사인 범위는 0.1010~0.7678이었고 0.60에서 다중 문서 그룹 16개, 소속 문서 33건, 최대 3건이었다. 0.60은 초기 탐색 설정이다. 후보 설정을 Confirmed `discovery_min` 및 독립 기원 요건에서 분리했다. |
+| 사용자 등록 | 네 데이터 이미지가 기본 `1000:1000`으로 `nabi` 사용자와 그룹을 빌드한다. 실행 시 설정·프로세스·NSS 정보를 먼저 대조한다. Linux ARM64에서 실제 이미지로 읽기 전용 루트와 /tmp, ID·NSS 조회, 입출력 권한, 잘못된 UID/GID·마운트·볼륨 ID 차단을 확인했다. Backend는 700/600 결과를 읽고 쓰기는 EROFS로 거부됐다. |
+| ARM64 Spark | 임시 passwd/group 마운트 없이 Master와 Worker를 기동하고 Driver의 분산 Bronze → Silver 실행을 확인했다. 한 배치에서 현재 문서와 리비전 각각 2개, 합성 입력이 의도한 격리 5건을 검증했다. Java 사용자 이름은 `nabi`, 홈과 임시 디렉터리는 /tmp였다. |
+| 대체 이미지 ID | Linux ARM64 Collector·Backend를 `24001:24002`로 빌드하고 실행했다. Collector의 UID 0 및 점유 GID 20 빌드를 거부했다. Backend 대체 ID의 별도 네트워크 차단 빌드는 의존성 캐시 키가 달라 실패했다. 기존 의존성 레이어를 재사용한 빌드와 런타임은 통과했다. |
+| API·Web | Candidate는 별도 Spark Job, 게시물 및 조회 경로를 사용한다. 로컬 합성 실제 프로필에서 Confirmed 0개와 문서 3건의 후보 1개, 제목만 허용된 정책의 필드 제한, 권리 철회 시 차단, 변경 없는 Job 8개 재사용 및 F01 교환본 복구를 확인했다. 독립 검토에서 재현한 응답 도중의 권리 만료와 제목만 허용된 정책의 기사 누락을 수정하고 회귀했다. |
+| 로컬 회귀 | Mac ARM64의 전체 pytest 678개 통과, 기존 경고 4개, 실패·skip 0개. UID 및 종료 집중 45개, 최종 후보·API 집중 18개가 통과했다. Vue 43개, 타입 검사, 정적 빌드, 두 Compose 설정 검사와 Event OpenAPI·생성 타입 바이트 동등성을 확인했다. |
+| 브라우저·패키지 | Mac Chrome에서 실제 로컬 FastAPI와 정적 프록시를 통한 합성 후보 표시 8개, 기본 제품 빌드 DEMO 차단 9개가 통과했다. 권리 변경 화면은 제어 응답으로 확인했다. Linux ARM64에서 패키지 Backend가 PySpark 없이 후보 모듈을 열고 후보 미준비 503을 반환했다. 패키지 Web의 후보 route·GET 전달과 POST 차단을 확인했다. |
+| 보존과 운영 범위 | 기존 원본 보호 목록 83개의 해시와 S01 검토 변경분을 대조했다. 기존 worktree 15개와 0.0.2 작업 트리를 함께 유지한다. 새 이미지의 실제 운영 AMD64 빌드·배포, 제공받은 136건의 후보 결과, 임계값 정확도는 별도 확인 범위다. |
+
+로컬 재현은 `python -B -m pytest -q -rs -p no:cacheprovider --tb=short collectors/tests tests analysis/tests ai/tests api/tests`, `python -B -m tests.real_preview_scenario <새-합성-경로>`, `python -B -m tests.operations_scenario <새-실행-경로> <합성-경로>`, `npm --prefix web test`, `npm --prefix web run build`, `bash infra/ops/check_compose.sh`를 사용했다. Python 합성 실행에는 기존 Java 17, Spark 4.1.4, 로컬 2코어와 루프백을 사용했다. 브라우저 결과는 로컬 `.data/nabi-0.0.2-browser-validation/`에 있다. [실행 사용자와 Compose](../infra/ops/README.md) · [0.0.2 AMD64 빌드 및 교체](../infra/ops/RELEASE_0.0.2.md) · [Candidate 저장 계약](../contracts/topics/candidates_v1.md)
+
 ## 2026-12-06 UTC · Frontend 로컬 병합과 산업 그래프 개선
 
 | 항목 | 실행 결과 |
