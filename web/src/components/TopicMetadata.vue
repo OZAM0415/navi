@@ -1,16 +1,16 @@
 <script setup lang="ts">
 import type { TopicMetadata } from '../topic-display.ts'
 import { topicFeature } from '../topic-display.ts'
-import { topicRuntimeDataset } from '../topic-mode.ts'
+import { realTopicPreview } from '../topic-mode.ts'
 import { generation, time } from '../format.ts'
 import Badge from './Badge.vue'
 import DataState from './DataState.vue'
 import Icon from './Icon.vue'
 import TopicStaleNotice from './TopicStaleNotice.vue'
 
-defineProps<{ core: TopicMetadata | null; loading: boolean; error: string | null; changed: boolean }>()
+defineProps<{ core: TopicMetadata | null; loading: boolean; error: string | null; changed: boolean; hideFeatures?: boolean }>()
 defineEmits<{ refresh: [] }>()
-const preview = topicRuntimeDataset() === 'real'
+const preview = realTopicPreview()
 </script>
 
 <template>
@@ -30,9 +30,11 @@ const preview = topicRuntimeDataset() === 'real'
       <div><dt>논리 세대</dt><dd :title="core.serving_generation" class="mono">{{ generation(core.serving_generation) }}</dd></div>
       <div><dt>물리 게시물</dt><dd :title="core.serving_publication ?? undefined" class="mono">{{ core.serving_publication ? core.serving_publication.slice(-10) : 'v1' }}</dd></div>
       <div><dt>데이터셋</dt><dd>{{ core.dataset }}</dd></div>
-      <div v-for="(caption, key) in { industry: '산업', search: '검색' }" :key="key"><dt>{{ caption }}</dt><dd>
-        <Badge :value="topicFeature(core.features[key]).text" :tone="topicFeature(core.features[key]).tone" />
-      </dd></div>
+      <template v-if="!hideFeatures">
+        <div v-for="(caption, key) in { industry: '산업', search: '검색' }" :key="key"><dt>{{ caption }}</dt><dd>
+          <Badge :value="topicFeature(core.features[key]).text" :tone="topicFeature(core.features[key]).tone" />
+        </dd></div>
+      </template>
     </dl>
     <div v-if="error !== 'demo_disabled'" class="topic-refresh">
       <button type="button" class="button quiet" :disabled="loading" @click="$emit('refresh')">

@@ -1,6 +1,7 @@
 from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
+from urllib.error import HTTPError, URLError
 
 import pytest
 
@@ -15,6 +16,31 @@ def test_spark_readiness_blocks_while_a_driver_is_registered(monkeypatch):
         "status": "ALIVE", "workers": [{"state": "ALIVE"}], "activeapps": [{"name": "previous"}],
     })
     assert pipeline.spark_probe(config) == "spark_active_application"
+
+
+@pytest.mark.parametrize(("problem", "expected"), [
+    (None, "ready"), (URLError("private pipe"), "unreachable"),
+    (HTTPError("http://private-peer/ready", 503, "private details", None, None), "not_ready"),
+])
+def test_existing_gpu_probe_records_a_bounded_readiness_observation(tmp_path, monkeypatch, problem, expected):
+    config = SimpleNamespace(ai_origin="http://private-peer", state_root=tmp_path, dataset="real")
+    monkeypatch.setenv("NABI_AI_REAL_PREVIEW_TOKEN", "internal-token")
+    calls = []
+
+    def ready(url):
+        calls.append(url)
+        if problem:
+            raise problem
+        return {**pipeline.model_for("cuda").identity(), "status": "ready", "dimension": pipeline.DIMENSION,
+                "inference_mode": "cuda", "private": "internal-token"}
+
+    monkeypatch.setattr(pipeline, "local_status", ready)
+    assert pipeline.gpu_ready(config, "NABI_AI_REAL_PREVIEW_TOKEN") is (problem is None)
+    assert calls == ["http://private-peer/ready"]
+    saved = pipeline.read(tmp_path / "v1/real/process/gpu-readiness.json")
+    assert set(saved) == {"dataset", "observed_at", "result"}
+    assert saved["result"] == expected
+    assert datetime.fromisoformat(saved["observed_at"]).utcoffset().total_seconds() == 0
 
 
 def test_unapproved_collection_never_launches_a_provider_command(tmp_path, monkeypatch):

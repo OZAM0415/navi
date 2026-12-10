@@ -126,11 +126,12 @@ def is_topic_path(path: str) -> bool:
 
 
 class TopicNoStore:
-    def __init__(self, app):
+    def __init__(self, app, extra_paths: tuple[str, ...] = ()):
         self.app = app
+        self.extra_paths = extra_paths
 
     async def __call__(self, scope, receive, send) -> None:
-        if scope["type"] != "http" or not is_topic_path(scope["path"]):
+        if scope["type"] != "http" or not (is_topic_path(scope["path"]) or scope["path"] in self.extra_paths):
             await self.app(scope, receive, send)
             return
 

@@ -12,6 +12,7 @@ from pathlib import Path
 from threading import Thread
 
 from analysis.source_rights import RightsStore
+from api.app import Settings, create_app
 from api.real_preview import create_real_preview_app
 from api.tests.http_runtime import request, running
 from api.topic_profile import RealTopicRepository
@@ -158,6 +159,21 @@ def scenario(root, synthetic):
                 finally:
                     rights.replace({"schema_version": 1, "policies": [policy]})
                 assert request(base, candidates_path)[1] == candidates
+            with running(create_app(Settings(root / "event", topic_real_root=root, operations_config=config_path))) as base:
+                assert request(base, "/ready")[0] == 503
+                code, operations, headers = request(base, "/api/v1/operations/status")
+                assert code == 200 and headers["cache-control"] == "no-store"
+                components = {row["name"]: row for row in operations["components"]}
+                assert components["backend"]["state"] == "healthy"
+                assert components["event_serving"]["state"] == "pending"
+                assert components["topic_serving"]["publication"] == recovered["serving_publication"]
+                assert components["topic_serving"]["counts"] == {"documents": 3, "topics": 0}
+                assert components["bronze"]["counts"] == {"input_count": 3}
+                assert components["silver"]["counts"]["duplicate_count"] == 0
+                assert components["topic_candidates"]["counts"] == {"candidates": 1}
+                assert components["catalog"]["counts"] == {"topics": 0, "pending": 3}
+                assert components["faiss"]["publication"] == exact["publication"]
+                assert components["gpu"]["state"] == "unknown"
             print(json.dumps({"event": "operations_synthetic_complete", "gpu_unavailable": True, "search_repaired": True,
                               "parquet_proof_recovered": True, "http": status, "gold": handoff["generation"],
                               "candidate_groups": len(candidates["data"]["items"]), "candidate_rights_revocation": "blocked",

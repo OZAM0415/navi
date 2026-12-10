@@ -3,7 +3,9 @@ import { computed, ref, watch } from 'vue'
 import { RouterLink } from 'vue-router'
 import { topicCall } from '../topic-api.ts'
 import { requireTopicAccess, topicMetadata } from '../topic-display.ts'
-import { topicQueryEnabled, topicRuntimeDataset } from '../topic-mode.ts'
+import { realTopicOperations, realTopicPreview, topicQueryEnabled, topicRuntimeDataset } from '../topic-mode.ts'
+import { operationFeature } from '../operations-state.ts'
+import { operationsFeatureMessage } from '../operations-display.ts'
 import { linkedTopicReference, topicNavigation, useTopicView } from '../topic-view.ts'
 import type { TopicResponses, TopicSearchRequest } from '../generated/topic-api.ts'
 import DataState from '../components/DataState.vue'
@@ -13,6 +15,8 @@ import TopicMetadata from '../components/TopicMetadata.vue'
 
 const props = defineProps<{ initialTopic: string }>()
 const queryEnabled = topicQueryEnabled()
+const operational = realTopicOperations()
+const preview = realTopicPreview()
 const real = topicRuntimeDataset() === 'real'
 const query = ref('')
 const target = ref<'documents' | 'topics'>('documents')
@@ -34,6 +38,8 @@ const { core, part, error, partError, loading, partLoading, changed, refresh, ru
 
 const metadata = computed(() => topicMetadata(core.value, part.value))
 const results = computed(() => part.value?.data)
+const searchFeature = computed(() => operationFeature('topic_search', core.value))
+const searchEnabled = computed(() => queryEnabled && (!operational || searchFeature.value?.state === 'healthy'))
 watch([query, target, sources, topicId, topK], () => {
   localError.value = false
   submitted.value = false
@@ -41,7 +47,7 @@ watch([query, target, sources, topicId, topK], () => {
 }, { flush: 'sync' })
 
 function search() {
-  if (!queryEnabled || !core.value) return
+  if (!searchEnabled.value || !core.value) return
   const term = query.value.trim()
   const documentSources = sources.value.split(',').map(source => source.trim()).filter(Boolean)
   if (!term || [...term].length > 2000 || !Number.isInteger(topK.value) || topK.value < 1 || topK.value > 50
@@ -65,12 +71,13 @@ function search() {
 <template>
   <div data-testid="topic-search">
     <div class="page-heading">
-      <div><h1>Topic 의미 검색</h1><p v-if="queryEnabled">문장을 입력해 의미가 가까운 Topic 또는 문서를 찾습니다.</p></div>
+      <div><h1>Topic 의미 검색</h1><p v-if="searchEnabled">문장을 입력해 의미가 가까운 Topic 또는 문서를 찾습니다.</p></div>
       <RouterLink class="button" to="/topics">Topic 목록</RouterLink>
     </div>
     <TopicMetadata :core="metadata" :error="error" :loading="loading" :changed="changed" @refresh="refresh()" />
-    <Panel v-if="!queryEnabled" title="검색 상태">
-      <DataState empty="실제 데이터 미리보기의 질의 임베딩은 비활성 상태입니다." />
+    <Panel v-if="!searchEnabled" title="검색 상태">
+      <DataState :empty="preview ? '실제 데이터 미리보기의 질의 임베딩은 비활성 상태입니다.'
+        : !queryEnabled ? '웹의 실제 질의가 비활성화되어 있습니다.' : operationsFeatureMessage(searchFeature)" />
     </Panel>
     <Panel v-else-if="error !== 'demo_disabled'" title="검색 조건">
       <form data-testid="topic-search-form" class="topic-search-form" role="search" aria-label="Topic 의미 검색" @submit.prevent="search">

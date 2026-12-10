@@ -7,7 +7,7 @@ import sys
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from urllib.error import URLError
+from urllib.error import HTTPError, URLError
 from urllib.parse import unquote, urlsplit
 from urllib.request import HTTPRedirectHandler, ProxyHandler, build_opener
 from uuid import uuid4
@@ -162,9 +162,24 @@ def gpu_ready(config, token_name):
         expected = {**model_for("cuda").identity(), "status": "ready", "dimension": DIMENSION,
                     "inference_mode": "cuda"}
         status = local_status(config.ai_origin.rstrip("/") + "/ready")
-        return all(status.get(key) == value for key, value in expected.items())
+        result = "ready" if all(status.get(key) == value for key, value in expected.items()) else "incompatible"
+    except HTTPError as error:
+        result = "not_ready"
+        if error.fp is not None:
+            error.close()
+    except OSError:
+        result = "unreachable"
     except (*EXPECTED, URLError):
-        return False
+        result = "incompatible"
+    # The status reader uses the existing probe, including when the job has to wait.
+    # Losing telemetry must preserve the processing decision.
+    try:
+        atomic_json(config.state_root / "v1" / config.dataset / "process/gpu-readiness.json", {
+            "dataset": config.dataset, "observed_at": datetime.now(UTC).isoformat(), "result": result,
+        })
+    except OSError:
+        pass
+    return result == "ready"
 
 
 def files_ref(paths):

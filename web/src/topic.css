@@ -48,3 +48,8 @@
 .topic-candidate-summary { color: var(--color-text-secondary); margin: 0 0 12px; }
 .topic-candidate-articles { padding-inline-start: 20px; margin: 0; overflow-wrap: anywhere; }
 .topic-candidate-articles a { color: var(--color-primary-hover); }
+.operations-services { margin-block: 1rem; }
+.operations-state { display: flex; align-items: center; flex-wrap: wrap; gap: .5rem; }
+[data-testid="operations-status"] .panel + .panel { margin-top: 1rem; }
+[data-testid="operations-status"] .operations-services .panel { margin-top: 0; min-width: 0; }
+.topic-operation-features { display: flex; gap: .6rem 1.25rem; flex-wrap: wrap; padding: .4rem 0 1rem; }

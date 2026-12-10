@@ -36,6 +36,7 @@ export const colors = (value?: string | null) => value && ['scored', 'ready', 'e
 
 export const messages: Record<string, string> = {
   backend_connection_failed: '분석 서버에 연결하지 못했습니다. 연결이 복구되면 다시 시도해 주세요.',
+  operations_status_not_enabled: 'Backend가 응답했으나 실제 운영 상태 조회가 활성화되지 않았습니다.',
   serving_not_ready: '게시된 분석 세대가 아직 준비되지 않았습니다.',
   demo_disabled: '이 배포 환경에 게시된 실제 분석 데이터가 없습니다.',
   request_timeout: '응답 대기 시간이 초과되었습니다. 잠시 후 다시 시도해 주세요.',

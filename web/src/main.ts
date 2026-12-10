@@ -1,25 +1,28 @@
 import { createApp } from 'vue'
 import { createRouter, createWebHistory } from 'vue-router'
 import App from './App.vue'
-import { realTopicPreview } from './topic-mode.ts'
+import { realTopicOperations, realTopicPreview } from './topic-mode.ts'
 import './style.css'
 import './topic.css'
 
+const operational = realTopicOperations()
 const eventRoutes = [
-  { path: '/', name: 'dashboard', component: () => import('./pages/Dashboard.vue') },
+  { path: operational ? '/event-dashboard' : '/', name: 'dashboard', component: () => import('./pages/Dashboard.vue') },
   { path: '/events', name: 'events', component: () => import('./pages/Events.vue') },
   { path: '/events/:eventId', name: 'event', component: () => import('./pages/EventDetail.vue') },
   { path: '/industry', name: 'industry', component: () => import('./pages/Industry.vue') },
   { path: '/search', name: 'search', component: () => import('./pages/Search.vue') },
   { path: '/sources', name: 'sources', component: () => import('./pages/Status.vue'), props: { sourcesPage: true } },
-  { path: '/status', name: 'status', component: () => import('./pages/Status.vue') },
+  { path: '/status', name: 'status', component: operational
+    ? () => import('./pages/OperationsStatus.vue') : () => import('./pages/Status.vue') },
 ]
 
 const router = createRouter({
   history: createWebHistory(),
   scrollBehavior(to, from, saved) { return saved ?? (to.path !== from.path ? { top: 0 } : undefined) },
   routes: [
-    ...(realTopicPreview() ? [{ path: '/', redirect: '/topics' }] : eventRoutes),
+    ...(operational || realTopicPreview() ? [{ path: '/', redirect: '/topics' }] : []),
+    ...(realTopicPreview() ? [] : eventRoutes),
     { path: '/topics', name: 'topics', component: () => import('./pages/Topics.vue'), meta: { topic: true } },
     { path: '/topics/candidates', name: 'topic-candidates', component: () => import('./pages/TopicCandidates.vue'), meta: { topic: true } },
     { path: '/topics/search', name: 'topic-search', component: () => import('./pages/TopicSearch.vue'), meta: { topic: true } },

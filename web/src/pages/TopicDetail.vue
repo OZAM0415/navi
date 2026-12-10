@@ -1,11 +1,13 @@
 <script setup lang="ts">
 import { computed, defineAsyncComponent, ref } from 'vue'
 import { RouterLink, useRoute } from 'vue-router'
-import { call } from '../api.ts'
+import { ApiError, call } from '../api.ts'
 import { topicCall } from '../topic-api.ts'
 import { linkedTopicReference, topicNavigation, useTopicView, type TopicReference } from '../topic-view.ts'
 import { matchesLinkedEvent, requireTopicAccess, topicMetadata, topicSourceLabel } from '../topic-display.ts'
-import { realTopicPreview } from '../topic-mode.ts'
+import { realTopicOperations, realTopicPreview, topicQueryEnabled } from '../topic-mode.ts'
+import { operationFeature } from '../operations-state.ts'
+import { operationsFeatureMessage } from '../operations-display.ts'
 import { generation, label, number, time } from '../format.ts'
 import type { TopicResponses } from '../generated/topic-api.ts'
 import Panel from '../components/Panel.vue'
@@ -19,6 +21,8 @@ import TopicDocuments from '../components/TopicDocuments.vue'
 
 const TopicIndustryGraph = defineAsyncComponent(() => import('../components/TopicIndustryGraph.vue'))
 const id = String(useRoute().params.topicId ?? '')
+const operational = realTopicOperations()
+const queryEnabled = topicQueryEnabled()
 const tabs = { timeline: '시계열', documents: '관련 문서', events: '관련 사건', industries: '산업 관계' } as const
 type Tab = keyof typeof tabs
 const selected = ref<Tab>('timeline')
@@ -50,6 +54,15 @@ const rows = computed(() => part.value?.kind === 'timeline' ? part.value.data.it
 const plotted = computed(() => rows.value.map(row => ({ ...row, document_count: row.observed_document_count })))
 const metadata = computed(() => topicMetadata(core.value, part.value))
 const page = computed(() => part.value?.kind === 'industries' ? undefined : part.value?.data)
+const industryFeature = computed(() => operationFeature('industry_gold', core.value))
+const industryEnabled = computed(() => core.value !== null && allowsIndustry(core.value))
+const searchEnabled = computed(() => !operational || queryEnabled && operationFeature('topic_search', core.value)?.state === 'healthy')
+
+function allowsIndustry(expected: TopicReference) {
+  if (!operational) return true
+  const feature = core.value?.features.industry
+  return operationFeature('industry_gold', expected)?.state === 'healthy' && (!feature || feature.state === 'ready')
+}
 
 function utc(value: string) {
   return /^\d{4}-\d{2}-\d{2}$/.test(value) ? `${value}T00:00:00Z` : undefined
@@ -66,6 +79,7 @@ async function loadPart(expected: TopicReference, signal: AbortSignal): Promise<
     case 'documents':
       return { kind: 'documents', ...await topicCall('/api/v1/topics/{topic_id}/documents', { ...options, query: { ...paging, source: filters.value.source } }) }
     case 'industries':
+      if (!allowsIndustry(expected)) throw new ApiError('industry_not_ready')
       return { kind: 'industries', ...await topicCall('/api/v1/topics/{topic_id}/industries', {
         ...options, query: hops.value === 1
           ? { max_hops: 1 }
@@ -134,7 +148,7 @@ function move(value: number) {
         <button v-for="(caption, key) in tabs" :key="key" type="button" :aria-pressed="selected === key" @click="select(key)">{{ caption }}</button>
       </nav>
       <Panel :title="tabs[selected]" :data-testid="`topic-${selected}`">
-        <template v-if="selected === 'documents'" #action>
+        <template v-if="selected === 'documents' && searchEnabled" #action>
           <RouterLink class="panel-link" :to="{ name: 'topic-search', query: { topic: id }, state: topicNavigation(part ?? core) }">이 Topic 내 문서 검색</RouterLink>
         </template>
         <form v-if="selected === 'timeline' || selected === 'documents'" class="topic-filters" @submit.prevent="apply">
@@ -143,7 +157,9 @@ function move(value: number) {
           <label v-if="selected === 'timeline'">종료일 · UTC (미포함)<input v-model="end" type="date" /></label>
           <button class="button" type="submit">적용</button>
         </form>
-        <TopicIndustryGraph v-if="selected === 'industries'" :graph="part?.kind === 'industries' ? part : undefined"
+        <DataState v-if="selected === 'industries' && !industryEnabled"
+                   :empty="industryFeature?.state === 'healthy' ? '현재 Topic의 산업 분석을 검증하지 못했습니다.' : operationsFeatureMessage(industryFeature)" />
+        <TopicIndustryGraph v-else-if="selected === 'industries'" :graph="part?.kind === 'industries' ? part : undefined"
                             :hops="hops" :loading="partLoading" :error="partError" :stale="metadata?.stale"
                             @change-hops="changeHops" @retry="run(loadPart)" />
         <DataState v-else-if="partLoading || partError || !part" :loading="partLoading" :error="partError" @retry="run(loadPart)" />

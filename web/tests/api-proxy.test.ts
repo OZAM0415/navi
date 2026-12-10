@@ -5,7 +5,7 @@ import { createApiProxy } from '../api-proxy.mjs'
 
 const proxy = createApiProxy('http://127.0.0.1:18092')
 
-async function request(path: string, method = 'GET', chunks: Buffer[] = [], headers = {}) {
+async function request(path: string, method = 'GET', chunks: Buffer[] = [], headers = {}, handle = proxy) {
   const input = Object.assign(Readable.from(chunks), { url: path, method, headers })
   const output = new PassThrough()
   const result = { status: 0, headers: {}, data: '' }
@@ -14,7 +14,7 @@ async function request(path: string, method = 'GET', chunks: Buffer[] = [], head
     writeHead(status: number, headers: object) { Object.assign(result, { status, headers }) },
   })
   output.on('data', data => { result.data += data.toString() })
-  const handled = await proxy(input, output)
+  const handled = await handle(input, output)
   return { ...result, handled }
 }
 
@@ -65,6 +65,21 @@ test('the shared Web proxy isolates unsupported Topic and API routes from upstre
   }
   assert.equal((await request('/topics/topic-a')).handled, false)
   assert.equal(fetch.mock.callCount(), 0)
+})
+
+test('operations status is a no-store GET and isolated preview rejects the route', async context => {
+  const fetch = context.mock.method(globalThis, 'fetch', async url => {
+    assert.equal(url.pathname, '/api/v1/operations/status')
+    return Response.json({ dataset: 'real' })
+  })
+  const route = '/api/v1/operations/status'
+  const response = await request(route)
+  assert.equal(response.status, 200)
+  assert.equal(response.headers['Cache-Control'], 'no-store')
+  assert.equal((await request(route, 'POST')).status, 405)
+  const isolated = createApiProxy('http://127.0.0.1:18092', { topicOnly: true })
+  assert.equal((await request(route, 'GET', [], {}, isolated)).status, 404)
+  assert.equal(fetch.mock.callCount(), 1)
 })
 
 test('Topic and Event search share the 32 KiB body limit, including streamed input', async context => {

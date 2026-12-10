@@ -22,6 +22,7 @@ from ai.consumer import EmbeddingClient
 from analysis.topic_serving_store import INVALID as TOPIC_PROFILE_ERRORS
 from api import schemas as s
 from api import service
+from api.operations_status import PATH as OPERATIONS_STATUS_PATH, OperationsStatus, operations_status
 from api.repository import ReadState, Repository
 from api.topic_profile import RealTopicRepository, TopicProfile
 from api.topic_routes import TOPIC_SEARCH_PATH, TopicNoStore, is_topic_path, topic_router
@@ -46,6 +47,8 @@ class Settings:
     topic_real_root: Path | None = None
     real_query_origin: str | None = None
     real_query_token: str | None = field(default=None, repr=False)
+    operations_config: Path | None = None
+    collect_schedule: str | None = None
 
     def __post_init__(self) -> None:
         if not 0.05 <= self.refresh_seconds <= 3600 or not 0.05 <= self.ai_timeout <= 30:
@@ -63,6 +66,7 @@ class Settings:
         search_root = os.getenv("NABI_API_SEARCH_ROOT")
         topic_profile = os.getenv("NABI_API_TOPIC_PROFILE")
         real_root = os.getenv("NABI_API_TOPIC_REAL_ROOT")
+        operations_config = os.getenv("NABI_API_OPERATIONS_CONFIG")
         return cls(Path(os.getenv("NABI_API_SERVING_ROOT", ".data/serving")), Path(search_root) if search_root else None,
                    float(os.getenv("NABI_API_REFRESH_SECONDS", "5")), os.getenv("NABI_API_AI_ORIGIN"),
                    os.getenv("NABI_AI_TOKEN") if os.getenv("NABI_API_AI_ORIGIN") else None,
@@ -70,7 +74,8 @@ class Settings:
                    tuple(origin.strip() for origin in os.getenv("NABI_API_CORS_ORIGINS", "").split(",") if origin.strip()),
                    Path(topic_profile) if topic_profile else None,
                    Path(real_root) if real_root else None, os.getenv("NABI_API_REAL_QUERY_AI_ORIGIN"),
-                   os.getenv("NABI_AI_REAL_QUERY_TOKEN"))
+                   os.getenv("NABI_AI_REAL_QUERY_TOKEN"), Path(operations_config) if operations_config else None,
+                   os.getenv("NABI_CRON_COLLECT_SCHEDULE"))
 
 
 class SearchBodyLimit:
@@ -174,7 +179,7 @@ def create_app(settings: Settings | None = None, *, topic_repository: ActiveTopi
         app.add_middleware(CORSMiddleware, allow_origins=list(settings.cors_origins), allow_methods=["GET", "POST"],
                            allow_headers=["Content-Type"], expose_headers=["X-NABI-Serving-Generation"])
 
-    app.add_middleware(TopicNoStore)
+    app.add_middleware(TopicNoStore, extra_paths=() if topic_preview else (OPERATIONS_STATUS_PATH,))
     app.include_router(topic_router(
         topic_repository, topic_client, search_slots, dataset=topic_dataset, open_candidates=open_candidates,
     ))
@@ -190,7 +195,7 @@ def create_app(settings: Settings | None = None, *, topic_repository: ActiveTopi
 
     @app.exception_handler(500)
     async def unexpected_error(request: Request, _error: Exception):
-        if is_topic_path(request.scope["path"]):
+        if is_topic_path(request.scope["path"]) or request.scope["path"] == OPERATIONS_STATUS_PATH:
             return JSONResponse({"error": {"code": "internal_error"}}, status_code=500,
                                 headers={"Cache-Control": "no-store"})
         return PlainTextResponse("Internal Server Error", status_code=500)
@@ -237,6 +242,13 @@ def create_app(settings: Settings | None = None, *, topic_repository: ActiveTopi
     @app.get(f"{PREFIX}/status")
     def status() -> s.Status:
         return service_status(repo.state)
+
+    @app.get(OPERATIONS_STATUS_PATH, responses={404: {"model": s.ErrorBody}})
+    def real_operations_status() -> OperationsStatus:
+        if settings.topic_real_root is None:
+            raise HTTPException(404, "operations_status_not_enabled")
+        return operations_status(settings.topic_real_root, settings.operations_config, settings.collect_schedule,
+                                 repo.state, query_configured=topic_client is not None)
 
     @app.get(f"{PREFIX}/events", responses=ERROR_RESPONSES, response_model=s.Envelope[s.Page[s.EventOverview]])
     def events(state: Active, paging: Pagination, status: s.Code | None = None, source: s.Code | None = None,

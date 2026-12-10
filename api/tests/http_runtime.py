@@ -68,7 +68,7 @@ def event_openapi(combined: dict) -> dict:
     projected = {
         **combined,
         "paths": {key: value for key, value in combined["paths"].items()
-                  if key != "/api/v1/topics" and not key.startswith("/api/v1/topics/")},
+                  if key not in {"/api/v1/topics", "/api/v1/operations/status"} and not key.startswith("/api/v1/topics/")},
         "components": {
             **combined["components"],
             "schemas": {key: combined["components"]["schemas"][key] for key in expected["components"]["schemas"]},

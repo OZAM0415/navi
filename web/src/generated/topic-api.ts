@@ -1,5 +1,19 @@
 // Generated from contracts/api/openapi.topic.v1.json by npm run contracts.
 
+export type ComponentStatus = {
+  name: string
+  state?: "healthy" | "running" | "pending" | "disabled" | "blocked" | "failed" | "unknown"
+  evidence?: "response" | "configuration" | "ledger" | "publication" | "probe" | "none"
+  reason?: string | null
+  observed_at?: string | null
+  counts?: Record<string, number>
+  generation?: string | null
+  publication?: string | null
+  analysis_as_of?: string | null
+  published_at?: string | null
+  schedule?: string | null
+}
+
 export type DocumentReference = {
   source: string
   doc_id: string
@@ -34,6 +48,24 @@ export type IndustryProvenance = {
 export type IndustryReady = {
   state: "ready"
   generation: string
+}
+
+export type JobStatus = {
+  name: string
+  state?: "healthy" | "running" | "pending" | "disabled" | "blocked" | "failed" | "unknown"
+  result?: "succeeded" | "running" | "skipped" | "blocked" | "failed" | "interrupted" | null
+  reason?: string | null
+  started_at?: string | null
+  finished_at?: string | null
+  last_success_at?: string | null
+  elapsed_seconds?: number | null
+}
+
+export type OperationsStatus = {
+  dataset?: "real"
+  checked_at: string
+  components: Array<ComponentStatus>
+  jobs: Array<JobStatus>
 }
 
 export type Page_TopicCandidateSummary_ = {
@@ -449,9 +481,10 @@ export type TopicResponses = {
   '/api/v1/topics/{topic_id}/documents': TopicEnvelope_Page_TopicDocument__
   '/api/v1/topics/{topic_id}/events': TopicEnvelope_TopicEventPage_
   '/api/v1/topics/{topic_id}/industries': TopicEnvelope_TopicIndustryGraph_
+  '/api/v1/operations/status': OperationsStatus
 }
 
-export type TopicEnvelope = TopicResponses[Exclude<keyof TopicResponses, '/api/v1/topics/candidates'>]
+export type TopicEnvelope = TopicResponses[Exclude<keyof TopicResponses, '/api/v1/topics/candidates' | '/api/v1/operations/status'>]
 
 export type TopicIndustryResponse = TopicResponses['/api/v1/topics/{topic_id}/industries']
 

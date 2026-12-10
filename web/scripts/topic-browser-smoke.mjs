@@ -4,7 +4,7 @@ import { resolve } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 
 const [base = 'http://127.0.0.1:18093', folder = '.data/topic-browser', mode = 'http'] = process.argv.slice(2)
-const regression = /^(?:p2-0[12]|stale(?:-http)?|candidates)$/.test(mode)
+const regression = /^(?:p2-0[12]|stale(?:-http)?|candidates|operations)$/.test(mode)
   ? await import(`./topic-browser-${mode}.mjs`).catch(error => {
     if (error.code === 'ERR_MODULE_NOT_FOUND') throw new Error(`Unavailable mode ${mode}`, { cause: error })
     throw error
@@ -740,7 +740,7 @@ try {
   await send('Page.addScriptToEvaluateOnNewDocument', { source: 'performance.setResourceTimingBufferSize(4000)' })
   if (regression) {
     let fixture
-    if (mode !== 'candidates') {
+    if (mode !== 'candidates' && mode !== 'operations') {
       const first = await json(origin, `${api}?limit=1&sort=trend`)
       assert.equal(first.dataset, 'mock')
       const topic = first.data.items[0]?.topic_id
@@ -749,7 +749,8 @@ try {
     }
     await viewport(1440, 1000)
     await regression.run({ origin, fixture, send, evaluate, navigate, check, pass, element, exists, contains,
-      button, click, choose, key, submit, json, refParts, apiRequests, responseJson, screenshot })
+      button, click, choose, key, submit, json, refParts, apiRequests, responseJson, screenshot,
+      allRequests: () => [...requests.values()] })
   } else if (mode === 'http') await httpBrowser()
   else if (mode === 'controlled') await controlledBrowser()
   else await blockedDemo()

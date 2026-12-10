@@ -164,9 +164,12 @@ services:
       NABI_API_REFRESH_SECONDS: ${NABI_API_REFRESH_SECONDS:-5}
       NABI_API_TOPIC_PROFILE: ${NABI_API_TOPIC_PROFILE:-}
       NABI_API_TOPIC_REAL_ROOT: ${NABI_API_TOPIC_REAL_ROOT:-}
+      NABI_API_OPERATIONS_CONFIG: /run/nabi/operations.json
+      NABI_CRON_COLLECT_SCHEDULE: "${NABI_CRON_COLLECT_SCHEDULE:-*/30 * * * *}"
     volumes:
       - <<: *data
         read_only: true
+      - *run-config
       - type: bind
         source: ${NABI_SERVING_DATA:-${NABI_SPARK_DATA_DIR}/serving}
         target: /nabi/serving

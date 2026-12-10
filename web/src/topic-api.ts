@@ -4,7 +4,7 @@ import type { TopicEnvelope, TopicResponses, TopicSearchRequest } from './genera
 import { topicRuntimeDataset } from './topic-mode.ts'
 
 export { ApiError as TopicApiError }
-export type TopicRoute = Exclude<keyof TopicResponses, '/api/v1/topics/candidates'>
+export type TopicRoute = Exclude<keyof TopicResponses, '/api/v1/topics/candidates' | '/api/v1/operations/status'>
 export type TopicCandidatesResponse = TopicResponses['/api/v1/topics/candidates']
 export type TopicSnapshotRef = Pick<TopicEnvelope, 'dataset' | 'serving_generation' | 'serving_publication'>
 
@@ -32,6 +32,7 @@ type Operation = { responses: Record<string, { content?: { 'application/json'?: 
 const definitions = spec.components.schemas as Record<string, Schema>
 const operations: Record<keyof TopicResponses, { get?: Operation; post?: Operation }> = spec.paths
 const candidatesRoute = '/api/v1/topics/candidates'
+const operationsRoute = '/api/v1/operations/status'
 const generationPattern = /^[0-9a-f]{64}$/
 const publicationPattern = /^[0-9a-f]{64}-[0-9a-f]{32}$/
 const dateTimePattern = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/
@@ -149,6 +150,10 @@ export async function topicCandidatesCall({ limit, offset, generation, signal, b
   ))) throw new ApiError('invalid_response', 200)
   if (generation && result.candidate_generation !== generation) throw new ApiError('topic_candidate_snapshot_changed', 409)
   return result
+}
+
+export function operationsStatusCall(signal: AbortSignal) {
+  return requestTopic(operationsRoute, operationsRoute, { method: 'get', dataset: 'real', signal })
 }
 
 async function requestTopic<R extends keyof TopicResponses>(route: R, url: string, options: {

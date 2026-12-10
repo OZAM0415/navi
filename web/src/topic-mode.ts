@@ -15,3 +15,7 @@ export function topicQueryEnabled(): boolean {
   return topicRuntimeDataset() === 'mock'
     || document.querySelector('meta[name="nabi-topic-query"][content="enabled"]') !== null
 }
+
+export function realTopicOperations(): boolean {
+  return topicRuntimeDataset() === 'real' && !realTopicPreview()
+}
