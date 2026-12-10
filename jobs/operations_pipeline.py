@@ -18,6 +18,7 @@ from analysis.events import digest, utc
 from analysis.real_preview import validate_topic_space
 from analysis.search_contract import HASH, checksum, fsync_directory
 from analysis.source_rights import RightsStore, unique_fields
+from analysis.topic_candidates import DEFAULT_THRESHOLD, TopicCandidateStore, checked_threshold
 from analysis.topic_catalog import TopicCatalog
 from analysis.topic_serving_store import check_files, pointer as serving_pointer, read_manifest
 from analysis.topics import load_policy, load_space
@@ -31,7 +32,7 @@ from jobs.silver_snapshot import (
 )
 
 EXPECTED = (OSError, ValueError, KeyError, TypeError, RuntimeError)
-PROCESS_JOBS = ("silver", "embedding", "topic_input", "catalog", "industry_profiles", "gold_capture",
+PROCESS_JOBS = ("silver", "embedding", "topic_input", "topic_candidates", "catalog", "industry_profiles", "gold_capture",
                 "gold", "industry", "search_export", "serving")
 RETRY_CODES = (1, 75)  # Internal batch failures are bounded, with no provider request replay.
 
@@ -59,6 +60,7 @@ class Config:
     industry_profile_source: Path | None = None
     collection_approval: Path | None = None
     dataset: str = "real"
+    candidate_similarity_threshold: float = DEFAULT_THRESHOLD
 
     @property
     def silver_real(self):
@@ -95,6 +97,7 @@ def load(path: Path) -> Config:
         type(getattr(config, flag)) is not bool for flag in ("enable_document_embedding", "search")
     ):
         raise ValueError("Operations requires the explicitly selected real profile")
+    checked_threshold(config.candidate_similarity_threshold)
     for field in path_fields[1:]:
         value = getattr(config, field)
         if value and config.data_root not in value.parents and not (field == "collections" and value == config.data_root):
@@ -465,6 +468,33 @@ def process(config: Config, runner: Runner, only: str | None) -> int:
         if only or not result(row):
             return row["exit_code"]
     current_input = src.read_current()["generation"]
+    if only in (None, "topic_candidates"):
+        threshold = checked_threshold(config.candidate_similarity_threshold)
+        candidate_root = root / "candidates"
+        candidates = TopicCandidateStore(candidate_root, src, config.silver_real)
+
+        def verify_candidates(value):
+            active = candidates.read_active()
+            if (value and value["generation"] == active["generation"]
+                    and active["topic_input_generation"] == current_input
+                    and active["similarity_threshold"] == threshold):
+                return {**value, "candidates": len(active["candidates"])}
+            return None
+
+        row = run_job(
+            runner, "topic_candidates", [current_input, threshold, checksum(config.policy)],
+            "jobs.batch.topic_candidates", "--silver", config.silver_real, "--input-root", root / "input",
+            "--rights", config.rights, "--space", config.space, "--policy", config.policy,
+            "--input-generation", current_input, "--similarity-threshold", threshold, "--output", candidate_root,
+            spark=config, verify=verify_candidates,
+        )
+        if result(row):
+            publish(config.data_root / "topic-candidate-profile.json", {
+                "input": root / "input", "silver": config.silver_real, "rights": config.rights, "space": config.space,
+            })
+        if only:
+            return row["exit_code"]
+
     corroboration = ("--corroboration", config.corroboration) if config.corroboration else ()
     if only is None or only == "catalog":
         row = run_job(

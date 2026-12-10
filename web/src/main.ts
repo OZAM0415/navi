@@ -21,6 +21,7 @@ const router = createRouter({
   routes: [
     ...(realTopicPreview() ? [{ path: '/', redirect: '/topics' }] : eventRoutes),
     { path: '/topics', name: 'topics', component: () => import('./pages/Topics.vue'), meta: { topic: true } },
+    { path: '/topics/candidates', name: 'topic-candidates', component: () => import('./pages/TopicCandidates.vue'), meta: { topic: true } },
     { path: '/topics/search', name: 'topic-search', component: () => import('./pages/TopicSearch.vue'), meta: { topic: true } },
     { path: '/topics/:topicId', name: 'topic-detail', component: () => import('./pages/TopicDetail.vue'), meta: { topic: true } },
     { path: '/:pathMatch(.*)*', name: 'not-found', component: () => import('./pages/NotFound.vue') },

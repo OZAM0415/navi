@@ -36,6 +36,13 @@ export type IndustryReady = {
   generation: string
 }
 
+export type Page_TopicCandidateSummary_ = {
+  items: Array<TopicCandidateSummary>
+  limit: number
+  offset: number
+  total: number
+}
+
 export type Page_TopicDocument_ = {
   items: Array<TopicDocument>
   limit: number
@@ -61,6 +68,29 @@ export type SearchReady = {
   state: "ready"
   generation: string
   publication: string
+}
+
+export type TopicCandidateDocument = {
+  document_id: string | null
+  document_revision: string | null
+  title: string | null
+  url: string | null
+}
+
+export type TopicCandidatePage = {
+  dataset: "mock" | "real"
+  candidate_generation: string
+  topic_input_generation: string
+  similarity_threshold: number
+  data: Page_TopicCandidateSummary_
+}
+
+export type TopicCandidateSummary = {
+  candidate_id: string
+  document_count: number
+  min_similarity: number
+  max_similarity: number
+  documents: Array<TopicCandidateDocument>
 }
 
 export type TopicDetail = {
@@ -412,6 +442,7 @@ export type TopicWindowSource = {
 
 export type TopicResponses = {
   '/api/v1/topics': TopicEnvelope_Page_TopicOverview__
+  '/api/v1/topics/candidates': TopicCandidatePage
   '/api/v1/topics/search': TopicEnvelope_Annotated_Union_TopicSearchTopics__TopicSearchDocuments___FieldInfo_annotation_NoneType__required_True__discriminator__target____
   '/api/v1/topics/{topic_id}': TopicEnvelope_TopicDetail_
   '/api/v1/topics/{topic_id}/timeline': TopicEnvelope_Page_TopicTimelineWindow__
@@ -420,7 +451,7 @@ export type TopicResponses = {
   '/api/v1/topics/{topic_id}/industries': TopicEnvelope_TopicIndustryGraph_
 }
 
-export type TopicEnvelope = TopicResponses[keyof TopicResponses]
+export type TopicEnvelope = TopicResponses[Exclude<keyof TopicResponses, '/api/v1/topics/candidates'>]
 
 export type TopicIndustryResponse = TopicResponses['/api/v1/topics/{topic_id}/industries']
 

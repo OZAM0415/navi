@@ -45,6 +45,41 @@ class TopicPaging(TopicReference, Paging):
             raise ValueError("An offset requires its logical generation")
         return self
 
+
+class TopicCandidatePaging(Paging):
+    model_config = ConfigDict(extra="forbid")
+    candidate_generation: ServingGeneration | None = None
+
+    @model_validator(mode="after")
+    def check_paging_reference(self) -> Self:
+        if self.offset and self.candidate_generation is None:
+            raise ValueError("An offset requires the candidate generation")
+        return self
+
+
+class TopicCandidateDocument(Record):
+    document_id: str | None
+    document_revision: str | None
+    title: str | None
+    url: str | None
+
+
+class TopicCandidateSummary(Record):
+    candidate_id: ServingGeneration
+    document_count: Annotated[int, Field(ge=2)]
+    min_similarity: Annotated[float, Field(ge=-1, le=1)]
+    max_similarity: Annotated[float, Field(ge=-1, le=1)]
+    documents: list[TopicCandidateDocument]
+
+
+class TopicCandidatePage(Record):
+    dataset: Literal["mock", "real"]
+    candidate_generation: ServingGeneration
+    topic_input_generation: ServingGeneration
+    similarity_threshold: Annotated[float, Field(ge=0, le=1)]
+    data: Page[TopicCandidateSummary]
+
+
 class TopicListQuery(TopicPaging):
     source: Code | None = None
     industry_code: Code | None = None

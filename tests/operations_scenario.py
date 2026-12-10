@@ -11,6 +11,7 @@ from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from threading import Thread
 
+from analysis.source_rights import RightsStore
 from api.real_preview import create_real_preview_app
 from api.tests.http_runtime import request, running
 from api.topic_profile import RealTopicRepository
@@ -68,6 +69,7 @@ def scenario(root, synthetic):
             stages = [json.loads(line) for line in checked.splitlines()]
             assert not any(item.get("status") == "running" for item in stages)
             assert any(item.get("job") == "serving" and item["status"] == "skipped" for item in stages)
+            assert any(item.get("job") == "topic_candidates" and item["status"] == "skipped" for item in stages)
             for manual in ("search_export", "serving"):
                 output = subprocess.check_output([*command, "process", "--job", manual], text=True, env=env)
                 records = [json.loads(line) for line in output.splitlines()]
@@ -127,8 +129,38 @@ def scenario(root, synthetic):
             with running(create_real_preview_app(root)) as base:
                 status, payload, headers = request(base, "/api/v1/topics")
                 assert status == 200 and payload["dataset"] == "real" and headers["cache-control"] == "no-store"
+                assert payload["data"]["items"] == []
+                candidates_path = "/api/v1/topics/candidates"
+                code, candidates, headers = request(base, candidates_path)
+                assert code == 200 and headers["cache-control"] == "no-store"
+                group, = candidates["data"]["items"]
+                assert group["document_count"] == 3
+                assert 0.60 <= group["min_similarity"] <= group["max_similarity"] <= 1.0
+                assert candidates["similarity_threshold"] == 0.60 and candidates["dataset"] == "real"
+                assert len(group["documents"]) == 3
+                assert all(doc["title"] and doc["url"] is None and doc["document_id"] is None
+                           for doc in group["documents"])
+
+                rights = RightsStore(root / "rights.json")
+                policy, = rights.load().policies
+                display = {**policy["permissions"], "display_evidence": ["source", "doc_id", "revision_id"]}
+                rights.replace({"schema_version": 1, "policies": [{**policy, "permissions": display}]})
+                try:
+                    code, refreshed, _ = request(base, candidates_path)
+                    assert code == 200 and refreshed["candidate_generation"] == candidates["candidate_generation"]
+                    redacted, = refreshed["data"]["items"]
+                    assert len(redacted["documents"]) == 3
+                    assert all(doc["title"] is None and doc["url"] is None for doc in redacted["documents"])
+                    rights.replace({"schema_version": 1, "policies": [{**policy, "permissions": {
+                        **display, "analyze": None,
+                    }}]})
+                    assert request(base, candidates_path)[0] == 503
+                finally:
+                    rights.replace({"schema_version": 1, "policies": [policy]})
+                assert request(base, candidates_path)[1] == candidates
             print(json.dumps({"event": "operations_synthetic_complete", "gpu_unavailable": True, "search_repaired": True,
                               "parquet_proof_recovered": True, "http": status, "gold": handoff["generation"],
+                              "candidate_groups": len(candidates["data"]["items"]), "candidate_rights_revocation": "blocked",
                               "reused_jobs": sum(item["status"] == "skipped" for item in stages)}))
         finally:
             server.shutdown()

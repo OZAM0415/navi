@@ -42,7 +42,7 @@ const topicSchemas = Object.entries(topicSpec.components.schemas).filter(([key])
 await Promise.all([
   generate('api.ts', 'openapi.v1.json', Object.entries(spec.components.schemas), Object.entries(spec.paths), 'Responses'),
   generate('topic-api.ts', 'openapi.topic.v1.json', topicSchemas, topicPaths, 'TopicResponses', [
-    'export type TopicEnvelope = TopicResponses[keyof TopicResponses]',
+    "export type TopicEnvelope = TopicResponses[Exclude<keyof TopicResponses, '/api/v1/topics/candidates'>]",
     "export type TopicIndustryResponse = TopicResponses['/api/v1/topics/{topic_id}/industries']",
     "export type TopicSearchResult = TopicResponses['/api/v1/topics/search']['data']",
   ]),

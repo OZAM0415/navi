@@ -1,4 +1,4 @@
-.topic-header { display: flex; align-items: center; gap: 16px; font-weight: 700; }
+.topic-header { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 16px; font-weight: 700; }
 .topic-header a { color: var(--color-text); }
 .topic-header a.router-link-exact-active { color: var(--color-primary-hover); }
 .topic-session { position: relative; margin-bottom: 16px; }
@@ -45,3 +45,6 @@
 .topic-rank { color: var(--color-primary-hover); align-self: center; font-weight: 700; }
 .topic-match { margin-inline-start: auto; color: var(--color-text-secondary); }
 .topic-match strong { color: var(--color-text); }
+.topic-candidate-summary { color: var(--color-text-secondary); margin: 0 0 12px; }
+.topic-candidate-articles { padding-inline-start: 20px; margin: 0; overflow-wrap: anywhere; }
+.topic-candidate-articles a { color: var(--color-primary-hover); }

@@ -4,7 +4,7 @@ import { resolve } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 
 const [base = 'http://127.0.0.1:18093', folder = '.data/topic-browser', mode = 'http'] = process.argv.slice(2)
-const regression = /^(?:p2-0[12]|stale(?:-http)?)$/.test(mode)
+const regression = /^(?:p2-0[12]|stale(?:-http)?|candidates)$/.test(mode)
   ? await import(`./topic-browser-${mode}.mjs`).catch(error => {
     if (error.code === 'ERR_MODULE_NOT_FOUND') throw new Error(`Unavailable mode ${mode}`, { cause: error })
     throw error
@@ -703,7 +703,7 @@ async function controlledBrowser() {
 
 async function blockedDemo() {
   await viewport(1440, 1000)
-  for (const path of ['/topics', '/topics/topic-blocked', '/topics/search']) {
+  for (const path of ['/topics', '/topics/topic-blocked', '/topics/search', '/topics/candidates']) {
     await navigate(path)
     await check('기본 빌드 합성 Topic 차단', `${contains('main', '게시된 실제 분석 데이터가 없습니다')} && !${exists(demo)} && !${exists(metadata)}`)
   }
@@ -739,12 +739,16 @@ try {
   await send('Page.setLifecycleEventsEnabled', { enabled: true })
   await send('Page.addScriptToEvaluateOnNewDocument', { source: 'performance.setResourceTimingBufferSize(4000)' })
   if (regression) {
-    const first = await json(origin, `${api}?limit=1&sort=trend`)
-    assert.equal(first.dataset, 'mock')
-    const topic = first.data.items[0]?.topic_id
-    assert.ok(topic, 'The synthetic browser fixture must contain a Topic')
+    let fixture
+    if (mode !== 'candidates') {
+      const first = await json(origin, `${api}?limit=1&sort=trend`)
+      assert.equal(first.dataset, 'mock')
+      const topic = first.data.items[0]?.topic_id
+      assert.ok(topic, 'The synthetic browser fixture must contain a Topic')
+      fixture = { first, topic }
+    }
     await viewport(1440, 1000)
-    await regression.run({ origin, fixture: { first, topic }, send, evaluate, navigate, check, pass, element, exists, contains,
+    await regression.run({ origin, fixture, send, evaluate, navigate, check, pass, element, exists, contains,
       button, click, choose, key, submit, json, refParts, apiRequests, responseJson, screenshot })
   } else if (mode === 'http') await httpBrowser()
   else if (mode === 'controlled') await controlledBrowser()

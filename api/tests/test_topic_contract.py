@@ -30,7 +30,7 @@ def test_combined_openapi_keeps_event_projection_and_matches_snapshot(tmp_path):
     generated = create_app(Settings(tmp_path)).openapi()
     event_openapi(generated)
     assert generated == json.loads((ROOT / "openapi.topic.v1.json").read_bytes())
-    assert {path for path in generated["paths"] if path.startswith(TOPICS)} == {
+    assert {path for path in generated["paths"] if path.startswith(TOPICS)} == {f"{TOPICS}/candidates"} | {
         TOPICS + suffix.rstrip("/") for suffix, _ in MODELS.values()
     }
 

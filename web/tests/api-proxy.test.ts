@@ -18,14 +18,15 @@ async function request(path: string, method = 'GET', chunks: Buffer[] = [], head
   return { ...result, handled }
 }
 
-test('the shared Web proxy passes the seven Topic routes by their exact method', async context => {
+test('the shared Web proxy passes the Topic routes by their exact method', async context => {
   const fetch = context.mock.method(globalThis, 'fetch', async (url, init) => {
     assert.equal(url.origin, 'http://127.0.0.1:18092')
     return Response.json({ path: `${url.pathname}${url.search}`, method: init.method, body: init.body?.toString() },
       { status: 409, headers: { 'X-NABI-Serving-Generation': 'event-generation' } })
   })
   const urls = ['/api/v1/topics?offset=0', '/api/v1/topics/topic-a', '/api/v1/topics/topic-a/timeline',
-    '/api/v1/topics/topic-a/documents', '/api/v1/topics/topic-a/events', '/api/v1/topics/topic-a/industries', '/api/v1/topics/search']
+    '/api/v1/topics/topic-a/documents', '/api/v1/topics/topic-a/events', '/api/v1/topics/topic-a/industries',
+    '/api/v1/topics/search', '/api/v1/topics/candidates?limit=20']
   for (const path of urls) {
     const method = path.endsWith('/search') ? 'POST' : 'GET'
     const body = method === 'POST' ? '{"query":"합성","target":"topics"}' : undefined
@@ -37,13 +38,16 @@ test('the shared Web proxy passes the seven Topic routes by their exact method',
     assert.equal(result.headers['X-NABI-Serving-Generation'], 'event-generation')
     assert.deepEqual(JSON.parse(result.data), { path, method, ...(body ? { body } : {}) })
   }
-  assert.equal(fetch.mock.callCount(), 7)
+  assert.equal(fetch.mock.callCount(), urls.length)
 })
 
 test('the shared Web proxy isolates unsupported Topic and API routes from upstream and SPA routing', async context => {
   const fetch = context.mock.method(globalThis, 'fetch', async () => assert.fail('Route must be rejected before upstream'))
   for (const [path, method, status, code] of [
     ['/api/v1/topics/search', 'GET', 405, 'method_not_allowed'],
+    ['/api/v1/topics/candidates', 'POST', 405, 'method_not_allowed'],
+    ['/api/v1/topics/candidates/documents', 'GET', 404, 'not_found'],
+    ['/api/v1/topics/%63andidates', 'GET', 404, 'not_found'],
     ['/api/v1/topics/topic-a', 'POST', 405, 'method_not_allowed'],
     ['/api/v1/topics', 'HEAD', 405, 'method_not_allowed'],
     ['/api/v1/topics/topic-a/unknown', 'GET', 404, 'not_found'],

@@ -8,7 +8,7 @@ RUN python -m pip install --no-cache-dir --only-binary=:all: -r /tmp/backend-req
 COPY api/*.py api/
 COPY ai/contract.py ai/consumer.py ai/
 COPY analysis/__init__.py analysis/event_catalog.py analysis/events.py analysis/search_contract.py analysis/search_query.py analysis/search_store.py analysis/vector_search.py analysis/
-COPY analysis/source_rights.py analysis/topic_catalog.py analysis/topic_inputs.py analysis/topics.py analysis/
+COPY analysis/source_rights.py analysis/topic_candidates.py analysis/topic_catalog.py analysis/topic_inputs.py analysis/topics.py analysis/
 COPY analysis/real_preview.py analysis/topic_industry_rights.py analysis/
 COPY analysis/topic_search.py analysis/topic_search_artifacts.py analysis/topic_search_store.py analysis/topic_serving_inputs.py analysis/topic_serving_store.py analysis/
 COPY jobs/silver_snapshot.py jobs/

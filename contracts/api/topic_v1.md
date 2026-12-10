@@ -68,4 +68,12 @@ A02는 화면 묶음에 정확한 Serving 조합을 넘기고 409에서 묶음 �
 
 ## OpenAPI와 합성 예제
 
-[합본 OpenAPI](openapi.topic.v1.json)는 실행 앱의 19개 경로를 담는다. 기존 Event 전용 [OpenAPI](openapi.v1.json)는 Vue의 입력이다. [저장된 합성 HTTP 요청과 응답](topic_examples/http.json)은 로컬 루프백의 실제 결과다. 예제의 정확한 ID는 그 실행에서 선택한 합성 게시물에 해당한다. [재현 명령과 성능](../../docs/TOPIC_API.md)
+[합본 OpenAPI](openapi.topic.v1.json)는 실행 앱의 20개 경로를 담는다. 기존 Event 전용 [OpenAPI](openapi.v1.json)는 Vue의 입력이다. [저장된 합성 HTTP 요청과 응답](topic_examples/http.json)은 로컬 루프백의 실제 결과다. 예제의 정확한 ID는 그 실행에서 선택한 합성 게시물에 해당한다. [재현 명령과 성능](../../docs/TOPIC_API.md)
+
+## Topic Candidate 조회
+
+`GET /api/v1/topics/candidates`는 별도 Candidate 게시물을 읽는다. `limit`의 기본값은 20(1~100)이고 `offset` 기본값은 0이다. `offset > 0`이면 정확한 `candidate_generation`(64자리 소문자 SHA-256)이 필요하다. 세대가 달라지면 `409 topic_candidate_snapshot_changed`, 후보 게시물을 검증할 수 없으면 `503 topic_candidates_unavailable`이다. 승인된 후보가 없는 게시물은 200과 빈 `items`를 반환한다. 다른 Topic API와 동일하게 `Cache-Control: no-store`가 적용된다.
+
+응답은 `dataset`, `candidate_generation`, `topic_input_generation`, `similarity_threshold`, `data`를 담는다. `data`는 `items`, `limit`, `offset`, `total`이며 각 그룹은 `candidate_id`, `document_count`, `min_similarity`, `max_similarity`, `documents`를 갖는다. 기사 행의 `document_id`와 `document_revision`은 근거 식별자 표시 권리가 없으면 둘 다 null이다. `title`과 HTTP(S) `url`은 각각의 현재 표시·저장 권리를 적용하며 누락된 값은 null이다. 모두 표시 불가한 기사 행은 제외한다. 그룹의 유사도와 문서 수는 고정되고 현재 권리에 따라 기사의 표시 범위가 바뀔 수 있다. Confirmed Topic 경로의 페이지 참조는 기존 S01 계약을 사용한다.
+
+[Candidate 저장과 현재 권리](../topics/candidates_v1.md)

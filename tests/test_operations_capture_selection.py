@@ -55,6 +55,27 @@ def test_manual_serving_keeps_active_gold_when_industry_proof_disappears(tmp_pat
     assert "--industry-generation" not in args
 
 
+def test_candidates_use_the_same_independent_batch_for_cron_and_manual_execution(tmp_path, monkeypatch):
+    config, runner, executed, _ = capture_fixture(tmp_path, monkeypatch, "ready")
+    exported = []
+    real_publish = pipeline.publish
+
+    def publish(path, value):
+        if path.name == "topic-candidate-profile.json":
+            exported.append(value)
+        real_publish(path, value)
+
+    monkeypatch.setattr(pipeline, "publish", publish)
+    assert pipeline.process(config, runner, None) == 0
+    candidates, = [args for name, args in executed if name == "topic_candidates"]
+    assert candidates[candidates.index("--input-generation") + 1] == "a" * 64
+    assert candidates[candidates.index("--similarity-threshold") + 1] == 0.60
+    assert exported[0]["input"] == config.workspace / "input"
+    executed.clear()
+    assert pipeline.process(config, runner, "topic_candidates") == 0
+    assert executed == [("topic_candidates", candidates)]
+
+
 def capture_fixture(tmp_path, monkeypatch, industry):
     files = {name: tmp_path / name for name in ("space", "policy", "scoring", "rights")}
     for file in files.values():
@@ -69,7 +90,7 @@ def capture_fixture(tmp_path, monkeypatch, industry):
         data_root=tmp_path, workspace=tmp_path / "work", bronze=tmp_path / "bronze/v1",
         silver=tmp_path / "silver", silver_real=batch.parent.parent, checkpoint=tmp_path / "cp",
         collections=tmp_path / "collection", dataset="real", search=True, corroboration=None,
-        enable_document_embedding=False, **files,
+        enable_document_embedding=False, candidate_similarity_threshold=0.60, **files,
     )
     rights = SimpleNamespace(generation="b" * 64, policies=())
     source = SimpleNamespace(read_current=lambda: {"generation": "a" * 64}, rights=SimpleNamespace(load=lambda: rights), space=SPACE)

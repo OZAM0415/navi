@@ -173,6 +173,106 @@
         }
       }
     },
+    "/api/v1/topics/candidates": {
+      "get": {
+        "summary": "Topic Candidates",
+        "operationId": "topic_candidates_api_v1_topics_candidates_get",
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 100,
+              "minimum": 1,
+              "default": 20,
+              "title": "Limit"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "default": 0,
+              "title": "Offset"
+            }
+          },
+          {
+            "name": "candidate_generation",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{64}$"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Candidate Generation"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TopicCandidatePage"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        }
+      }
+    },
     "/api/v1/topics/search": {
       "post": {
         "summary": "Search Topics",
@@ -3932,6 +4032,37 @@
         ],
         "title": "Page[TimelineWindow]"
       },
+      "Page_TopicCandidateSummary_": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/TopicCandidateSummary"
+            },
+            "type": "array",
+            "title": "Items"
+          },
+          "limit": {
+            "type": "integer",
+            "title": "Limit"
+          },
+          "offset": {
+            "type": "integer",
+            "title": "Offset"
+          },
+          "total": {
+            "type": "integer",
+            "title": "Total"
+          }
+        },
+        "type": "object",
+        "required": [
+          "items",
+          "limit",
+          "offset",
+          "total"
+        ],
+        "title": "Page[TopicCandidateSummary]"
+      },
       "Page_TopicDocument_": {
         "properties": {
           "items": {
@@ -4560,6 +4691,144 @@
           "weights"
         ],
         "title": "TimelineWindow"
+      },
+      "TopicCandidateDocument": {
+        "properties": {
+          "document_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Document Id"
+          },
+          "document_revision": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Document Revision"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          },
+          "url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Url"
+          }
+        },
+        "type": "object",
+        "required": [
+          "document_id",
+          "document_revision",
+          "title",
+          "url"
+        ],
+        "title": "TopicCandidateDocument"
+      },
+      "TopicCandidatePage": {
+        "properties": {
+          "dataset": {
+            "type": "string",
+            "enum": [
+              "mock",
+              "real"
+            ],
+            "title": "Dataset"
+          },
+          "candidate_generation": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Candidate Generation"
+          },
+          "topic_input_generation": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Topic Input Generation"
+          },
+          "similarity_threshold": {
+            "type": "number",
+            "maximum": 1.0,
+            "minimum": 0.0,
+            "title": "Similarity Threshold"
+          },
+          "data": {
+            "$ref": "#/components/schemas/Page_TopicCandidateSummary_"
+          }
+        },
+        "type": "object",
+        "required": [
+          "dataset",
+          "candidate_generation",
+          "topic_input_generation",
+          "similarity_threshold",
+          "data"
+        ],
+        "title": "TopicCandidatePage"
+      },
+      "TopicCandidateSummary": {
+        "properties": {
+          "candidate_id": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Candidate Id"
+          },
+          "document_count": {
+            "type": "integer",
+            "minimum": 2.0,
+            "title": "Document Count"
+          },
+          "min_similarity": {
+            "type": "number",
+            "maximum": 1.0,
+            "minimum": -1.0,
+            "title": "Min Similarity"
+          },
+          "max_similarity": {
+            "type": "number",
+            "maximum": 1.0,
+            "minimum": -1.0,
+            "title": "Max Similarity"
+          },
+          "documents": {
+            "items": {
+              "$ref": "#/components/schemas/TopicCandidateDocument"
+            },
+            "type": "array",
+            "title": "Documents"
+          }
+        },
+        "type": "object",
+        "required": [
+          "candidate_id",
+          "document_count",
+          "min_similarity",
+          "max_similarity",
+          "documents"
+        ],
+        "title": "TopicCandidateSummary"
       },
       "TopicDetail": {
         "properties": {

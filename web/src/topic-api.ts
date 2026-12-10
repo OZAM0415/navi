@@ -4,7 +4,8 @@ import type { TopicEnvelope, TopicResponses, TopicSearchRequest } from './genera
 import { topicRuntimeDataset } from './topic-mode.ts'
 
 export { ApiError as TopicApiError }
-export type TopicRoute = keyof TopicResponses
+export type TopicRoute = Exclude<keyof TopicResponses, '/api/v1/topics/candidates'>
+export type TopicCandidatesResponse = TopicResponses['/api/v1/topics/candidates']
 export type TopicSnapshotRef = Pick<TopicEnvelope, 'dataset' | 'serving_generation' | 'serving_publication'>
 
 type Schema = {
@@ -29,7 +30,8 @@ type Schema = {
 }
 type Operation = { responses: Record<string, { content?: { 'application/json'?: { schema: Schema } } }> }
 const definitions = spec.components.schemas as Record<string, Schema>
-const operations: Record<TopicRoute, { get?: Operation; post?: Operation }> = spec.paths
+const operations: Record<keyof TopicResponses, { get?: Operation; post?: Operation }> = spec.paths
+const candidatesRoute = '/api/v1/topics/candidates'
 const generationPattern = /^[0-9a-f]{64}$/
 const publicationPattern = /^[0-9a-f]{64}-[0-9a-f]{32}$/
 const dateTimePattern = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/
@@ -99,7 +101,7 @@ export function sameTopicSnapshot(left: TopicSnapshotRef, right: TopicSnapshotRe
 function topicPath(route: TopicRoute, topicId?: string) {
   return route.replace('{topic_id}', () => {
     if (!topicId || topicId !== topicId.trim() || [...topicId].length > 128 || /[/\\\x00-\x1F\x7F]/u.test(topicId)
-        || ['.', '..', 'search'].includes(topicId)) throw new ApiError('invalid_topic_id', 422)
+        || ['.', '..', 'search', 'candidates'].includes(topicId)) throw new ApiError('invalid_topic_id', 422)
     try { return encodeURIComponent(topicId) }
     catch { throw new ApiError('invalid_topic_id', 422) }
   })
@@ -112,7 +114,6 @@ export async function topicCall<R extends TopicRoute>(route: R, options: {
   const dataset = topicRuntimeDataset()
   if (expected && expected.dataset !== dataset) throw new ApiError('invalid_request', 422)
   const method = route === '/api/v1/topics/search' ? 'post' : 'get'
-  const operation = operations[route][method]
   const reference = expected && { serving_publication: undefined, ...topicReference(expected) }
   const params = new URLSearchParams()
   for (const [key, value] of Object.entries({ ...query, ...(method === 'get' ? reference : undefined) })) {
@@ -120,6 +121,41 @@ export async function topicCall<R extends TopicRoute>(route: R, options: {
   }
   const body = method === 'post' && options.body ? { ...options.body, ...reference } : undefined
   const url = `${base.replace(/\/$/, '')}${topicPath(route, topicId)}${params.size ? `?${params}` : ''}`
+  const envelope = await requestTopic(route, url, { method, dataset, signal: options.signal, body })
+  if (!validReference(envelope)) throw new ApiError('invalid_response', 200)
+  if (expected && !sameTopicSnapshot(envelope, expected)) throw new ApiError('topic_snapshot_changed', 409)
+  if (route === '/api/v1/topics/{topic_id}' && (envelope as TopicResponses['/api/v1/topics/{topic_id}']).data.topic_id !== topicId
+      || route === '/api/v1/topics/{topic_id}/timeline'
+        && (envelope as TopicResponses['/api/v1/topics/{topic_id}/timeline']).data.items.some(row => row.topic_id !== topicId)
+      || route === '/api/v1/topics/search'
+        && (envelope as TopicResponses['/api/v1/topics/search']).data.target !== (body?.target ?? 'documents')) {
+    throw new ApiError('invalid_response', 200)
+  }
+  return envelope
+}
+
+export async function topicCandidatesCall({ limit, offset, generation, signal, base = '' }: {
+  limit: number; offset: number; generation?: string; signal?: AbortSignal; base?: string
+}): Promise<TopicCandidatesResponse> {
+  if ((generation !== undefined && !generationPattern.test(generation)) || (offset > 0 && !generation)) {
+    throw new ApiError('invalid_request', 422)
+  }
+  const params = new URLSearchParams({ limit: String(limit), offset: String(offset) })
+  if (generation) params.set('candidate_generation', generation)
+  const url = `${base.replace(/\/$/, '')}${candidatesRoute}?${params}`
+  const result = await requestTopic(candidatesRoute, url, { method: 'get', dataset: topicRuntimeDataset(), signal })
+  if (result.data.limit !== limit || result.data.offset !== offset || result.data.items.some(item => (
+    item.document_count < 2 || item.min_similarity > item.max_similarity
+  ))) throw new ApiError('invalid_response', 200)
+  if (generation && result.candidate_generation !== generation) throw new ApiError('topic_candidate_snapshot_changed', 409)
+  return result
+}
+
+async function requestTopic<R extends keyof TopicResponses>(route: R, url: string, options: {
+  method: 'get' | 'post'; dataset: 'mock' | 'real'; signal?: AbortSignal; body?: TopicSearchRequest
+}): Promise<TopicResponses[R]> {
+  const { method, dataset, body } = options
+  const operation = operations[route][method]
   const timeout = AbortSignal.timeout(12_000)
   const signal = options.signal ? AbortSignal.any([options.signal, timeout]) : timeout
   let response: Response
@@ -146,14 +182,6 @@ export async function topicCall<R extends TopicRoute>(route: R, options: {
   }
   if (!schema || !accepts(schema, result)) throw new ApiError('invalid_response', response.status)
   const envelope = result as TopicResponses[R]
-  if (envelope.dataset !== dataset || !validReference(envelope)) throw new ApiError('invalid_response', response.status)
-  if (expected && !sameTopicSnapshot(envelope, expected)) throw new ApiError('topic_snapshot_changed', 409)
-  if (route === '/api/v1/topics/{topic_id}' && (envelope as TopicResponses['/api/v1/topics/{topic_id}']).data.topic_id !== topicId
-      || route === '/api/v1/topics/{topic_id}/timeline'
-        && (envelope as TopicResponses['/api/v1/topics/{topic_id}/timeline']).data.items.some(row => row.topic_id !== topicId)
-      || route === '/api/v1/topics/search'
-        && (envelope as TopicResponses['/api/v1/topics/search']).data.target !== (body?.target ?? 'documents')) {
-    throw new ApiError('invalid_response', response.status)
-  }
+  if (envelope.dataset !== dataset) throw new ApiError('invalid_response', response.status)
   return envelope
 }

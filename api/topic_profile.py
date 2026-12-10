@@ -17,6 +17,32 @@ from jobs.batch.topic_gold_inputs import Inputs
 from jobs.batch.topic_input import TopicInputs
 
 
+class TopicCandidateProfile(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    input: Path
+    silver: Path
+    rights: Path
+    space: Path
+
+    def open_candidates(self, *, real_root: Path | None = None) -> dict:
+        from analysis.topic_candidates import TopicCandidateStore
+
+        dataset = "real" if real_root is not None else "mock"
+        root = self.input.parent / "candidates"
+        paths = (self.input, self.silver, self.rights, self.space, root)
+        if any(not path.is_absolute() for path in paths):
+            raise ValueError("Candidate profile requires absolute paths")
+        if real_root is not None and any(real_root not in path.parents or path.resolve() != path for path in paths):
+            raise ValueError("Candidate paths must be inside the isolated root without symlinks")
+        space = load_space(self.space)
+        if space.dataset != dataset or self.silver.parts[-2:] != ("v1", dataset):
+            raise ValueError("Candidates require the server-selected dataset")
+        validate_topic_space(space)
+        source = TopicInputs(self.input, RightsStore(self.rights), space)
+        return TopicCandidateStore(root=root, source=source, silver=self.silver).read_active()
+
+
 class TopicProfile(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
@@ -71,6 +97,17 @@ class TopicProfile(BaseModel):
             inputs, self.topic_gold_profile, "pit", True, industry, search,
         ))
 
+    def open_candidates(self) -> dict:
+        return TopicCandidateProfile(input=self.input, silver=self.silver, rights=self.rights,
+                                     space=self.space).open_candidates()
+
+
+def profile_bytes(root: Path, name: str) -> bytes:
+    profile = root / name
+    if (not root.is_absolute() or root.resolve() != root or profile.is_symlink() or not profile.is_file()):
+        raise ValueError("Real Topic profile must be local to its configured root")
+    return profile.read_bytes()
+
 
 class RealTopicRepository:
     """Open the writer-published profile and keep each request on one repository."""
@@ -84,16 +121,15 @@ class RealTopicRepository:
     def open_active(self, *, allow_fallback: bool = False) -> TopicServingView | None:
         with self._lock:
             try:
-                root = self.root
-                profile = root / "topic-profile.json"
-                if (not root.is_absolute() or root.resolve() != root
-                        or profile.is_symlink() or not profile.is_file()):
-                    raise ValueError("Real Topic profile must be local to its configured root")
-                contents = profile.read_bytes()
+                contents = profile_bytes(self.root, "topic-profile.json")
                 if contents != self._contents:
-                    self._repository = TopicProfile.model_validate_json(contents).repository(real_preview_root=root)
+                    self._repository = TopicProfile.model_validate_json(contents).repository(real_preview_root=self.root)
                     self._contents = contents
             except (*INVALID, RuntimeError):
                 self._contents = self._repository = None
             repository = self._repository
         return repository.open_active(allow_fallback=allow_fallback) if repository else None
+
+    def open_candidates(self) -> dict:
+        profile = TopicCandidateProfile.model_validate_json(profile_bytes(self.root, "topic-candidate-profile.json"))
+        return profile.open_candidates(real_root=self.root)

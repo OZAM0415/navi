@@ -125,6 +125,14 @@ def create_app(settings: Settings | None = None, *, topic_repository: ActiveTopi
     client = (EmbeddingClient(settings.ai_origin, settings.ai_token, settings.ai_timeout)
               if not topic_preview and settings.ai_origin else None)
     topic_client = client if topic_dataset == "mock" else None
+    open_candidates = None
+    if topic_dataset == "real":
+        candidate_root = settings.serving_root if topic_preview else settings.topic_real_root
+        if candidate_root is not None:
+            open_candidates = RealTopicRepository(candidate_root).open_candidates
+    elif (mock_profile := settings.topic_profile) is not None:
+        def open_candidates():
+            return TopicProfile.model_validate_json(mock_profile.read_bytes()).open_candidates()
     if topic_dataset == "real" and not topic_preview and (settings.real_query_origin or settings.real_query_token):
         try:
             if (not settings.real_query_origin or not settings.real_query_token
@@ -167,7 +175,9 @@ def create_app(settings: Settings | None = None, *, topic_repository: ActiveTopi
                            allow_headers=["Content-Type"], expose_headers=["X-NABI-Serving-Generation"])
 
     app.add_middleware(TopicNoStore)
-    app.include_router(topic_router(topic_repository, topic_client, search_slots, dataset=topic_dataset))
+    app.include_router(topic_router(
+        topic_repository, topic_client, search_slots, dataset=topic_dataset, open_candidates=open_candidates,
+    ))
 
     @app.exception_handler(RequestValidationError)
     async def invalid_request(_request, _error):
