@@ -27,6 +27,8 @@ x-run-config: &run-config
   bind: {create_host_path: false}
 
 x-writer-env: &writer-env
+  NABI_DATA_UID: ${NABI_DATA_UID:?Set the existing writer UID}
+  NABI_DATA_GID: ${NABI_DATA_GID:?Set the existing writer GID}
   NABI_DATA_VOLUME_ID: ${NABI_DATA_VOLUME_ID:?Set the verified data volume marker value}
 
 x-writer: &writer
@@ -149,15 +151,14 @@ services:
     healthcheck: *cron-health
 
   backend:
-    <<: *service
+    <<: *writer
     image: ${NABI_BACKEND_IMAGE:?Set the Backend release image reference}
-    # The private Topic artifacts use the writer UID. The mounts stay read-only.
-    user: "${NABI_DATA_UID}:${NABI_DATA_GID}"
     env_file:
       - path: ${NABI_BACKEND_ENV_FILE:-./backend.env}
         required: false
         format: raw
     environment:
+      <<: *writer-env
       NABI_API_SERVING_ROOT: /nabi/serving
       NABI_API_SEARCH_ROOT: /nabi/search
       NABI_API_REFRESH_SECONDS: ${NABI_API_REFRESH_SECONDS:-5}

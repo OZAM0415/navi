@@ -21,16 +21,14 @@ COPY contracts/ /opt/nabi/contracts/
 COPY infra/ops/entrypoint.py /opt/nabi/infra/ops/entrypoint.py
 
 FROM python:3.12.16-slim-bookworm AS python312
-ARG NABI_DATA_UID=10001
-ARG NABI_DATA_GID=10001
-RUN test "$NABI_DATA_UID" -gt 0 && test "$NABI_DATA_GID" -gt 0 \
-    && (getent group "$NABI_DATA_GID" >/dev/null || groupadd --gid "$NABI_DATA_GID" nabi) \
-    && useradd --uid "$NABI_DATA_UID" --gid "$NABI_DATA_GID" --home-dir /home/nabi \
-        --no-log-init --shell /usr/sbin/nologin nabi
+ARG NABI_DATA_UID=1000
+ARG NABI_DATA_GID=1000
+COPY infra/container_identity.py /opt/nabi/infra/container_identity.py
+RUN python -B /opt/nabi/infra/container_identity.py register "$NABI_DATA_UID" "$NABI_DATA_GID"
 COPY --from=cron-binary --chmod=0555 /supercronic /usr/local/bin/supercronic
 COPY --from=source /opt/nabi/ /opt/nabi/
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PYTHONPATH=/opt/nabi:/opt/nabi/collectors \
-    OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 TZ=UTC
+    OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 TZ=UTC HOME=/tmp TMPDIR=/tmp
 WORKDIR /opt/nabi
 ENTRYPOINT ["python", "-B", "/opt/nabi/infra/ops/entrypoint.py"]
 
@@ -57,15 +55,14 @@ USER nabi
 CMD ["cron", "process"]
 
 FROM python:3.14.7-slim-bookworm AS collector
-ARG NABI_DATA_UID=10001
-ARG NABI_DATA_GID=10001
-RUN test "$NABI_DATA_UID" -gt 0 && test "$NABI_DATA_GID" -gt 0 \
-    && (getent group "$NABI_DATA_GID" >/dev/null || groupadd --gid "$NABI_DATA_GID" nabi) \
-    && useradd --uid "$NABI_DATA_UID" --gid "$NABI_DATA_GID" --home-dir /home/nabi \
-        --no-log-init --shell /usr/sbin/nologin nabi
+ARG NABI_DATA_UID=1000
+ARG NABI_DATA_GID=1000
+COPY infra/container_identity.py /opt/nabi/infra/container_identity.py
+RUN python -B /opt/nabi/infra/container_identity.py register "$NABI_DATA_UID" "$NABI_DATA_GID"
 COPY --from=cron-binary --chmod=0555 /supercronic /usr/local/bin/supercronic
 COPY --from=source /opt/nabi/ /opt/nabi/
-ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PYTHONPATH=/opt/nabi:/opt/nabi/collectors TZ=UTC
+ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PYTHONPATH=/opt/nabi:/opt/nabi/collectors \
+    TZ=UTC HOME=/tmp TMPDIR=/tmp
 WORKDIR /opt/nabi
 USER nabi
 ENTRYPOINT ["python", "-B", "/opt/nabi/infra/ops/entrypoint.py"]

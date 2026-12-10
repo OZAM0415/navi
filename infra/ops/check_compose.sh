@@ -7,7 +7,7 @@ data=(
   NABI_COMPOSE_PROJECT=nabi-static-check
   NABI_COLLECTOR_IMAGE=collector:fixture NABI_SPARK_IMAGE=spark:fixture
   NABI_SEARCH_IMAGE=search:fixture NABI_BACKEND_IMAGE=backend:fixture NABI_WEB_IMAGE=web:fixture
-  NABI_DATA_UID=10001 NABI_DATA_GID=10001 NABI_SPARK_DATA_DIR=/fixture/persistent
+  NABI_DATA_UID=1000 NABI_DATA_GID=1000 NABI_SPARK_DATA_DIR=/fixture/persistent
   NABI_DATA_VOLUME_ID=fixture-volume-id NABI_OPERATIONS_CONFIG_FILE=/fixture/operations.json
 )
 gpu=(

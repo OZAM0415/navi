@@ -6,6 +6,9 @@ services:
     build:
       context: ../..
       dockerfile: infra/backend/Dockerfile
+      args:
+        NABI_DATA_UID: ${NABI_API_UID:-1000}
+        NABI_DATA_GID: ${NABI_API_GID:-1000}
     init: true
     user: "${NABI_API_UID:-1000}:${NABI_API_GID:-1000}"
     group_add: ["${NABI_DATA_GID:-10001}"]
@@ -15,6 +18,8 @@ services:
     tmpfs: [/tmp]
     restart: unless-stopped
     environment:
+      NABI_DATA_UID: ${NABI_API_UID:-1000}
+      NABI_DATA_GID: ${NABI_API_GID:-1000}
       NABI_API_SERVING_ROOT: /nabi/serving
       NABI_API_SEARCH_ROOT: /nabi/search
       NABI_API_REFRESH_SECONDS: ${NABI_API_REFRESH_SECONDS:-5}

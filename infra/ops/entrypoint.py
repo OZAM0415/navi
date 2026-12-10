@@ -14,12 +14,11 @@ from contextlib import suppress
 from pathlib import Path
 from time import monotonic, sleep
 
+from infra.container_identity import DATA, MOUNTINFO, IdentityError, VolumeError, require_data_volume, require_identity
 from jobs.operations_shutdown import (
     STOP_FILE_ENV, LaunchGateTimeout, launch_gate, session_alive, session_leader_alive, signal_session, stop_deadline,
 )
 
-DATA = Path("/nabi/data")
-MOUNTINFO = Path("/proc/self/mountinfo")
 CRON = "/usr/local/bin/supercronic"
 PID = Path("/tmp/nabi-cron.pid")
 BOOT = Path(__file__).resolve()
@@ -29,23 +28,6 @@ CRON_STOP_SECONDS = 30
 EXIT_TIMEOUT = 124
 POLL_SECONDS = 0.05
 REAP_SECONDS = 0.1
-
-
-class VolumeError(ValueError):
-    """The expected persistent data mount is unavailable."""
-
-
-def require_data_volume(root: Path, mounts: Path, expected: str) -> None:
-    for row in mounts.read_text().splitlines():
-        fields = row.split()
-        if len(fields) > 5 and fields[4] == str(root):
-            break
-    else:
-        raise VolumeError("Expected persistent data bind mount")
-    marker = root / ".nabi-volume-id"
-    if (not expected or marker.is_symlink() or not marker.is_file()
-            or marker.read_text().strip() != expected):
-        raise VolumeError("Persistent data volume identity could not be verified")
 
 
 def volume() -> None:
@@ -238,6 +220,7 @@ def main() -> int:
     actions.add_parser("exec").add_argument("command", nargs=argparse.REMAINDER)
     args = parser.parse_args()
     try:
+        require_identity()
         if args.action == "cron":
             return cron(args.lane)
         if args.action == "once":
@@ -254,7 +237,7 @@ def main() -> int:
     except (OSError, ValueError, subprocess.SubprocessError) as error:
         # Fixed diagnostics prevent paths or exception context from exposing secrets.
         details = {"event": "ops_entrypoint_failed", "action": args.action, "error_type": type(error).__name__}
-        if isinstance(error, VolumeError):
+        if isinstance(error, (IdentityError, VolumeError)):
             details["reason"] = str(error)
         print(json.dumps(details), file=sys.stderr, flush=True)
         return 2

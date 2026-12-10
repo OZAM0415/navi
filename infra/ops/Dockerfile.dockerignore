@@ -10,6 +10,7 @@
 !collectors/nabi_collector/*.py
 !contracts/**/*.md
 !contracts/**/*.json
+!infra/container_identity.py
 !infra/ops/entrypoint.py
 !infra/ops/requirements-spark.txt
 !infra/spark/spark-defaults.conf
