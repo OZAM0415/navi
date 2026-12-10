@@ -38,7 +38,7 @@ npm run dev -- --port 5173 --strictPort
 | 산업 관계 `/industry` | 선택 사건, 기본 1홉 및 2홉 전환, 방사형 Vue Flow, 중심 산업 변경, 거래 방향 필터, 셀·원본 근거 |
 | 의미 검색 `/search` | 문서·사건·Top-K·산업·원천·사건 필터, 코사인 유사도, 근거와 사건 이동 |
 | 데이터 출처 `/sources` | 실제·합성 표지, 수집 확인 구간·쿼터, 기준선 및 임베딩 이용 범위 |
-| 시스템 상태 `/status` | Backend Health·Ready의 실제 응답, 산업 가용성, 검색 요청 상태, Silver·사건·Gold·FAISS·Serving 참조 |
+| 시스템 상태 `/status` | 실제 모드는 Backend 응답, 양 Serving, 파이프라인 및 Job 원장을 표시한다. Mock은 기존 Event 준비 상태를 표시한다. |
 | Topic 대시보드 `/topics` | 트렌드 기준 목록, 출처·산업 코드 필터, 정확한 게시물에 고정된 페이지 |
 | Topic 후보 `/topics/candidates` | 별도 실험용 게시물의 문서 수, 그룹 내 최소·최대 코사인 유사도, 현재 표시 권리가 있는 기사 제목과 원문 링크 |
 | Topic 상세 `/topics/:topicId` | UTC 시간창, 권리 적격 문서, 정확한 Event 연결, 지연 조회 산업 그래프 |

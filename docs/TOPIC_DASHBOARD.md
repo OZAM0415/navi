@@ -1,6 +1,6 @@
 # A02 Topic 대시보드 실행과 검증
 
-기본 주소 `/`는 Event 대시보드다. 사이드바의 **Topic 탐색**으로 목록을 열고, Topic ID를 선택해 UTC 시계열과 정확한 문서 리비전, Event 연결 및 산업 관계를 살펴볼 수 있다. **Topic 의미 검색**은 문서와 Topic 대상을 제공한다. 현재 A01 Topic HTTP는 합성 활성 프로필을 사용한다. 실행 전용 DEMO 빌드와 기본 빌드의 합성 차단을 확인한다. [화면 계약](../contracts/ui/topic_dashboard_v1.md) · [ADR 0011](adr/0011-topic-dashboard.md)
+Mock의 기본 주소 `/`는 Event 대시보드다. 0.0.2 일반 실제 모드는 `/topics`로 이동하며 Event 대시보드는 `/event-dashboard`에 있다. Topic ID를 선택해 UTC 시계열과 정확한 문서 리비전, Event 연결 및 산업 관계를 살펴볼 수 있다. **Topic 의미 검색**은 문서와 Topic 대상을 제공한다. 실행 전용 DEMO 빌드와 기본 빌드의 합성 차단을 확인한다. [화면 계약](../contracts/ui/topic_dashboard_v1.md) · [ADR 0011](adr/0011-topic-dashboard.md)
 
 ## 합성 브라우저 재현
 

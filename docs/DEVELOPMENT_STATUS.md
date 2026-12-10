@@ -1,5 +1,26 @@
 # 개발 진행 장부
 
+## 2026-12-10 UTC · 0.0.2 실제 운영 홈과 시스템 상태
+
+기준 `2c7677f4dd54601d14ca31767e3eda782c8334f7`, 작업 브랜치 `feat/nabi-0.0.2`. 구현 커밋은 `88bd2bc`다. 사용자가 보고한 운영 서버의 실제 Topic HTTP 200과 Event 미준비를 문제 조건으로 삼았다. 이번 수용 증거는 격리된 합성 프로필에서 얻었다.
+
+| 검토 영역 | 상태와 조치 |
+| --- | --- |
+| 기존 완료 | 단일 출처 Candidate 배치·게시·조회, 기존 Confirmed 독립 기원, UID/GID 등록과 데이터 읽기 전용을 유지했다. Mock 홈과 격리 Real Preview의 흐름을 검증했다. |
+| 부분 구현 | 실제 Topic API 선택과 검색 플래그는 있었지만 일반 실제 모드의 홈과 상태는 Event 기준이었다. `/`를 `/topics`로 연결하고 `/event-dashboard`를 남겼다. 확정 Topic과 후보를 구분하고 산업·검색에는 게시물 ID와 상태를 적용한다. |
+| 추가 구현 | 상태 GET이 각 Job의 최신 결과와 마지막 성공을 구분한다. 수집 주기·Bronze 및 Silver 범위·Embedding·Catalog·후보·Gold·FAISS·양 Serving의 증거를 제공한다. 이전 GPU 확인과 현재 Job 기록을 별도로 표시한다. 누락·손상·다른 데이터셋의 레코드가 나머지 상태를 가리지 않는다. |
+| 조회 경계 | 동일한 운영 JSON을 읽기 전용으로 연결한다. 고정 Job의 제한된 파일과 행 수가 고정된 게시 Manifest만 읽는다. 상태 조회에는 원천 API, Spark 또는 CUDA 작업이 필요하지 않다. 기존 콘텐츠 권리 검증과 P0 판정을 유지한다. |
+
+### 실행 결과
+
+- `python -B -m pytest -q -rs -p no:cacheprovider --tb=short collectors/tests tests analysis/tests ai/tests api/tests`로 Mac ARM64에서 **685개 통과**. 실패·skip 0개, 기존 경고 4개다. 신규 HTTP, 프록시 및 GPU 증거 테스트는 구현 전에 각각 경로 또는 증거 누락을 확인했다.
+- `npm --prefix web run contracts`, `npm --prefix web test`, `npm --prefix web run build`, `bash infra/ops/check_compose.sh`를 통과했다. Vue **44개 통과**, 실패·skip 0개다. 합본 OpenAPI에 상태 GET만 추가했고 기존 Event 스냅샷과 생성 타입의 바이트 동등성을 확인했다.
+- `python -B -m tests.real_preview_scenario "$SYNTHETIC_PREVIEW"`와 `python -B -m tests.operations_scenario "$SYNTHETIC_OPERATIONS" "$SYNTHETIC_PREVIEW"`에서 Spark·FAISS와 Backend를 사용했다. 분석 문서 3건, 후보 1개, 확정 Topic 0개, Event 미준비, Bronze/Silver 처리 입력 3건, 중복 0건, GPU 미확인, 무변경 Job 8개 재사용 및 F01 복구를 확인했다.
+- `node web/scripts/topic-browser-smoke.mjs "$NABI_LOCAL_WEB_ORIGIN" "$NABI_BROWSER_RESULTS" operations`를 기본 정적 빌드와 합성 실제 프로필 두 개, 격리 미리보기, Mock에서 실행했다. Chrome 검사 **45개 통과**. 실제 운영 모드의 Topic·후보 및 상태를 확인하고 플랫폼에서 Event 상태 호출과 비활성 검색·산업 요청이 없는지 대조했다. 초기에 Chrome 검증 스크립트의 구문 및 요청 필터를 수정한 뒤 네 시나리오를 다시 통과했다. 표시 근거는 로컬 `.data/nabi-0.0.2-status.n663Uu/browser/`의 결과와 캡처에 있다.
+- 로컬 Linux ARM64 Backend 이미지를 빌드했다. 네트워크 없는 컨테이너의 루프백에서 UID/GID `1000:1000`, PySpark 미설치, 상태 HTTP 200과 `no-store`, 읽기 전용 볼륨의 쓰기 거부를 확인했다. 기존 0.0.1 GPU 이미지와 모델 볼륨은 이 변경과 호환된다. 실제 AMD64 배포, 운영 원장 데이터의 수용, 실제 GPU 준비 응답은 배포 환경 검증으로 남는다.
+
+[운영 API 계약](../contracts/api/operations_status_v1.md) · [현재 화면 계약](../contracts/ui/topic_dashboard_v1.md) · [운영 재현](REAL_PIPELINE_OPERATIONS.md#002-실제-운영-상태-확인) · [이미지와 교체](../infra/ops/RELEASE_0.0.2.md)
+
 ## 2026-12-10 UTC · NABI 0.0.2 Topic Candidate와 컨테이너 실행 사용자
 
 작업 브랜치는 `feat/nabi-0.0.2`, 기준은 `e15dffb58e988db307509c934f679f9ace3bf742`다. 실행 사용자 수정 `58a6aea`와 후보 구현 `762b74f`를 분리했다. 기존 P0 수용 판정과 마일스톤 기록을 유지한다.

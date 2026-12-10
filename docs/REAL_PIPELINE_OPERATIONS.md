@@ -123,3 +123,11 @@ Cron 종료는 신호 시점의 단조 시계로 계산한 공통 마감을 Job 
 Collector의 최초 완료와 재대조는 원천 Writer와 권리 공유 잠금을 유지하며 동일한 검증 절차를 따른다. Bronze·응답·슬롯·Collector 완료 파일을 확인하고 상위 원장 파일을 준비해 동기화한 뒤, 첫 원자적 교체 직전에 현재 권리 유효 기간을 확인한다. 권리가 만료되거나 철회된 실행은 차단하고 기존 기록을 보존한다. [출처 권리 계약](../contracts/input/source_rights_v1.md) · [수집 복구 회귀](../tests/test_operations_collection_recovery.py)
 
 Cron은 설정 검사부터 자신이 시작한 세션을 관리하고, 종료 신호 시각으로 계산한 마감 안에서 남은 Job 실행기와 스케줄러를 함께 확인한다. 리더를 회수한 그룹에 살아 있는 자식이 남아 있어도 확인이 끝날 때까지 상위 실행은 완료를 기록하지 않는다. Linux의 강제 종료는 소유 세션의 실제 구성원을 조회하고 pidfd로 프로세스 식별자를 고정한다. [설정 검사 종료 회귀](../tests/test_ops_startup_shutdown.py) · [세션 및 그룹 정리 회귀](../tests/test_operations_worker_groups.py)
+
+### 0.0.2 실제 운영 상태 확인
+
+일반 실제 모드의 `/status`는 Backend 응답, Event와 Topic의 게시 상태, 배치 실행 기록을 각각 보여 준다. Topic이 0개로 정상 게시된 경우의 0을 유지한다. UI를 새로 열거나 갱신할 때마다 고정 Job 목록의 `latest.json`과 `last-success.json`만 읽는다. 활성 Topic의 정확한 G01 포인터와 S01 Manifest를 비교하지만 원본, Parquet, 전체 인덱스를 재검증하는 작업은 기존 분석 조회 경로에 맡긴다. 원장 시각은 시작·종료·마지막 성공을, 게시물 시각은 분석 기준·게시 시각을 각각 뜻한다.
+
+GPU는 기존 Spark Driver의 `/ready` 점검에서 검사 시각과 정해진 결과만 남긴다. 자격 증명이나 연결 주소를 복사하지 않는다. 점검 자체가 실행되지 않았으면 미확인이고 기록이 있으면 마지막 확인 시각과 상태를 표시한다. 수집 슬롯 건수, Silver 처리 입력과 리비전 건수, Embedding의 마지막 실행에서 관측한 건수는 서로 다른 집계 범위다. [운영 상태 HTTP](../contracts/api/operations_status_v1.md) · [배포 설정](../infra/ops/README.md#설정과-데이터-경로)
+
+`tests.operations_scenario`에 같은 합성 실제 프로필을 쓰는 일반 Backend 상태 확인을 포함한다. 정적 Web을 실제 모드로 띄워 `node web/scripts/topic-browser-smoke.mjs "$NABI_LOCAL_WEB_ORIGIN" "$NABI_BROWSER_RESULTS" operations`를 실행하면 기본 이동, 후보·확정 Topic, 기능 비활성 시 요청 차단, 상태 갱신, 별도 Event 진입을 검증한다. 기존 루프백 Chrome CDP 주소는 `NABI_CHROME_DEBUG_URL`로 지정한다. [로컬 브라우저 기동](TOPIC_DASHBOARD.md#합성-브라우저-재현)

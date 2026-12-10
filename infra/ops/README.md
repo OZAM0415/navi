@@ -39,6 +39,8 @@ Backend의 접근은 읽기 전용이다. 기존 Event Serving·인덱스 경로
 
 같은 실제 프로필 설정에서 Candidate는 별도 `/nabi/data/topic-candidate-profile.json`을 사용한다. Spark Driver의 `topic_candidates` Job이 기존 Topic Input을 사용할 수 있을 때 이를 원자적으로 게시한다. 운영 JSON의 `candidate_similarity_threshold`는 생략 시 0.60이다. 기존 `discovery_min` 및 Confirmed Topic의 독립 표본 기준과 별개다. [Candidate 저장 계약](../../contracts/topics/candidates_v1.md)
 
+일반 실제 Web 모드의 홈은 `/topics`다. `/status`는 `GET /api/v1/operations/status`에서 실제 운영 상태를 읽는다. Backend에는 같은 운영 JSON을 `NABI_API_OPERATIONS_CONFIG=/run/nabi/operations.json`으로 읽기 전용 연결한다. 기존 데이터 원장의 실경로는 JSON의 `state_root`를 사용하며, 화면은 경로 대신 표준 상태와 증거를 반환받는다. 같은 `NABI_CRON_COLLECT_SCHEDULE`을 전달해 화면에서 UTC 수집 주기를 표시한다. 기존 `/ready`는 Event 준비 상태다. [상태 계약](../../contracts/api/operations_status_v1.md)
+
 GPU 서버의 `NABI_AI_MODEL_VOLUME`은 이미 사용 중인 Named Volume의 정확한 이름이다. 외부 볼륨으로 참조하므로 신규 캐시를 생성하지 않는다. CUDA 컨테이너의 `/models`와 `HF_HUB_OFFLINE=1`을 유지한다. `NABI_AI_BIND_IP`는 검증 중 루프백을 사용하고 서버 간 연동 때는 개발자가 승인한 사설 LAN 또는 WireGuard 주소를 넣는다. 별도 Model 인증·GPU·권리 증거가 확보될 때 문서, 산업 프로파일, 질의 설정을 각각 활성화한다. [A5000 실행 및 권리 경계](../ai/README.md)
 
 ## 기동과 복구

@@ -336,6 +336,8 @@ Complete-link는 미할당 Pending을 대상으로 신규 Topic을 찾습니다.
 
 0.0.2 작업 브랜치는 실제 프로필의 `/topics/candidates`에서 유사 기사 그룹을 제공합니다. 현재 표시와 저장 권리가 유효한 제목과 링크를 보여 줍니다. Confirmed Topic은 계속 독립 출처가 필요합니다. 데이터 실행 이미지는 `1000:1000` 기본 빌드 계정을 사용합니다. [Candidate 저장 계약](contracts/topics/candidates_v1.md) · [0.0.2 빌드와 롤백](infra/ops/RELEASE_0.0.2.md)
 
+일반 실제 모드의 기본 화면은 `/topics`입니다. 확정 Topic과 후보를 함께 확인하고, `/status`에서 각 Serving 게시 상태와 운영 Job 기록을 볼 수 있습니다. 기존 Event 대시보드는 `/event-dashboard`에서 접근합니다. [운영 상태 계약](contracts/api/operations_status_v1.md)
+
 ## 저장소 구조
 
 ```text

@@ -7,8 +7,9 @@
 | Method / Path | 책임 | 단계 |
 |---|---|---|
 | GET `/health` | 프로세스 생존 | P0 |
-| GET `/ready` | 조회 데이터 준비 상태와 활성 세대 | P0 |
-| GET `/api/v1/status` | 활성 세대, 데이터 없음·이전 세대, 산업·검색 가용성 | P0 |
+| GET `/ready` | Event 조회 데이터 준비 상태와 활성 세대 | P0 |
+| GET `/api/v1/status` | Event 활성 세대, 데이터 없음·이전 세대, 산업·검색 가용성 | P0 |
+| GET `/api/v1/operations/status` | 실제 운영의 서비스 응답·게시 증거·Job 원장 상태 | 0.0.2 |
 | GET `/api/v1/events` | 사건 목록, 기간과 기본 필터·정렬·페이지네이션 | P0 |
 | GET `/api/v1/events/{event_id}` | 사건, 점수 구성, 관련 문서·품질 | P0 |
 | GET `/api/v1/events/{event_id}/timeline` | 관측 창, 기준선, 건수 및 점수 | P0 |

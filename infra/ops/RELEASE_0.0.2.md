@@ -60,7 +60,7 @@ data_compose=(docker compose --env-file "${NABI_RELEASE_DATA_ENV:?set the deploy
 "${data_compose[@]}" logs --tail 50 spark-master spark-worker spark-driver backend
 ```
 
-4. Worker 등록, Driver와 Backend·Web 상태를 확인한다. 새 `topic_candidates` Job이 기존 적격 Topic Input을 읽어 게시한 뒤 승인된 웹 접속 주소의 `/topics/candidates`에서 문서 수, 유사도와 표시 가능한 기사 정보를 확인한다. 정상 후보가 없으면 200 빈 결과가 가능하다. 독립 출처가 부족하면 기존 Confirmed Topic 목록이 비어 있을 수 있다.
+4. Worker 등록, Driver와 Backend·Web 상태를 확인한다. 일반 실제 모드에서 웹의 `/`가 `/topics`를 열고 확정 Topic과 후보를 각각 표시하는지 확인한다. 새 `topic_candidates` Job의 결과는 `/topics/candidates`에서 조회한다. 후보가 없으면 200 빈 결과가 가능하다. 독립 출처가 부족하면 확정 Topic 목록이 비어 있을 수 있다. `/status`에서 Backend 응답, Topic Serving의 활성 게시물과 Event Serving의 상태, 수집 주기와 마지막 Job을 대조한다. GPU 값은 배치가 남긴 마지막 준비 점검이다. [운영 상태 증거](../../contracts/api/operations_status_v1.md)
 5. 새 이미지에서 사용자 조회, 비공개 데이터 읽기, Spark 처리, 후보 조회를 검증한 뒤 임시 override가 빠진 구성을 확정한다. 기존 override 파일과 이전 태그를 보관한다.
 
 ## 롤백
