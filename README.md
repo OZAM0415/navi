@@ -1,10 +1,14 @@
 # 불나방 (NABI)
 
-**Industry Intelligence Platform**
+**NABI v0.0.3 — Topic-centered Trend Intelligence**
 
-불나방은 문서에서 사회적 이슈와 산업 동향을 발견하고, 관심의 변화와 관련 산업의 공급·사용 관계를 탐색하는 다단계 분석 프로젝트입니다. 기본 화면은 Event MVP를 사용합니다. 별도 Topic 화면에서 소속 문서, 트렌드, 산업 관계 및 의미 검색을 합성 데이터로 검증합니다.
+불나방은 뉴스에서 사회적 이슈와 산업 동향을 발견하고, 의미적 관계와 관측량의 변화, 관련 산업 및 공식 공급·사용 거래를 탐색하는 개인 연구·학습 서비스입니다.
 
-기존 Event MVP는 제목의 의미와 관측 시각·장소·주체의 근거를 함께 살펴 관련 문서를 사건으로 묶습니다. 산업 동향을 조사할 때는 대시보드에서 사건을 찾고, 상세 화면에서 관심 변화와 근거 문서를 확인한 다음, 산업 그래프에서 거래 경로를 따라갈 수 있습니다.
+**현재 v0.0.2**의 일반 실제 모드는 `/topics`에서 확정 Topic과 후보를 따로 보여 줍니다. `/status`는 Topic과 Event 게시 상태를 각각 표시합니다. 아래 Event 데모와 화면은 기존 분석 흐름의 재현 예제입니다. [실제 모드와 배포](infra/ops/RELEASE_0.0.2.md) · [운영 기록](docs/DEVELOPMENT_STATUS.md)
+
+**v0.0.3 설계**는 단일 기사도 적격 Topic으로 탐색할 수 있게 하고, 다중 소속·관련 Topic·단기 및 장기 트렌드를 실제 입력부터 화면까지 기능별로 연결합니다. 랭킹은 중요도, 근거는 신뢰도, 의미적 유사도는 관련성을 각각 설명합니다. 개발자는 Pipeline Explorer와 Similarity Lab에서 결과를 재현하고 평가합니다. [조사와 변경 영향](docs/NABI_0.0.3_REVISION.md) · [개발 계획](docs/NABI_0.0.3_PLAN.md)
+
+일상 작업은 기존 `main` 디렉터리에서 진행합니다. 개발자가 미커밋 diff와 관련 웹 화면을 검토한 뒤 커밋합니다. 원격 push와 운영 배포는 각각 별도 승인 단계입니다. [개발 지침](AGENTS.md#로컬-작업과-git)
 
 [주요 기능](#주요-기능) · [화면](#화면) · [시작하기](#시작하기) · [아키텍처](#아키텍처) · [기술 스택](#기술-스택) · [데이터와 분석](#데이터와-분석) · [검증](#검증) · [문서](#문서)
 
@@ -12,6 +16,7 @@
 
 | 기능 | 불나방에서 할 수 있는 일 |
 |---|---|
+| Topic 탐색 | 실제 모드의 Topic 목록과 상세에서 확정 Topic의 근거를 보고, 별도 후보 목록에서 유사 문서 그룹을 살펴봅니다. |
 | 사건 탐색 | 관측 중인 사건을 찾아 언제부터 얼마나 자주 언급됐는지 살펴보고, 분류에 사용한 문서를 열어봅니다. |
 | 트렌드 분석 | 시계열에서 관심이 급증하거나 이어지는 구간을 확인합니다. 개별 점수와 가중치, 과거 기준선, 분석에 필요한 데이터가 부족한 이유를 함께 볼 수 있습니다. |
 | 산업 관계 그래프 | 관련 산업을 중심으로 공급·사용 방향과 직접 또는 2홉 거래 경로를 탐색합니다. 간선을 선택하면 거래액과 기준연도, 산업연관표의 원본 셀을 볼 수 있습니다. |
@@ -20,7 +25,7 @@
 
 ## 화면
 
-대시보드에서 관심이 커지는 사건을 살펴보고, 사건 상세에서 시계열과 근거 문서를 확인할 수 있습니다. 아래는 불나방을 실행한 화면입니다. **DEMO DATA** 표시는 합성 사건·문서와 Mock 검색을 뜻합니다. 산업 그래프의 거래 관계는 한국은행 공식 산업연관표에서 가져옵니다. [Frontend 설계·검증](web/README.md)
+아래는 기존 Event 대시보드의 실행 화면입니다. 사건 상세에서 시계열과 근거 문서를 확인할 수 있습니다. **DEMO DATA** 표시는 합성 사건·문서와 Mock 검색을 뜻합니다. 산업 그래프의 거래 관계는 한국은행 공식 산업연관표에서 가져옵니다. [Frontend 설계·검증](web/README.md)
 
 ![트렌드 시계열과 사건 순위를 표시한 종합 대시보드](docs/images/dashboard.png)
 
@@ -118,6 +123,8 @@ bash infra/spark/verify_mvp.sh
 데이터 처리 서버는 Windows 호스트 위의 단일 Ubuntu AMD64 VM(8 vCPU, 20 GiB)입니다. 별도 ext4 디스크의 `/data`에 Docker 저장소와 NABI 영속 데이터를 구분해 관리합니다. Collector와 Streaming·Batch 잡은 운영자가 순서와 체크포인트를 지정해 실행합니다. Spark와 Backend가 별도 A5000 서버의 추론 API를 사용하며, 접근은 승인된 사설 인터페이스와 출발지에 한정합니다. AI 서버의 모델 캐시는 Named Volume을 사용합니다. 실제 주소와 토큰은 비공개 환경 파일에서 관리합니다. [VM 배포·복구·수용 판정](infra/README.md#데이터-처리-vm-준비) · [AI 서버 설정](infra/ai/README.md)
 
 ## 아키텍처
+
+아래 다이어그램은 기존 구현의 물리 배치와 분석 경계를 설명합니다. v0.0.3의 목표 흐름은 별도 다이어그램에서 확인할 수 있습니다. [v0.0.3 목표 아키텍처](docs/02_ARCHITECTURE.md#v003-목표-아키텍처)
 
 ### 물리 배포 (Physical Deployment Architecture)
 
@@ -279,7 +286,7 @@ Complete-link는 미할당 Pending을 대상으로 신규 Topic을 찾습니다.
 | FAISS IndexFlatIP · Topic | 고정 Catalog의 적격 Centroid, 질의 벡터 → 관련 Topic ID와 상위 K 점수 | 전체 Topic의 대표 방향을 비교합니다. 1,024차원 단위 벡터의 내적을 정확 검색의 기준으로 사용합니다. |
 | FAISS IndexFlatIP · 문서 | 고정 Topic Input의 적격 최신 리비전과 질의 벡터 → 문서·리비전별 상위 K 점수 | 미할당 문서도 검색합니다. 출처·Topic 소속 필터를 순위 계산 전에 적용하고 다대다 소속은 별도 연결로 관리합니다. 기존 Event·문서 검색도 독립 경로에서 같은 정확 검색을 사용합니다. |
 | S01 Topic Serving | 고정 G01과 적격 I01·F01 → 검증된 JSONL 읽기 모델과 기능별 상태 | 같은 G01의 결과만 연결합니다. 산업·검색 각각의 검증에 실패해도 적격 코어는 조회할 수 있습니다. |
-| FastAPI · Vue | Event Serving과 활성 합성 Topic Serving → API 응답 | 기존 Event 기본 화면과 A01 Topic API·A02 합성 Topic 화면을 제공합니다. |
+| FastAPI · Vue | Event Serving 또는 서버가 선택한 Topic Serving → API 응답 | Event 조회와 Topic API·대시보드를 제공합니다. v0.0.2 실제 모드의 기본 화면은 Topic입니다. |
 
 **구현과 검증 범위.** Topic Input·Catalog, G01 Topic Gold, I01 Topic Industry Gold, F01 Topic 검색과 S01 Topic Serving까지 합성 종단간 검증을 완료했습니다. I01은 실측 한국은행 거래표와 합성 Topic·산업 프로파일을 사용합니다. A01 합성 Topic HTTP 조회·검색은 Mac과 Linux ARM64 루프백을 통과했습니다. 직전 후보 `29038c4`의 수용은 임베딩 응답 경계의 오류 계약 위반으로 보류했습니다. 갱신 후보 `4cbb2c7`은 수정 후 A01 합성 수용 기준을 충족했습니다. A02는 기존 Event 기본 홈과 병행하는 합성 Topic 목록·상세·검색 화면으로 통합됐습니다. 실제 산업 매핑·검색 품질과 AMD64 운영 수용은 별도입니다. [A01 최종 판정](docs/DEVELOPMENT_STATUS.md#a01-최종-수용-판정) · [A02 최종 판정](docs/DEVELOPMENT_STATUS.md#a02-최종-독립-수용-판정)
 
@@ -372,9 +379,9 @@ benchmarks/   FAISS 등 재현용 성능 측정
 
 ## 한계와 로드맵
 
-현재 불나방은 로컬에서 합성 데이터로 살펴볼 수 있는 MVP입니다. 수집 표본과 실제 GPU 추론을 각각 확보했으며, 수집 문서의 사건 분석에는 출처별 이용 범위 확인과 과거 기준선 확보가 필요합니다. 데이터 처리 VM은 단일 장애 지점이며, 운영 VM과 AI 서버를 연결한 종단간 처리 및 재시작 검증이 남아 있습니다.
+개발자가 보고한 실제 파이프라인에서는 수집·정제·임베딩과 Topic Serving이 작동했고, 단일 제공처 입력의 확정 Topic은 0개였습니다. 화면 수용, 실데이터 품질 및 완전한 기준선의 증거는 후속 단계에서 확인합니다. 단일 VM은 공통 장애 지점이며 운영 재시작 검증을 별도로 추적합니다. [운영 보고와 소스 대조](docs/NABI_0.0.3_REVISION.md#운영-문제와-코드-근거)
 
-운영 배포와 복구 검증을 우선합니다. 이후 데이터 출처 확대, 사건 분류와 트렌드 점수 평가, 운영 모니터링, 필요 시 Spark Worker 확장, 검색 품질 비교를 검토합니다. Reranker와 RAG 기반 근거 분석은 후속 계획입니다. [개발 로드맵](docs/06_ROADMAP.md)
+다음 단계는 D01 운영 증거 정리와 승인된 실제 기사 목록부터 시작하는 R01입니다. 각 기능의 데이터·API·화면 연결을 개발자가 검토한 뒤 다음 기능으로 진행합니다. [개발 로드맵](docs/06_ROADMAP.md)
 
 ## 문서
 
@@ -386,6 +393,7 @@ benchmarks/   FAISS 등 재현용 성능 측정
 | [AI 서버 가이드](infra/ai/README.md) · [데이터 VM 가이드](infra/README.md) | 이미지, 사설 연결, 배포 및 복구 |
 | [Backend 계약](contracts/api/backend_v1.md) · [OpenAPI](contracts/api/openapi.v1.json) · [Frontend](web/README.md) | API, 화면 상태, 브라우저 재현 |
 | [Topic HTTP 계약](contracts/api/topic_v1.md) · [루프백 재현과 실측](docs/TOPIC_API.md) | A01 합성 조회, 요청·응답, A02 전달 |
+| [v0.0.3 설계](docs/NABI_0.0.3_ANALYSIS_DESIGN.md) · [계약 개정안](contracts/nabi_0.0.3_evolution.md) | Topic·랭킹·시간축의 개정 방향과 구현 전 결정 |
 | [종단간 검증](infra/spark/verify_mvp.sh) · [출처 등록부](docs/SOURCE_REGISTRY.md) | 합성 테스트 시나리오와 이용 조건 |
 
 **라이선스.** 프로젝트 자체 라이선스는 아직 명시되지 않았습니다. BGE-M3는 상류 모델의 MIT 라이선스를 따르며, 외부 라이브러리와 원천 데이터에는 각 배포처의 라이선스와 이용 조건이 적용됩니다. [AI 모델 정보](infra/ai/README.md) · [데이터 이용 조건](docs/SOURCE_REGISTRY.md)

@@ -27,7 +27,7 @@ FastAPI는 승인된 Gold/서빙 JSON과 FAISS를 읽는다. 요청마다 `gener
 
 ## Topic HTTP A01
 
-같은 FastAPI 앱의 `/api/v1/topics`에서 활성 합성 프로필을 읽는다. 목록·상세·시계열·문서·Event 연결·산업 그래프·텍스트 의미 검색을 제공한다. Event 화면과 기존 OpenAPI는 유지된다. Topic까지 포함한 OpenAPI와 HTTP 예제는 별도의 저장 파일로 관리한다. [Topic API 계약](../contracts/api/topic_v1.md) · [합본 OpenAPI](../contracts/api/openapi.topic.v1.json) · [HTTP 예제](../contracts/api/topic_examples/http.json)
+같은 FastAPI 앱의 `/api/v1/topics`는 서버가 선택한 프로필의 목록·상세·시계열·문서·Event 연결·산업 그래프·텍스트 의미 검색을 제공한다. v0.0.2 일반 실제 모드의 홈은 `/topics`다. 확정 Topic과 `/topics/candidates`는 별개 게시물을 사용하고 상태 화면은 양 Serving을 각각 표시한다. Topic을 포함한 OpenAPI와 HTTP 예제는 기존 Event 계약에 추가해 별도 파일로 관리한다. [Topic API 계약](../contracts/api/topic_v1.md) · [합본 OpenAPI](../contracts/api/openapi.topic.v1.json) · [HTTP 예제](../contracts/api/topic_examples/http.json)
 
 A02 화면은 첫 요청의 Serving 논리·물리 ID를 후속 페이지와 기능 요청, 같은 탭의 연결 상세 첫 조회에 전달한다. 409에서는 화면에 남아 있던 묶음을 폐기하고 첫 페이지부터 읽는다. 현재 권리, 선택 기능 상태 및 잘림은 HTTP 응답을 사용하며 null, 0, 빈 목록을 구분한다. Event 링크의 `event_generation`은 Event 응답의 Catalog 세대와 대조한다. [A01 전달](TOPIC_API.md) · [A02 화면 계약](../contracts/ui/topic_dashboard_v1.md) · [실행과 검증](TOPIC_DASHBOARD.md)
 
@@ -43,3 +43,7 @@ Vue 3 Composition API와 TypeScript를 사용한다. Vue Router를 통해 6개 �
 일반 브라우저 요청은 Vite 개발 프록시 또는 운영 정적 서버의 동일 Origin으로 전달된다. `web/src/api.ts`는 기존 OpenAPI의 응답 스키마를 검증한다. 화면별 데이터 묶음은 Serving 세대를 고정하고 세대 불일치 시 폐기한 뒤 재조회한다. 운영 빌드는 합성 스냅샷을 기본 차단한다. [브라우저 검증 코드](../web/scripts/browser-smoke.mjs)
 
 고급 필터, 사건 비교·이력, 북마크, 가중치 설정, RAG와 상세 운영·품질 화면은 P1이다. 사용자 계정, 회원가입, 외부 공개는 초기 범위 밖이다.
+
+## v0.0.3 화면 개발 방향
+
+R01a는 기존 S01의 실제 기사 행에서 현재 표시 가능한 전체 적격 목록을 페이지로 보여 준다. 기사 ID·리비전·허용 제목과 URL·출처·게시 세대를 먼저 검증한다. R01b에서는 같은 입력의 단일 기사 Topic과 상세 근거를 연결한다. 랭킹·관계·산업·검색마다 API와 화면을 함께 수용한다. 시계열은 1시간 조회를 지원하며 실제 버킷 해상도와 관측 공백을 표시한다. 기존 Vue의 조회 세대 고정, 409 재시작과 요청 취소, ECharts·Vue Flow와 상태 표현을 재사용한다. 일반 메뉴는 Topic을 중심으로 정리하고 Event는 별도 과거 분석 경로로 제안한다. 운영 상태는 Job 증거를, Pipeline Explorer와 Similarity Lab은 데이터·알고리즘의 근거를 표시한다. [화면과 개발 순서](NABI_0.0.3_PLAN.md) · [페이지·참조 계약 초안](../contracts/nabi_0.0.3_evolution.md)

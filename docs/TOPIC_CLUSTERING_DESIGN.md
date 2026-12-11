@@ -1,5 +1,7 @@
 # NABI Topic 클러스터링 기술 설계
 
+아래 임계값과 독립 근거·승격 규칙은 기존 Topic Catalog v1 실험 정책에 적용한다. v0.0.3의 생성과 N:M 소속은 [ADR 0013](adr/0013-topic-and-trend-revision.md)과 [개정 분석 설계](NABI_0.0.3_ANALYSIS_DESIGN.md)를 따른다.
+
 설계 기준 커밋은 `293cdc1`이다. Topic은 대한민국 및 국내 산업에 관련된 사회적 이슈와 산업 동향의 분석 단위다. 증분 할당과 신규 발견을 합성 경로에서 구현했다. 운영 임계값과 실자료 전환은 적격 자료 검증과 승인 대상이다. [현재 구현과 검증](TOPIC_DETECTION.md) · [제품 범위·전환](EVENT_TOPIC_DESIGN.md) · [영역별 구현 계획](TOPIC_IMPLEMENTATION_PLAN.md) · [권리·Coverage](OPERATIONS_TRANSITION.md)
 
 ## 기술 선정과 기존 코드의 경계

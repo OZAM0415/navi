@@ -1,5 +1,7 @@
 # Topic 중심 분석 설계안
 
+이 문서는 ADR 0004부터 v0.0.2까지의 설계 근거다. v0.0.3은 단일 기사 Topic, 다중 소속과 관련 Topic의 생성 정책을 [개정 분석 설계](NABI_0.0.3_ANALYSIS_DESIGN.md)에서 다룬다.
+
 기준 커밋 `949d0f6`. 개발자가 승인한 방향은 사회적 이슈·산업 동향인 **Topic을 핵심 분석 대상으로 삼고**, 구체적으로 발생한 **Event를 보조 근거로 활용**하는 것이다. 아래의 스키마·알고리즘·후보값·전환 절차는 검토안이다. 공개 화면과 API의 현행 동작은 Event 중심이다. [방향 결정 ADR](adr/0004-topic-centered-analysis.md) · [권리 및 Coverage](OPERATIONS_TRANSITION.md)
 
 ## 1. 기존 구현과 목표

@@ -1,7 +1,7 @@
 # Collector 개발 지침
 
-- 루트 [AGENTS.md](../AGENTS.md)와 [D01~D32](../docs/DECISIONS.md)를 적용한다. 작업 전 루트 README와 `docs/`, 이 폴더의 [README](README.md)와 [Bronze v1 설계](docs/initial-plan.md)를 확인한다.
-- 루트의 목적별 브랜치와 영어 Conventional Commits 규칙을 적용한다. 승인 범위의 변경·검증·명시적 스테이징과 로컬 커밋은 자율 수행한다. Push·PR·Merge·브랜치 삭제·이력 변경은 별도 승인을 받는다. 초기 Collector 작업 브랜치는 `feat/collector-validation`, 독립 환경 준비는 `chore/dev-environment`를 사용한다. 간소화 절차에서 GitHub Issue, Milestone, Projects 운영은 제외한다.
+- 루트 [AGENTS.md](../AGENTS.md)와 [의사결정 원장](../docs/DECISIONS.md)을 적용한다. 작업 전 루트 README와 `docs/`, 이 폴더의 [README](README.md)와 [Bronze v1 설계](docs/initial-plan.md)를 확인한다.
+- 기존 `main` 작업 디렉터리에서 루트의 변경·검증 규칙을 적용한다. 개발자가 diff를 검토하고 승인한 뒤 영어 Conventional Commits 규칙으로 커밋한다. 별도 브랜치·worktree 사용과 원격 변경은 루트 지침의 승인 절차를 따른다. 초기 Collector의 `feat/collector-validation`과 환경 준비의 `chore/dev-environment`는 기존 개발 이력이다. 간소화 절차에서 GitHub Issue, Milestone, Projects 운영은 제외한다.
 - Collector는 수동 CLI, 원천 요청·검증, 수집 메타데이터와 동일 파일시스템의 원자적 게시, 완료·복구를 책임진다. 기존 Bronze v1의 경로·필드와 재실행 동작을 유지한다. 정제·표준화·분석은 Spark에서 한다. 중요한 아키텍처·의존성·외부 연동·계약 변경과 위험한 작업은 루트 승인 규칙을 따른다.
 - 입력·반환 값에 타입 힌트를 사용한다. 운영 로그는 출처, 작업 식별자, 결과·실패 원인 등 안전한 진단 메타데이터만 기록한다. 비밀값은 환경으로 주입한다. 실제 키·개인정보·원문은 로그와 Git에서 제외한다.
 - 실제 표본과 권리에서 필드·쿼터·저장·임베딩·표시·보존 조건을 확인한다. 웹 수집은 약관, `robots.txt`, 접근 권한을 따른다. 네트워크가 없는 검증에는 별도 Mock이나 보존 권한이 있는 작은 표본을 쓴다. 발생·게시·수집 시각을 구분하고, 처리 시각은 Spark에서 별도로 기록한다.

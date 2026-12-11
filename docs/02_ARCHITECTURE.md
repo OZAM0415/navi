@@ -2,9 +2,50 @@
 
 기존 AMD64 데이터 서버와 별도 A5000에서 사용할 실제 프로필, Cron 기반 Job, 복구 및 이미지 구성은 후속 운영 검증 문서에 연결한다. [실제 데이터 흐름과 물리 서버](REAL_PIPELINE_OPERATIONS.md#물리-서버와-데이터-흐름)
 
-시스템의 물리 배치와 논리 흐름은 [README 아키텍처](../README.md#아키텍처)를 기준으로 한다. Collector는 수집과 Bronze 게시, Structured Streaming은 정제·격리·중복 제거와 Silver·Pending 게시를 맡는다. 별도 Driver 소비자가 임베딩을 요청하고, 증분 사건 작업은 완료 벡터와 카탈로그를 사용한다. Spark Batch는 후보 발견, 카탈로그 갱신, 기준선·트렌드 및 산업 Gold를 계산한다.
+현재 v0.0.2의 물리 배치와 논리 흐름은 [README 아키텍처](../README.md#아키텍처)를 참고한다. Collector는 수집과 Bronze 게시, Structured Streaming은 정제·격리·중복 제거와 Silver·Pending 게시를 맡는다. 별도 Driver 소비자가 임베딩을 요청한다. Spark Batch는 기존 Topic Catalog와 독립 Candidate를 게시하고, Catalog를 기준으로 Topic Gold 및 하위 분석을 준비한다.
 
 운영 MVP는 단일 VMware Ubuntu VM의 파일 저장소와 Spark Standalone을 사용한다. FastAPI는 검증된 Serving JSON과 FAISS를 읽고 Vue가 이를 표시한다. 임베딩 요청은 별도 A5000 추론 API와 사설 경로로 주고받는다. [권리와 데이터 계약](03_DATA_SPEC.md) · [운영 배포 가이드](../infra/README.md)
+
+## v0.0.3 목표 아키텍처
+
+Collector, Spark, 모델 서버, 운영 원장 및 읽기 전용 웹 서비스의 실행 경계를 기반으로 기능을 추가한다. 아래 다이어그램의 통합 Topic, 탐색 결과 투영, 관리 입력은 개발 계획이다. [현행 대비 개정 영향](NABI_0.0.3_REVISION.md#변경-영향) · [계약 초안](../contracts/nabi_0.0.3_evolution.md)
+
+```mermaid
+flowchart LR
+    Source["승인 뉴스"] --> Collect["Collector · Cron"]
+    Collect --> Bronze["Bronze · 수집 원장"]
+    Bronze --> Silver["Spark Silver · 최신 리비전 · Pending"]
+    Silver --> Pending["Spark · 적격 Pending 소비"]
+    Rights["현재 이용 권리 · Coverage"] --> Pending
+    Pending --> GPU["별도 A5000 · BGE-M3 추론"]
+    GPU --> Vectors["검증된 BGE-M3 벡터"]
+    Rights --> Input["고정 Topic Input"]
+    Vectors --> Input
+    Silver --> Input
+    Input --> Topic["Spark Topic · 소속 · 관계 · 이력"]
+    Topic --> Gold["Gold · 관측 창 · 랭킹"]
+    Gold --> Industry["산업 의미 매핑 · 공식 거래"]
+    Gold --> Index["검색 스냅샷 · FAISS"]
+    Gold --> Serving["검증된 Serving 게시물"]
+    Industry -.->|선택 산업 결과| Serving
+    Index -.->|선택 검색 결과| Serving
+    Rights --> Read["읽기 전용 FastAPI"]
+    Serving --> Read
+    Read --> Web["Topic 대시보드 · 그래프 · 의미 검색"]
+    Bronze --> Projection["근거 조회용 페이지 투영"]
+    Silver --> Projection
+    Topic --> Projection
+    Serving --> Projection
+    Ledger["Job Ledger · 정제한 진단"] --> Projection
+    Projection --> Read
+    Read --> Lab["개발자 Explorer · Similarity Lab"]
+    Upload["개발자 제공 파일 · 라벨 요청"] --> Inbox["격리된 관리 입력 경계"]
+    Inbox --> Profiles["원본 검증 · 공식 표 · 승인 프로파일"]
+    Profiles --> Industry
+    Inbox --> Labels["버전이 있는 별도 평가 데이터"]
+```
+
+Batch가 입력과 세대를 고정하고 원자적으로 게시한다. I01은 공식 산업 프로파일과 거래표의 유효성을 대조한다. F01은 적격 임베딩, 검색 이용 권한과 정확한 G01 참조로 진행하며 I01의 준비 상태와 독립적이다. Serving은 G01 코어에 이용할 수 있는 선택 결과를 연결한다. API는 한 요청에서 정확한 게시물과 현재 권리를 검증한다. UI에서 분석 실행이 필요한 경우 독립 Job이 처리할 요청만 관리 경계에 기록한다. 운영 원장은 실행 증거를, 분석 조회는 적격 콘텐츠와 계보를 제공한다. 사용자 화면과 운영체제 제어 사이에는 기존 분리 경계를 적용한다. [Vertical Slice와 관리 경계](NABI_0.0.3_PLAN.md)
 
 ## 게시와 복구
 
@@ -27,7 +68,7 @@
 | Ubuntu 24.04.5 LTS AMD64 / RTX A5000 | 독립 AI 추론 · 8 vCPU, RAM 24 GB, GPU 24 GB. RTX A5000에서 고정 BGE-M3 1,024차원 CUDA 추론이 확인됐다. [AI 운영 ADR](adr/0003-ai-deployment-boundary.md) |
 
 - VMware는 UEFI, NVMe 및 Bridged Network로 구성하며 VM 주소는 DHCP에서 확인한다. 데이터 디스크는 ext4·UUID로 `/data`에 마운트한다. Docker 저장소와 NABI 데이터는 별도 디렉터리를 사용한다. VM 호스트는 `Asia/Seoul`, 데이터 처리 시각은 UTC다.
-- Windows의 사설 네트워크와 VM의 왕복 경로, 방화벽 및 승인 장비의 접속을 개발자가 확인한다. A5000과 VM 간 통신 및 운영 종단간 재시작 검증은 대기 중이다.
+- Windows의 사설 네트워크와 VM의 왕복 경로, 방화벽 및 승인 장비의 접속을 개발자가 확인한다. 개발자가 보고한 VM·A5000 실제 처리의 정확한 배포 참조와 종단간 재시작 근거는 D01 및 운영 수용 단계에서 대조한다. [실제 운영 보고](NABI_0.0.3_REVISION.md#조사-기준)
 - 웹은 허용 장비의 LAN/WireGuard에서 HTTP로 제공한다. 인터넷 포트포워딩, 자체 로그인과 HTTPS는 초기 범위에서 제외한다. 동일 Compose 네트워크 서비스는 내부 포트를 우선 사용하며 Spark shuffle과 공유 파일 접근은 VM 내부에 둔다. GPU 요청은 사설 경로에서 배치 크기·타임아웃·전송량을 검증한다.
 - VM에서 시간 동기화, 볼륨·디스크, 재시작 정책을 확인한다. 개발·운영 프로필과 서비스별 의존성을 고정한다. Spark 진행 상태·Docker·시스템·GPU·데이터 품질을 우선 확인하며 상세 운영 화면과 Prometheus/Grafana는 후속이다.
 
