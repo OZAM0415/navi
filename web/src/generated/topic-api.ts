@@ -474,6 +474,7 @@ export type TopicWindowSource = {
 
 export type TopicResponses = {
   '/api/v1/topics': TopicEnvelope_Page_TopicOverview__
+  '/api/v1/topics/documents': TopicEnvelope_Page_TopicDocument__
   '/api/v1/topics/candidates': TopicCandidatePage
   '/api/v1/topics/search': TopicEnvelope_Annotated_Union_TopicSearchTopics__TopicSearchDocuments___FieldInfo_annotation_NoneType__required_True__discriminator__target____
   '/api/v1/topics/{topic_id}': TopicEnvelope_TopicDetail_

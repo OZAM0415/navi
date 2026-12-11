@@ -3,7 +3,6 @@
 from collections.abc import Callable
 from threading import BoundedSemaphore
 from typing import Annotated, Literal
-from urllib.parse import urlsplit
 
 from fastapi import APIRouter, HTTPException, Query
 
@@ -39,6 +38,10 @@ def topic_router(
     def list_topics(query: Annotated[TopicListQuery, Query()]) -> TopicEnvelope[Page[TopicOverview]]:
         return service.list_topics(topic_request(query), query)
 
+    @router.get("/documents")
+    def list_topic_documents(query: Annotated[TopicPaging, Query()]) -> TopicEnvelope[Page[TopicDocument]]:
+        return service.list_documents(topic_request(query), query)
+
     @router.get("/candidates")
     def topic_candidates(query: Annotated[TopicCandidatePaging, Query()]) -> TopicCandidatePage:
         if open_candidates is None:
@@ -60,7 +63,7 @@ def topic_router(
                 documents=[
                     TopicCandidateDocument(
                         document_id=doc["doc_id"], document_revision=doc["revision_id"],
-                        title=doc["title"], url=evidence_link(doc["canonical_url"]),
+                        title=doc["title"], url=service.evidence_link(doc["canonical_url"]),
                     )
                     for doc in group["documents"]
                 ],
@@ -106,19 +109,6 @@ def topic_router(
         return service.industries(topic_request(query), topic_id, query)
 
     return router
-
-
-def evidence_link(value: str | None) -> str | None:
-    if value is None or any(ord(character) < 33 or character == "\\" for character in value):
-        return None
-    try:
-        parsed = urlsplit(value)
-        if (parsed.scheme in ("http", "https") and parsed.hostname
-                and parsed.username is None and parsed.password is None):
-            return value
-    except ValueError:
-        pass
-    return None
 
 
 def is_topic_path(path: str) -> bool:

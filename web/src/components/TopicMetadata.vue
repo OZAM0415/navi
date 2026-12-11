@@ -8,7 +8,15 @@ import DataState from './DataState.vue'
 import Icon from './Icon.vue'
 import TopicStaleNotice from './TopicStaleNotice.vue'
 
-defineProps<{ core: TopicMetadata | null; loading: boolean; error: string | null; changed: boolean; hideFeatures?: boolean }>()
+defineProps<{
+  core: TopicMetadata | null
+  loading: boolean
+  error: string | null
+  changed: boolean
+  hideFeatures?: boolean
+  refreshLabel?: string
+  demoText?: string
+}>()
 defineEmits<{ refresh: [] }>()
 const preview = realTopicPreview()
 </script>
@@ -22,7 +30,7 @@ const preview = realTopicPreview()
       <Icon name="warning" /> <strong>실제 데이터 미리보기 · 품질 미검증</strong>
     </div>
     <div v-else-if="core?.dataset === 'mock'" class="demo-banner" data-testid="topic-demo-banner" role="status">
-      <b>DEMO DATA</b><span>합성 Topic 게시물과 Mock 검색을 표시합니다.</span>
+      <b>DEMO DATA</b><span>{{ demoText ?? '합성 Topic 게시물과 Mock 검색을 표시합니다.' }}</span>
     </div>
     <TopicStaleNotice v-if="core?.stale" />
     <dl v-if="core" class="topic-metadata" data-testid="topic-metadata">
@@ -38,7 +46,7 @@ const preview = realTopicPreview()
     </dl>
     <div v-if="error !== 'demo_disabled'" class="topic-refresh">
       <button type="button" class="button quiet" :disabled="loading" @click="$emit('refresh')">
-        <Icon name="refresh" :size="15" /> Topic 갱신
+        <Icon name="refresh" :size="15" /> {{ refreshLabel ?? 'Topic 갱신' }}
       </button>
     </div>
     <DataState v-if="loading || error" :loading="loading" :error="error" @retry="$emit('refresh')" />

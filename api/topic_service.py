@@ -4,6 +4,7 @@ from collections import defaultdict
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Literal
+from urllib.parse import urlsplit
 
 from fastapi import HTTPException
 
@@ -155,6 +156,30 @@ def timeline(context: TopicRequest, topic_id: str, query: TopicTimelineQuery) ->
             ))
     windows.sort(key=lambda window: (window.window_start, window.topic_window_id))
     return checked.envelope(query.page(windows))
+
+
+def evidence_link(value: str | None) -> str | None:
+    if value is None or any(ord(character) < 33 or character == "\\" for character in value):
+        return None
+    try:
+        parsed = urlsplit(value)
+        if (parsed.scheme in ("http", "https") and parsed.hostname
+                and parsed.username is None and parsed.password is None):
+            return value
+    except ValueError:
+        pass
+    return None
+
+
+def list_documents(context: TopicRequest, query: TopicPaging) -> TopicEnvelope[Page[TopicDocument]]:
+    checked = context.finish(context.read("documents"))
+    rows = sorted(checked.rows("documents"), key=lambda row: (row["source"], row["doc_id"], row["revision_id"]))
+    page = query.page(rows)
+    items = [
+        TopicDocument.model_validate({**row, "canonical_url": evidence_link(row["canonical_url"])})
+        for row in page.items
+    ]
+    return checked.envelope(Page(items=items, limit=page.limit, offset=page.offset, total=page.total))
 
 
 def documents(context: TopicRequest, topic_id: str, query: TopicDocumentsQuery) -> TopicEnvelope[Page[TopicDocument]]:

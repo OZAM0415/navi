@@ -26,7 +26,7 @@ test('the shared Web proxy passes the Topic routes by their exact method', async
   })
   const urls = ['/api/v1/topics?offset=0', '/api/v1/topics/topic-a', '/api/v1/topics/topic-a/timeline',
     '/api/v1/topics/topic-a/documents', '/api/v1/topics/topic-a/events', '/api/v1/topics/topic-a/industries',
-    '/api/v1/topics/search', '/api/v1/topics/candidates?limit=20']
+    '/api/v1/topics/search', '/api/v1/topics/candidates?limit=20', '/api/v1/topics/documents?limit=20']
   for (const path of urls) {
     const method = path.endsWith('/search') ? 'POST' : 'GET'
     const body = method === 'POST' ? '{"query":"합성","target":"topics"}' : undefined
@@ -39,6 +39,19 @@ test('the shared Web proxy passes the Topic routes by their exact method', async
     assert.deepEqual(JSON.parse(result.data), { path, method, ...(body ? { body } : {}) })
   }
   assert.equal(fetch.mock.callCount(), urls.length)
+})
+
+test('the static article route is GET-only and is not a Topic identifier', async context => {
+  const fetch = context.mock.method(globalThis, 'fetch', async (url, init) => {
+    assert.equal(url.pathname, '/api/v1/topics/documents')
+    assert.equal(init.method, 'GET')
+    return Response.json({})
+  })
+  const isolated = createApiProxy('http://127.0.0.1:18092', { topicOnly: true })
+  assert.equal((await request('/api/v1/topics/documents?limit=20', 'GET', [], {}, isolated)).status, 200)
+  assert.equal((await request('/api/v1/topics/documents', 'POST')).status, 405)
+  assert.equal((await request('/api/v1/topics/documents/timeline')).status, 404)
+  assert.equal(fetch.mock.callCount(), 1)
 })
 
 test('the shared Web proxy isolates unsupported Topic and API routes from upstream and SPA routing', async context => {

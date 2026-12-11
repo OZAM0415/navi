@@ -8,7 +8,7 @@ import pytest
 
 from api.app import Settings, create_app
 from api.tests.http_runtime import request, running
-from api.tests.topic_fixture import topic_fixture
+from api.tests.topic_fixture import DOC_A, PERMISSIONS, core_rows, display_rights, topic_fixture
 from api.topic_serving import TopicServingView
 
 TOPICS = "/api/v1/topics"
@@ -197,6 +197,80 @@ def test_unconfigured_keeps_event_and_availability_separate(tmp_path):
         get(base, "", 503, "topic_serving_not_ready")
         assert request(base, "/health")[0] == 200
         assert request(base, "/ready")[1]["data_state"] == "unavailable"
+
+
+@pytest.mark.parametrize("version", [1, 2])
+def test_article_list_paginates_all_published_documents(version, tmp_path):
+    fixture = topic_fixture(tmp_path / "topic", version=version)
+    with running(create_app(Settings(tmp_path / "event"), topic_repository=fixture.repository)) as base:
+        first = get(base, "/documents?limit=1")
+        assert first["dataset"] == "mock" and first["features"] == {} and not first["stale"]
+        assert first["serving_publication"] == fixture.publication
+        page = first["data"]
+        seen = list(page["items"])
+        for offset in range(1, page["total"]):
+            response = get(base, "/documents" + expected(fixture, limit=1, offset=offset))
+            assert response["data"]["total"] == page["total"] == 3
+            assert response["data"]["offset"] == offset
+            assert (response["serving_generation"], response["serving_publication"]) == (
+                first["serving_generation"], first["serving_publication"],
+            )
+            seen.extend(response["data"]["items"])
+        fields = ("source", "doc_id", "revision_id", "title", "canonical_url")
+        assert seen == [
+            {field: row[field] for field in fields}
+            for row in sorted(fixture.rows["documents"], key=lambda row: (row["source"], row["doc_id"]))
+        ]
+        assert {"doc-a", "doc-b", "doc-c"} == {row["doc_id"] for row in seen}
+        get(base, "/documents?offset=1", 422, "invalid_request")
+
+
+def test_article_list_distinguishes_empty_no_topics_and_unavailable(tmp_path):
+    fixture = topic_fixture(tmp_path / "topic", empty=True, industry=False)
+    with running(create_app(Settings(tmp_path / "event"), topic_repository=fixture.repository)) as base:
+        empty = get(base, "/documents")["data"]
+        assert empty == {"items": [], "limit": 20, "offset": 0, "total": 0}
+        fixture.rows["documents"] = core_rows(event_links=False)["documents"]
+        fixture.republish()
+        assert get(base, "")["data"]["total"] == 0
+        assert get(base, "/documents")["data"]["total"] == 3
+        fixture.authority.common_available = False
+        get(base, "/documents", 503, "topic_serving_not_ready")
+
+
+def test_article_list_respects_current_field_and_revision_rights(active, monkeypatch):
+    base, fixture = active
+    blocked_link = "https://synthetic-user:example-password@example.invalid/doc-b"
+    fixture.rows["documents"][1]["canonical_url"] = blocked_link
+    fixture.republish()
+    original = TopicServingView.finalize_response
+
+    def restrict_title(view, parts):
+        fixture.authority.rights = display_rights({
+            **DOC_A, "policy_id": "r01a-doc-a", "permissions": {**PERMISSIONS, "display_evidence": ["canonical_url"]},
+        })
+        return original(view, parts)
+
+    monkeypatch.setattr(TopicServingView, "finalize_response", restrict_title)
+    articles = {row["doc_id"]: row for row in get(base, "/documents")["data"]["items"]}
+    assert articles["doc-a"]["revision_id"] == DOC_A["revision_id"]
+    assert articles["doc-a"]["title"] is None
+    assert articles["doc-a"]["canonical_url"] == "https://example.invalid/doc-a"
+    assert articles["doc-b"]["title"] == "Synthetic doc-b"
+    assert articles["doc-b"]["canonical_url"] is None
+
+
+def test_article_list_rejects_page_for_previous_physical_publication(active):
+    base, fixture = active
+    first = get(base, "/documents?limit=1")
+    previous_page = expected(fixture, limit=1, offset=1)
+    (fixture.folder / "documents.jsonl").write_bytes(b"damaged synthetic publication")
+    fixture.republish()
+    assert fixture.generation == first["serving_generation"]
+    assert fixture.publication != first["serving_publication"]
+    get(base, "/documents" + previous_page, 409, "topic_snapshot_changed")
+    fresh = get(base, "/documents?limit=1")
+    assert fresh["serving_publication"] == fixture.publication and fresh["data"]["offset"] == 0
 
 
 def test_inflight_publication_stays_pinned_and_fallback_keeps_same_g01(active, monkeypatch):

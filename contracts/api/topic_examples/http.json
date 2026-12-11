@@ -332,6 +332,51 @@
       }
     }
   },
+  "article_list": {
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/topics/documents?limit=2"
+    },
+    "response": {
+      "status": 200,
+      "cache_control": "no-store",
+      "json": {
+        "dataset": "mock",
+        "serving_generation": "4059982d79d6a1702b4b9f5abb3deace1f49fb0743d53c0dd3796c3322963541",
+        "serving_publication": null,
+        "topic_gold_generation": "43d1afe9e8417e875b719efab0b86bf76892330eadbde314e59a2de7d77b4bc5",
+        "topic_catalog_generation": "7dc6a6f8fc48e4d46dca2250f98a4acc23364eaaa179901d913eea849e6e5e2e",
+        "topic_input_generation": "7f38ad4367db3d30a18ad501a7af77c65136653a0769b083a3ad420a9bfc303f",
+        "silver_snapshot": "cc2a97c93f852046438e97900b237cf656f2ec8d8c0f868d6dd46cbe630f55de",
+        "analysis_as_of": "2026-12-08T03:25:06.625051Z",
+        "input_as_of": "2026-12-08T03:25:06.625051Z",
+        "published_at": "2026-12-08T03:49:51.589919Z",
+        "stale": false,
+        "features": {},
+        "data": {
+          "items": [
+            {
+              "source": "mock",
+              "doc_id": "56338068bbc2d9e50f5e03ba1cc182ac0520f7add5f2daaf8a2e6b2d74218915",
+              "revision_id": "3936be73707d49bf364c4548c7ae538957db92a15a9b9a4b3ec9af924334ae5c",
+              "title": "Synthetic fixture 0",
+              "canonical_url": null
+            },
+            {
+              "source": "mock",
+              "doc_id": "6479d5f75752f1771a9efc00478b17b974b30fd10dd80f347831cb5201141287",
+              "revision_id": "1ea29a1bd65d55ee1364e25a4fe12b3f2eaa7dadb8d1606b1658adb1519adc58",
+              "title": "Synthetic fixture 2",
+              "canonical_url": null
+            }
+          ],
+          "limit": 2,
+          "offset": 0,
+          "total": 5
+        }
+      }
+    }
+  },
   "events": {
     "request": {
       "method": "GET",

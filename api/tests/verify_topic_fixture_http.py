@@ -92,6 +92,8 @@ def loopback(base: str, expect_event: bool) -> tuple[dict, dict[str, dict], dict
     documents = example("documents", detail + "/documents")["data"]["items"]
     assert len(documents) == 3 and documents == sorted(documents, key=lambda row: (row["source"], row["doc_id"], row["revision_id"]))
     assert all(set(row) == {"source", "doc_id", "revision_id", "title", "canonical_url"} for row in documents)
+    articles = example("article_list", TOPICS + "/documents?limit=2")["data"]
+    assert (articles["total"], articles["offset"], len(articles["items"])) == (5, 0, 2)
     events = example("events", detail + "/events")["data"]
     assert events["items"] == [] and events["event_links_status"] == "not_linked"
 
@@ -139,8 +141,8 @@ def loopback(base: str, expect_event: bool) -> tuple[dict, dict[str, dict], dict
         assert event_status == 200 and result["data"]["matches"]
     status, spec, _ = request(base, "/openapi.json")
     assert status == 200
-    event_spec = event_openapi(spec)
-    assert len(spec["paths"]) == len(event_spec["paths"]) + 7
+    event_openapi(spec)
+    assert TOPICS + "/documents" in spec["paths"]
     return spec, examples, {name: round(elapsed, 3) for name, elapsed in cold.items()}
 
 

@@ -1,5 +1,14 @@
 # 개발 진행 장부
 
+## 2026-12-11 KST · R01a 수집 기사 탐색
+
+기준 `8cdbe111deec3743f28fd7ecd44936c751437e53`에서 승인된 Markdown 21개를 `8c7be437deec58c53218c3c60e42bbdd9c83057c`로 확정했다. R01a는 기존 `main`에서 구현하고 `feat: add collected document explorer`로 기록한다.
+
+- `GET /api/v1/topics/documents`와 `/pipeline/documents`를 연결했다. S01 문서 행과 `TopicPaging`, 현재 권리 최종 검증, Vue의 `useTopicView`와 기존 기사·페이지 컴포넌트를 재사용했다. Topic 소속과 독립적으로 출처·기사 ID·정확한 리비전·허용 제목과 링크를 조회한다. 화면은 게시물과 전체 건수를 표시하며, 페이지의 게시물이 바뀌면 첫 페이지로 돌아간다. [API 계약](../contracts/api/topic_v1.md#수집-기사-목록-r01a) · [화면 계약](../contracts/ui/topic_dashboard_v1.md)
+- Mac ARM64 전체 Python **690개**, Vue **46개**가 통과했다. 실패·skip은 0개다. Python의 기존 경고는 4개다. `python -B -m pytest -q -rs -p no:cacheprovider --tb=short`에 `collectors/tests tests`, `api/tests analysis/tests`, `ai/tests`를 기존 런타임별로 전달했다. `npm --prefix web test`, `npm --prefix web run contracts`, `npm --prefix web run build`로 Vue, 타입 검사와 기본·DEMO 정적 빌드를 확인했다. 로컬 루프백에서 기사 목록 HTTP 예제를 추가하고 기존 14개 예제, Event OpenAPI와 생성 타입의 동등성을 확인했다.
+- 실제 로컬 FastAPI·정적 프록시·Chrome에서 합성 기사 23건의 두 페이지를 검증했다. 신규 화면 18건 검사에는 제어 응답으로 확인한 409 재시작, 0건, 준비 실패와 잘못된 응답이 포함된다. 기존 합성 실제 프로필에서는 HTTP로 Topic 0개와 기사 3건을 확인하고 Chrome 4건 검사로 메뉴·기사 표시를 검증했다. 기본 빌드의 DEMO 차단 11건, 기존 Topic·Event HTTP 브라우저 50건 및 제어 브라우저 54건도 통과했다. 화면 캡처와 검사 결과는 로컬 `.data/r01a-validation.dahPHW/browser/`에 있다.
+- 개발자가 실제 운영 웹의 `/pipeline/documents`에서 수집 기사 목록이 정상 표시되는 것을 확인했다. 실제 운영 게시물의 동일 세대에서 전체 페이지를 순회해 중복·누락과 총건수를 대조하는 검증, 표본의 출처·기사 ID·리비전·허용 제목·URL을 정확한 Silver 리비전과 대조하는 검증은 미완료다. [R01a 수용 계획](NABI_0.0.3_PLAN.md#r01a-작업-순서) · [운영 이미지와 기존 데이터 연결](../infra/ops/RELEASE_0.0.2.md)
+
 ## v0.0.3 개정 문서 최종 검토 반영과 로컬 작업 방식 변경
 
 기준은 `8cdbe111deec3743f28fd7ecd44936c751437e53`이다. 독립 검토는 P0·P1을 발견하지 않았으며 P2 여섯 건과 P3 한 건을 기록했다. R01a의 기존 S01 읽기 범위·표시 권리 재사용, R02의 단일 기사·단일 출처 랭킹 및 최소 1시간 조회, R03의 I01/F01 독립 진행, 검증 자료 비밀값 보호와 용어 정정을 반영했다. 기존 18/24·P0 판정 및 v1 계약은 해당 이력과 계약으로 적용한다. [최종 Slice 계획](NABI_0.0.3_PLAN.md) · [계약 개정안](../contracts/nabi_0.0.3_evolution.md)

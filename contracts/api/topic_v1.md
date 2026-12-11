@@ -7,6 +7,7 @@ A01-D01~D05에서 승인한 합성 `mock`과 D01에서 명시적으로 설정한
 | Method | Path | 입력 및 `data` |
 | --- | --- | --- |
 | GET | `/api/v1/topics` | `sort`, `source`, `industry_code`, 페이지. Topic 개요 목록 |
+| GET | `/api/v1/topics/documents` | 페이지. 활성 S01 게시물의 전체 적격 기사 |
 | GET | `/api/v1/topics/{topic_id}` | 기대 게시물 참조. 개요, Event 연결 상태, 산업 매핑 상태 또는 null |
 | GET | `/api/v1/topics/{topic_id}/timeline` | `start`, `end`, `source`, 페이지. UTC 분석 창과 출처·발행기관 분해 |
 | GET | `/api/v1/topics/{topic_id}/documents` | `source`, 페이지. 정확한 리비전을 가진 소속 문서 |
@@ -27,6 +28,12 @@ A01-D01~D05에서 승인한 합성 `mock`과 D01에서 명시적으로 설정한
 시계열 창은 `window_start`와 창 ID 순으로 반환한다. 타임존을 가진 start/end는 `window_start` 기준 UTC `[start,end)` 범위이며 start가 end 이상이면 422다. source는 창의 출처 분해 행만 제한한다. 창 전체 값과 발행기관 분해는 유지한다. 분석값 null, 관측 0, 미확인 발행기관의 null은 보존한다. 창이 없는 Topic도 목록에 있으며 최신 창은 null이다.
 
 문서는 `(dataset, source, doc_id, revision_id)`로 소속과 조인한 뒤 `(source,doc_id,revision_id)`로 정렬한다. 표시 허용 범위의 `title`과 `canonical_url`을 제공하며 제한된 필드는 null이다. Topic 대표 제목과 문서 날짜는 제공하지 않는다. Event 연결은 `(event_generation,event_id)`로 정렬한다. 근거는 표시 적격인 `source, doc_id, revision_id`를 포함한다. 연결에 근거가 하나도 남지 않아도 연결은 유지된다.
+
+## 수집 기사 목록 (R01a)
+
+`GET /api/v1/topics/documents`는 활성 S01 `documents`를 `(source, doc_id, revision_id)` 오름차순으로 제공한다. Topic에 미할당된 문서와 분석 창 밖 문서도 포함한다. 동일한 논리·물리 게시물에서는 전체 `total`과 페이지 순서가 고정된다. `source`, `doc_id`, `revision_id`는 S01 문서 조회 키다. `title`과 `canonical_url`은 해당 리비전의 현재 저장·표시 권리를 필드별로 확인한다. 제한된 필드는 null이다. 링크는 사용자명이나 비밀번호가 없는 HTTP(S) 주소만 제공한다. 기사별 날짜는 게시물에 없다. 공통 응답의 분석 기준·입력 기준·게시 시각 및 `stale`로 게시물 최신성을 확인할 수 있다.
+
+적격 문서를 담은 게시물은 Topic이 0개여도 조회된다. 적격 문서가 0개인 게시물은 200과 `items: []`, `total: 0`을 반환한다. 활성 게시물을 사용할 수 없으면 `503 topic_serving_not_ready`를 반환한다. 게시물이 교체되면 공통 409 규칙을 적용한다. 산업·검색 인덱스의 준비 여부와 독립적으로 조회할 수 있다. [S01 문서와 권리 계약](../serving/topic_v1.md)
 
 ## 산업 그래프
 
@@ -68,7 +75,7 @@ A02는 화면 묶음에 정확한 Serving 조합을 넘기고 409에서 묶음 �
 
 ## OpenAPI와 합성 예제
 
-[합본 OpenAPI](openapi.topic.v1.json)는 [실제 운영 상태 경로](operations_status_v1.md)를 포함한 일반 앱의 21개 경로를 담는다. 기존 Event 전용 [OpenAPI](openapi.v1.json)는 Vue의 입력이다. [저장된 합성 HTTP 요청과 응답](topic_examples/http.json)은 로컬 루프백의 실제 결과다. 예제의 정확한 ID는 그 실행에서 선택한 합성 게시물에 해당한다. [재현 명령과 성능](../../docs/TOPIC_API.md)
+[합본 OpenAPI](openapi.topic.v1.json)는 [실제 운영 상태 경로](operations_status_v1.md)를 포함한 일반 앱의 22개 경로를 담는다. 기존 Event 전용 [OpenAPI](openapi.v1.json)는 Vue의 입력이다. [저장된 합성 HTTP 요청과 응답](topic_examples/http.json)은 로컬 루프백의 실제 결과다. R01a의 예제 키는 `article_list`다. 예제의 정확한 ID는 그 실행에서 선택한 합성 게시물에 해당한다. [재현 명령과 성능](../../docs/TOPIC_API.md)
 
 ## Topic Candidate 조회
 

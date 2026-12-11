@@ -20,6 +20,7 @@ MODELS = {
     "detail": ("/{topic_id}", TopicDetail),
     "timeline": ("/{topic_id}/timeline", Page[TopicTimelineWindow]),
     "documents": ("/{topic_id}/documents", Page[TopicDocument]),
+    "article_list": ("/documents", Page[TopicDocument]),
     "events": ("/{topic_id}/events", TopicEventPage),
     "industries": ("/{topic_id}/industries", TopicIndustryGraph),
     "search_documents": ("/search", TopicSearchResult),

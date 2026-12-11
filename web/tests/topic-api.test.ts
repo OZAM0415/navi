@@ -6,6 +6,7 @@ import { realTopicPreview, topicQueryEnabled, topicRuntimeDataset } from '../src
 
 const base = 'http://127.0.0.1'
 const listRoute = '/api/v1/topics'
+const articleListRoute = '/api/v1/topics/documents'
 const detailRoute = '/api/v1/topics/{topic_id}'
 const searchRoute = '/api/v1/topics/search'
 const topicId = captures.detail.response.json.data.topic_id
@@ -20,7 +21,7 @@ test('the Topic client consumes all recorded A01 responses by method and HTTP st
   for (const [name, { request, response }] of Object.entries(captures)) {
     const relative = new URL(request.path, base)
     const segment = relative.pathname.split('/')[4]
-    const topicPath = segment && request.method === 'GET'
+    const topicPath = segment && request.method === 'GET' && relative.pathname !== articleListRoute
     const route = (topicPath ? relative.pathname.replace(`/${segment}`, '/{topic_id}') : relative.pathname) as TopicRoute
     context.mock.method(globalThis, 'fetch', async (url, init) => {
       assert.equal(url, `${base}${request.path}`, name)
@@ -40,6 +41,28 @@ test('the Topic client consumes all recorded A01 responses by method and HTTP st
     else assert.deepEqual(await result, response.json, name)
     context.mock.restoreAll()
   }
+})
+
+test('article paging sends both snapshot references and requires a document revision', async context => {
+  const first = captures.documents.response.json
+  const expected = { ...first, dataset: 'mock' as const, serving_publication: `${first.serving_generation}-${'a'.repeat(32)}` }
+  const article = first.data.items[0]
+  const page = { ...expected, data: { total: 3, limit: 1, offset: 1, items: [article] } }
+  let body: unknown = page
+  context.mock.method(globalThis, 'fetch', async (url, init) => {
+    const requested = new URL(url)
+    assert.equal(requested.pathname, articleListRoute)
+    assert.equal(requested.searchParams.get('offset'), '1')
+    assert.equal(requested.searchParams.get('serving_generation'), expected.serving_generation)
+    assert.equal(requested.searchParams.get('serving_publication'), expected.serving_publication)
+    assert.equal(init.method, 'GET')
+    assert.equal(init.cache, 'no-store')
+    return Response.json(body)
+  })
+  const read = () => topicCall(articleListRoute, { base, expected, query: { limit: 1, offset: 1 } })
+  assert.deepEqual(await read(), page)
+  body = { ...page, data: { ...page.data, items: [{ ...article, revision_id: null }] } }
+  await assert.rejects(read, hasError('invalid_response', 200))
 })
 
 test('the generation pair is sent on pinned GET and POST and a null publication is omitted', async context => {

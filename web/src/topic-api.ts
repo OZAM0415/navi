@@ -102,7 +102,7 @@ export function sameTopicSnapshot(left: TopicSnapshotRef, right: TopicSnapshotRe
 function topicPath(route: TopicRoute, topicId?: string) {
   return route.replace('{topic_id}', () => {
     if (!topicId || topicId !== topicId.trim() || [...topicId].length > 128 || /[/\\\x00-\x1F\x7F]/u.test(topicId)
-        || ['.', '..', 'search', 'candidates'].includes(topicId)) throw new ApiError('invalid_topic_id', 422)
+        || ['.', '..', 'search', 'candidates', 'documents'].includes(topicId)) throw new ApiError('invalid_topic_id', 422)
     try { return encodeURIComponent(topicId) }
     catch { throw new ApiError('invalid_topic_id', 422) }
   })

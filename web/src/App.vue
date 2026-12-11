@@ -39,12 +39,14 @@ const eventLinks = [
   { name: 'sources', to: '/sources', icon: 'sources', text: '데이터 출처' },
 ]
 const topicLink = { name: 'topics', to: '/topics', icon: 'dashboard', text: 'Topic 탐색' }
+const documentLink = { name: 'pipeline-documents', to: '/pipeline/documents', icon: 'sources', text: '수집 문서 탐색' }
 const statusLink = { name: 'status', to: '/status', icon: 'status', text: '시스템 상태' }
-const links = preview ? [topicLink] : operational
-  ? [topicLink, { name: 'topic-candidates', to: '/topics/candidates', icon: 'events', text: 'Topic 후보' }, statusLink, ...eventLinks]
-  : [...eventLinks, statusLink, topicLink]
+const links = preview ? [topicLink, documentLink] : operational
+  ? [topicLink, documentLink, { name: 'topic-candidates', to: '/topics/candidates', icon: 'events', text: 'Topic 후보' }, statusLink, ...eventLinks]
+  : [...eventLinks, statusLink, topicLink, documentLink]
 const activeLink = (name: string) => route.name === name || name === 'events' && route.name === 'event'
-  || name === 'topics' && isTopic.value && (!operational || route.name !== 'topic-candidates')
+  || name === 'topics' && isTopic.value && route.name !== 'pipeline-documents'
+    && (!operational || route.name !== 'topic-candidates')
 const active = session.active
 const stateText = computed(() => session.blockedDemo.value ? '실제 데이터 없음' : session.statusError.value
   ? '연결 지연' : session.status.value ? label(session.status.value.data_state) : '상태 확인 중')

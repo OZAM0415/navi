@@ -6,13 +6,14 @@ const maxSearchBytes = 32 * 1024
 function expectedMethod(path) {
   if (path === '/api/v1/search' || path === `${topicRoot}/search`) return 'POST'
   if (path === '/health' || path === '/ready' || path === '/api/v1/operations/status'
-      || path === topicRoot || path === `${topicRoot}/candidates` || eventApi.test(path)) return 'GET'
+      || path === topicRoot || path === `${topicRoot}/candidates` || path === `${topicRoot}/documents`
+      || eventApi.test(path)) return 'GET'
   const segment = topicDetail.exec(path)?.[1]
   if (!segment) return undefined
   try {
     const id = decodeURIComponent(segment)
     if (id === id.trim() && [...id].length <= 128 && !/[/\\\x00-\x1F\x7F]/u.test(id)
-        && !['.', '..', 'search', 'candidates'].includes(id)) return 'GET'
+        && !['.', '..', 'search', 'candidates', 'documents'].includes(id)) return 'GET'
   } catch { return undefined }
 }
 
