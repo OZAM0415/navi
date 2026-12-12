@@ -1,5 +1,7 @@
 # 권리·Coverage·Topic 입력 v1
 
+기존 정책 기반 게시물과 합성 재현의 호환 기록이다. 일반 실제 분석의 새 실행 명령은 운영 가이드를 사용한다. [실제 대기열과 게시 전환](../infra/ops/README.md#실제-문서-임베딩-대기열-복구)
+
 Topic 카탈로그 앞단에서 새 계약을 검증하는 합성 Batch 경로다. 기존 Bronze v1, Silver v1, Embedding State, Event 카탈로그와 `trend-v1`은 기존 경로로 계속 처리한다. 신규 CLI는 Mock Collector와 가상 증거만 사용한다. 실제 정책뉴스의 추가 호출, AI 전송·검색, 운영 반영은 별도 승인 대상이다.
 
 | 경계 | 계약과 구현 |

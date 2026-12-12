@@ -1,5 +1,45 @@
 # 개발 진행 장부
 
+## 2026-12-12 KST · 0.0.3 최종 검토와 배포 인계
+
+기준은 `main`의 `99f93bfa70107c07f5b530515d2ae23d1bd49cdb`, `origin/main`의 `8cdbe111deec3743f28fd7ecd44936c751437e53`과 기존 미커밋 R01b·실제 분석 변경이다. 일반 실제 처리에서 `policy-news`의 Bronze·최신 Silver·대기열·BGE-M3 공간·Topic Input을 대조했다. 고정 G01에 I01과 F01을 연결하는 S01 및 이전 프로필의 호환성을 확인했다. v2 singleton은 기존 Input을 참조하는 별도 게시다. [새 배포와 복구 절차](../infra/ops/RELEASE_0.0.3.md)
+
+- 준비 상태만 성공한 GPU에서 실제 문서 토큰이 거부돼도 Runner가 작업을 시작할 수 있었다. 기존 HTTP 계약의 빈 배치로 문서 인증을 확인한 뒤에만 시작한다. 잘못된 자격 증명에서는 추론, 새 문서 상태 및 Runner 시도를 만들지 않는다. [전송 경계](../contracts/ai/embedding_v1.md)
+- 과거 Spark 원천 로그 일부를 보관하지 않은 경우 수동 후속 Job이 정상 Silver 완료 증표를 재사용하지 못했다. 수동 작업도 동일 Bronze 지문의 성공 증표를 읽고 현재 체크포인트·Silver를 다시 대조한다. 손상된 Silver는 차단을 유지한다. 두 재현은 수정 전에 실패했다. [증표 대조](../jobs/operations_pipeline.py)
+- Mac ARM64에서 `python -B -m pytest -q -rs -p no:cacheprovider --tb=short`로 Collector·Spark·운영 474개, Backend·분석 188개, AI 40개, 합계 **702개**가 통과했다. 기존 경고 4건, 실패·skip 0건이다. Vue `npm --prefix web test` 47개, 타입 검사, 기본·DEMO 정적 빌드, `bash infra/ops/check_compose.sh` 두 설정, HTTP 예제 15개, Event OpenAPI·합본 OpenAPI·생성 타입 동등성을 재검증했다. 기존 Chrome 96개는 이전 검증 증거다.
+- `tests.real_preview_scenario` 및 `tests.operations_scenario`를 새 합성 경로에서 재실행했다. 실제 형식의 합성 기사 3건으로 v1 확정 Topic 1개, v2 Topic 3개, I01, F01 조회와 HTTP 200을 확인했다. F01 교환본과 검증 증거 유실 복구, 현재 S01 참조와 무변경 Job 8개 재사용을 확인했다. 분석표는 기존 한국은행 2020년 원본이며 프로파일 텍스트와 추론은 합성이다.
+- 배포 문서의 읽기 전용 Spark 집계로 합성 최신 기사 3건과 대기열 3건이 모두 `policy-news`·`is_mock=false`임을 확인했다. 실제 Runner와 루프백 인코더의 시험에서 잘못된 문서 토큰은 시도와 추론 전에 차단됐고, 기존 변수명의 정상 토큰이 벡터 3건을 재사용했다. 상태 파일 한 건 유실 후 그 건만 추론했으며 Input은 3→2→3으로 갱신됐다. 무변경 완료 증표와 직전 활성 프로필도 확인했다.
+- 제안 순서는 `fix(pipeline): run real analysis with configured source scope`, `feat(topics): publish and serve singleton topics`, `docs(ops): prepare the NABI 0.0.3 rollout`이다. Backend 이미지 포함 목록과 종단간 시나리오는 공통 부분과 v2 부분을 나눠 확인한다. 변경 파일·검증 로그는 로컬 `.data/final-release-review.8RG5mF/`에 있다. 보호 원본 83개, 사용자 파일 6개와 worktree 17개, S01 검토 변경분 3개를 대조했다. 작업은 미스테이징·미커밋 상태다. 운영 VM의 문서 분포·A5000·AMD64 이미지·배포·롤백은 미실행이며 기존 P0 판정을 유지한다.
+
+## 2026-12-12 KST · 비공개 실제 분석의 소스 범위
+
+기준은 기존 `main`의 `99f93bfa70107c07f5b530515d2ae23d1bd49cdb`, 미커밋 R01b와 아래 임베딩 복구 변경이다. 개발자는 원천의 이용 조건을 소스 선정 단계에서 관리하기로 결정했다. 수집 승인·인증·예산과 스키마, 최신 리비전, 모델 공간, 마운트 및 게시 계약을 유지한다. 일반 분석의 권리 파일, 문서·산업 임베딩의 권리 전송 가드와 저장 재검증, 정책 갱신 기반 재실행, `delivery_blocked_source_rights` 상태 표시를 제거했다. [결정](adr/0016-source-scoped-private-analysis.md)
+
+- `scoring.sources`에 지정한 실제 소스를 처리한다. Silver·임베딩 경로와 벡터는 재사용하고 `workspace/source-scope-v1`에 새 Input·Candidate·Catalog·Gold·검색·Serving을 게시한다. 이전 게시물은 이전 정책을 적용해 읽는다. R01b에는 공통 Input 및 Silver 검증 경로만 연결했다. 단일 기사 Topic 생성 규칙과 v1 확정 Topic 조건은 유지한다. [운영 적용과 롤백](../infra/ops/README.md#실제-문서-임베딩-대기열-복구)
+- Mac ARM64에서 `python -B -m pytest -q -rs -p no:cacheprovider --tb=short`로 Collector·Spark·운영 472개, API·분석 187개, AI 40개, 합계 **699개**가 통과했다. 실패·skip은 0건이고 Python의 기존 경고는 4건이다. 폐기된 AI 권리 가드·재검사 시험은 실제 전송의 출처·리비전·모델·벡터 검증과 재시도 시험으로 바꿨다. `npm --prefix web test` **47개**, 타입 검사와 기본·DEMO 정적 빌드, `bash infra/ops/check_compose.sh` 두 구성, 기존 Topic·Event HTTP를 확인했다.
+- 권리 파일 없이 `tests.real_preview_scenario`에서 실제 형식의 합성 문서 3건을 루프백 모델로 저장했다. 단일 출처의 유사 문서 후보 1개, 통제된 기원 증거가 있을 때 v1 확정 Topic 1개·소속 3건, 별도 R01b Topic 3개·소속 3건을 확인했다. 등록된 2020년 전국 산업연관표 원본과 합성 산업 프로파일 33개를 사용했다. 산업 매핑 3건, FAISS 문서 검색 3건, S01 게시 후 HTTP 200과 다른 게시 참조의 409를 확인했다. `tests.operations_scenario`에서 무변경 Job 8개 재사용, F01 교환본·Parquet 검증 증거 유실 복구, 이전 정상 게시물 보존을 확인했다.
+- 실제 Runner와 합성 GPU endpoint를 연결한 격리 실행에서 기존 벡터 3건을 추가 전송 없이 재사용했다. 상태 파일 한 건을 격리한 뒤 해당 문서 한 건만 모델로 전송했고 나머지 두 파일의 해시는 같았다. Topic Input은 3건에서 2건으로 줄었다가 3건으로 복구됐고 최종 재실행은 `verified_completion`이었다. 과거 차단 표식은 일반 대기열에서 재평가했으며 새 정책 파일을 만들지 않았다.
+- Chrome 기본 96개 항목과 소스 범위의 상태·산업 그래프·의미 검색 화면을 별도로 확인했다. 이전 실제 프로필의 제목 표시 및 URL 비공개 범위도 유지했다. HTTP 예제 15개, 기존 Event OpenAPI, 최신 합본 OpenAPI와 Event·Topic 생성 타입의 일치를 확인했다. Backend 허용 목록으로 준비한 컨텍스트에서 PySpark 없이 구·신 프로필을 읽었다. 검증 자료는 `.data/source-scope.1or8n9tk/`에 있다. 운영 VM의 161건과 실제 A5000, 새 AMD64 이미지 빌드, 운영 재실행·전환은 미실행이다. 기존 P0·마일스톤 판정을 유지하며, 검토 대상은 미스테이징·미커밋 상태다.
+
+## 2026-12-12 KST · 실제 문서 임베딩 대기열과 완료 증표
+
+기존 `main`의 R01a 커밋 `99f93bfa70107c07f5b530515d2ae23d1bd49cdb`와 미커밋 R01b를 기준으로 작업했다. 개발자는 Embedding의 `already_final=161`, `blocked_source_rights=161`, `delivery_blocked_source_rights=0`과 Topic Input의 `documents=161`, v1 Catalog의 `pending=161`을 보고했다. 배포 이미지의 소스와 운영 원장을 독립적으로 대조하는 실행은 남아 있다.
+
+- 기존 소스의 합성 재현에서 예전 Silver 차단 표식 3개와 완료 벡터 3개가 함께 집계되고 Topic Input에 3개가 포함됐다. 이전 완료 검사에는 상태 파일이 빠져도 통과하는 경계가 있었다. 새 Silver는 검증한 실제 리비전을 `pending`으로 기록하고, Driver는 예전 표식을 현재 리비전에서 재평가한다. 소켓 쓰기와 반환 벡터 저장의 현재 권리 검사를 적용하며 기존 모델·리비전 키, 출처와 저장 계약을 재사용한다. [AI 저장 계약](../contracts/ai/embedding_v1.md#silver-pending과-재처리)
+- `jobs.embedding_pending --dry-run`에서 전송 없이 과거 표식, 현재 정책 차단, 신규 대상, 기존 완료와 종결 실패를 확인한다. Runner는 버전이 있는 실행 참조, 결과 집계와 실제 임베딩 상태 지문을 검증한다. `jobs/batch`의 기존 Event 투영은 실제 대기열 표식을 전송·검색 권한으로 사용하지 않는다. `/status`는 현재 정책, 임베딩 상태, Topic 할당 상태를 각각 표시한다. [실행과 롤백](../infra/ops/README.md#실제-문서-임베딩-대기열-복구)
+- Mac ARM64에서 `python -B -m pytest -q -rs -p no:cacheprovider --tb=short`로 `collectors/tests tests` 470개, `api/tests analysis/tests` 187개, `ai/tests` 41개가 통과했다. 합계 **698개**, Python 기존 경고 4개, 실패·skip 0개다. 최종 변경의 Spark·Pending·완료 집중 회귀 26개와 Vue `npm --prefix web test` 47개가 통과했다. 타입 검사와 기본·DEMO 정적 빌드, `bash infra/ops/check_compose.sh`의 두 설정도 확인했다.
+- `tests.real_preview_scenario`에서 합성 실제 기사 3건을 Spark와 루프백 AI로 저장하고 재실행에서 3건을 재사용했다. 통제된 근거로 확정 Topic 1개, 소속 3개, 문서 검색 3건과 HTTP 200을 확인했다. 근거 철회도 차단했다. 실제 `jobs.operations_runner`와 루프백 인코더를 연결한 별도 시험은 정책 부재로 3건 차단, 정책 반영 후 3건 생성, 상태 파일 한 건 격리 후 재사용 2건과 복구 1건, 미변경 완료 재사용을 확인했다. `tests.operations_scenario`는 GPU 미준비 중 분석 진행, 후보 1개, 무변경 Job 8개 재사용, 검색 증거 유실 복구를 확인했다. 등록된 2020년 전국 산업연관표와 합성 프로파일로 I01 및 F01·S01 실제 게시를 검증했다. 기존 Event Spark 검색 교환본도 재생성해 적격 리비전만 남는 것을 확인했다.
+- Chrome 루프백 실제 응답 검사 86건을 수행했다. 실제 프로필 운영 화면 19건, 새 임베딩 상태 6건, Topic·Event 조회 50건, 기본 DEMO 차단 11건이다. HTTP 응답 예제 15개와 기존 Event OpenAPI, Event·Topic 생성 타입 일치를 확인했다. Mock/실제 격리 시험에서 권리 미확인 실제 문서 3건은 전송 0회, Mock 문서 5건은 합성 요청 한 배치로 저장 후 재사용했다. 자료는 로컬 `.data/embedding-reconcile.EiaVAY/`에 있다. AMD64 이미지 빌드·배포, A5000, 운영 원장과 실제 게시물 대조는 미실행이다. v1 Catalog의 조건, 기존 P0와 마일스톤 판정을 유지한다. 검토 대상은 미커밋이며 R01b 변경과 범위를 구분한다.
+
+## 2026-12-11 KST · R01b 단일 기사 Topic
+
+기준은 기존 `main`의 R01a 커밋 `99f93bfa70107c07f5b530515d2ae23d1bd49cdb`다. R01a는 개발자가 실제 운영 화면에서 기사 목록을 확인했다. 운영 게시물의 전체 페이지 순회와 Silver 리비전 대조는 미완료다. R01b 구현은 개발자 검토를 위해 미커밋 상태로 제공한다.
+
+- 적격 Topic Input의 고정 리비전마다 Topic 하나를 생성하고 그 벡터를 Anchor와 Centroid에 사용한다. ID는 데이터셋·출처·기사 ID로 고정한다. v2 Catalog, 소속 집계와 정확한 Silver 표시 투영을 한 게시물로 확정한다. 기존 v1 Catalog·Candidate, R01a 및 Event 계약을 검증했다. [계약](../contracts/topics/catalog_v2.md)
+- Mac ARM64에서 Python **694개**와 Vue **47개**, 타입 검사, 정적 빌드 및 두 Compose 설정 검사가 통과했다. 최종 회귀의 실패·skip은 0개이며 Python의 기존 경고는 4개다. 최초 R01b 집중 테스트는 구현 전 세 사례의 실패를 확인한 뒤 같은 테스트로 통과를 확인했다.
+- Spark 단발 배치는 실제 프로필 형식의 합성 Input 3건을 재사용해 Topic 3개와 소속 3건을 게시했다. 전 Topic의 Anchor·Centroid를 원래 벡터와 비교했다. 재실행 시 논리·물리 ID가 같았고 `reused: true`였다. 로컬 HTTP로 목록·상세, 게시물 불일치 409, 같은 리비전의 R01a 기사 목록과 v1 확정 Topic을 확인했다. Chrome 검사 **11건**과 합성 화면 캡처는 로컬 `.data/r01b-validation.ByLHC4/`에 기록했다.
+- 운영 검증에는 Spark·Backend·Web 이미지와 기존 실제 프로필이 필요하다. 개발자 단발 배치 이후 Web의 Catalog 버전 2를 선택한다. 운영 AMD64 이미지 실행과 실제 Topic·Silver 대조는 미실행이다. [운영 명령과 복귀 절차](../infra/ops/README.md#r01b-기사-기반-topic-확인)
+
 ## 2026-12-11 KST · R01a 수집 기사 탐색
 
 기준 `8cdbe111deec3743f28fd7ecd44936c751437e53`에서 승인된 Markdown 21개를 `8c7be437deec58c53218c3c60e42bbdd9c83057c`로 확정했다. R01a는 기존 `main`에서 구현하고 `feat: add collected document explorer`로 기록한다.

@@ -41,7 +41,7 @@ Backend의 접근은 읽기 전용이다. 기존 Event Serving·인덱스 경로
 
 일반 실제 Web 모드의 홈은 `/topics`다. `/status`는 `GET /api/v1/operations/status`에서 실제 운영 상태를 읽는다. Backend에는 같은 운영 JSON을 `NABI_API_OPERATIONS_CONFIG=/run/nabi/operations.json`으로 읽기 전용 연결한다. 기존 데이터 원장의 실경로는 JSON의 `state_root`를 사용하며, 화면은 경로 대신 표준 상태와 증거를 반환받는다. 같은 `NABI_CRON_COLLECT_SCHEDULE`을 전달해 화면에서 UTC 수집 주기를 표시한다. 기존 `/ready`는 Event 준비 상태다. [상태 계약](../../contracts/api/operations_status_v1.md)
 
-GPU 서버의 `NABI_AI_MODEL_VOLUME`은 이미 사용 중인 Named Volume의 정확한 이름이다. 외부 볼륨으로 참조하므로 신규 캐시를 생성하지 않는다. CUDA 컨테이너의 `/models`와 `HF_HUB_OFFLINE=1`을 유지한다. `NABI_AI_BIND_IP`는 검증 중 루프백을 사용하고 서버 간 연동 때는 개발자가 승인한 사설 LAN 또는 WireGuard 주소를 넣는다. 별도 Model 인증·GPU·권리 증거가 확보될 때 문서, 산업 프로파일, 질의 설정을 각각 활성화한다. [A5000 실행 및 권리 경계](../ai/README.md)
+GPU 서버의 `NABI_AI_MODEL_VOLUME`은 이미 사용 중인 Named Volume의 정확한 이름이다. 외부 볼륨으로 참조하므로 신규 캐시를 생성하지 않는다. CUDA 컨테이너의 `/models`와 `HF_HUB_OFFLINE=1`을 유지한다. `NABI_AI_BIND_IP`는 검증 중 루프백을 사용하고 서버 간 연동 때는 개발자가 승인한 사설 LAN 또는 WireGuard 주소를 넣는다. 각 기능은 서비스 인증과 GPU 준비 상태를 확인한 뒤 활성화한다. 운영자는 문서·산업 프로파일·질의의 이용 범위를 설정 단계에서 확인한다. [A5000 실행](../ai/README.md)
 
 ## 기동과 복구
 
@@ -83,6 +83,64 @@ flowchart LR
 
 제공 단계의 상태는 Job 로그, 실행 원장, Spark UI, Backend 응답 및 GPU `/ready`로 대조한다. `operations.example.json`은 실제 수집 권한, 문서 추론과 검색을 기본적으로 활성화하지 않는다. 추가 수집은 별도로 승인된 허용 입력과 기존 원장을 제어 설정에 연결하는 작업이 필요하다. [수집 증거 및 중단 상태](../../docs/D01_SOURCE_READINESS.md)
 
+## 실제 문서 임베딩 대기열 복구
+
+0.0.3의 새 적용과 운영 롤백에는 단계별 절차를 사용한다. [0.0.3 이미지·배포·검증 가이드](RELEASE_0.0.3.md)
+
+`blocked_source_rights`는 과거 Silver와 소비자 상태 파일에서 읽는 호환 표식이다. 현재 실행은 `legacy_queue_count`, 신규 저장(`embedded`)과 완료 벡터 재사용(`already_embedded`)을 각각 기록한다. 기존의 `already_final`에는 영구 실패도 포함됐으므로 운영 점검에는 세부 건수를 사용한다. [운영 증표와 상태 해석](../../docs/REAL_PIPELINE_OPERATIONS.md#실제-문서-대기열과-완료-증표)
+
+적용 전 기존 Compose, `data.env`, 운영 JSON, 활성 S01의 논리·물리 ID, 이미지 참조와 `topic-profile.json`, `topic-candidate-profile.json`을 별도로 보관한다. 기존 권리 파일은 이전 프로필 조회와 롤백용으로 원래 경로에 보관한다. 데이터 UID/GID, `/nabi/data` 마운트, 체크포인트, `workspace`, 볼륨 ID와 임베딩 저장 위치를 유지한다. 새 파생물은 `workspace/source-scope-v1`에 만든다.
+
+운영자는 이용 조건을 확인한 `policy-news`를 기존 `scoring.sources`에 설정한다. 신규 수집은 기존 `collection_approval`과 호출 제한을 적용한다. 일반 분석의 운영 JSON은 `rights`를 생략한다. 이전 운영 JSON의 같은 키가 남아도 새 실행은 사용하지 않는다. `ai_origin`과 Driver의 `NABI_AI_REAL_DOCUMENT_TOKEN`을 기존 사설 GPU 연결에 맞춘다. 기존 GPU 이미지에서는 `NABI_AI_ENABLE_REAL_PREVIEW=1`과 전용 `NABI_AI_REAL_PREVIEW_TOKEN`을 계속 사용할 수 있다. 새 GPU 이미지에서 문서 토큰은 비공개 AI 환경 파일에 한 번 설정한다. [GPU 인증](../../contracts/ai/embedding_v1.md#승인된-실제-입력)
+
+개발자 검토와 커밋 후 승인된 소스에서 Collector·Spark·검색 인덱서·Backend·Web을 함께 빌드한다. AMD64 빌드 예시의 `tag`에는 새 커밋에 해당하는 불변 릴리스 태그를 사용한다. 새 분석 경로에서 인덱서를 찾으려면 Spark와 인덱서의 버전이 일치해야 한다. 기존 GPU 이미지는 이전 문서 토큰 설정으로 재사용할 수 있다. 새 문서 토큰 이름을 GPU에도 사용하는 경우 AI 이미지를 별도로 빌드한다. 기존 데이터 UID/GID를 빌드에 명시하고 유지보수 시점에 같은 Compose 프로젝트를 업데이트한다. Driver의 기동 Job은 즉시 실행되므로 문서 계획을 먼저 볼 때는 운영 JSON에 `enable_document_embedding=false`를 설정한다. [빌드 인자](#이미지-빌드-정보) · [AMD64 빌드 명령 예시](RELEASE_0.0.2.md#이미지-빌드)
+
+```bash
+data_compose=(docker compose --env-file "${NABI_RELEASE_DATA_ENV:?기존 배포 env 지정}"
+  -f "${NABI_RELEASE_COMPOSE:?배포 Compose 지정}")
+"${data_compose[@]}" config --quiet
+"${data_compose[@]}" pull collector spark-master spark-worker spark-driver topic-indexer backend frontend
+"${data_compose[@]}" stop collector spark-driver topic-indexer
+"${data_compose[@]}" up -d --no-deps collector spark-master spark-worker spark-driver topic-indexer backend frontend
+"${data_compose[@]}" ps
+```
+
+Dry-run의 두 변수는 `/run/nabi/operations.json`에 있는 `silver`, `workspace`의 컨테이너 내부 경로다. 예시는 `/nabi/data/silver`, `/nabi/data/topic-real`이다. 계획은 Spark local 모드에서 기존 대기열과 상태 파일을 읽으며 GPU 토큰 없이 실행할 수 있다. Driver의 쓰기 작업이 끝난 시점을 사용한다.
+
+```bash
+: "${NABI_SILVER_ROOT:?기존 silver 경로 지정}"
+: "${NABI_TOPIC_WORKSPACE:?기존 workspace 경로 지정}"
+"${data_compose[@]}" exec -T \
+  -e 'PYSPARK_SUBMIT_ARGS=--master local[1] --conf spark.ui.enabled=false pyspark-shell' spark-driver \
+  python -B /opt/nabi/infra/ops/entrypoint.py exec \
+  python -B -m jobs.embedding_pending --dataset real --dry-run \
+  --silver-root "$NABI_SILVER_ROOT" --state-root "$NABI_TOPIC_WORKSPACE/embeddings"
+```
+
+계획의 `would_embed`가 처리할 적격 건수다. 예전 소비자 상태 파일에서 복구할 항목은 `recoverable_blocked_state`에 포함된다. 이미 완료한 벡터는 `already_embedded`로 집계된다. 실행을 승인하면 운영 JSON의 `enable_document_embedding`을 켜고 Spark Driver가 갱신된 설정을 읽게 한다. 설정 파일을 원자적으로 교체한 경우에는 같은 Compose 프로젝트에서 `up -d --no-deps --force-recreate spark-driver`로 마운트를 갱신한다. 자동 실행을 기다리거나 아래 수동 Job을 실행한다. 수동과 자동은 같은 Lane 잠금을 사용한다. `75`와 `spark_active_application` 또는 잠금 대기가 발생하면 실행이 끝난 뒤 한 경로에서 재시도한다.
+
+```bash
+"${data_compose[@]}" exec -T spark-driver python -B /opt/nabi/infra/ops/entrypoint.py \
+  exec python -B -m jobs.operations_runner --config /run/nabi/operations.json process --job embedding
+"${data_compose[@]}" exec -T spark-driver python -B /opt/nabi/infra/ops/entrypoint.py \
+  exec python -B -m jobs.operations_runner --config /run/nabi/operations.json process
+# 운영 설정에서 검색을 사용하고 Search Export가 생성됐을 때 실행한다.
+"${data_compose[@]}" exec -T topic-indexer python -B /opt/nabi/infra/ops/entrypoint.py \
+  exec python -B -m jobs.operations_runner --config /run/nabi/operations.json index
+```
+
+인덱스 완료 후 다음 Driver 주기가 S01에 검색 참조를 연결한다. `/status`에서 신규·재사용·재시도·실패와 마지막 성공을, `/pipeline/documents` 및 `/topics`에서 `dataset=real`과 정확한 게시 세대를 확인한다. 기존 Vue 호스트의 승인 주소를 `NABI_WEB_ORIGIN`에 지정해 응답을 대조할 수 있다.
+
+```bash
+curl -fsS "$NABI_WEB_ORIGIN/api/v1/operations/status"
+curl -fsS "$NABI_WEB_ORIGIN/api/v1/topics/documents?limit=1"
+curl -fsS "$NABI_WEB_ORIGIN/api/v1/topics?limit=1"
+```
+
+새 벡터가 필요 없으면 `already_embedded`가 확인된 상태도 정상이다. 동일 입력에서 `verified_completion`이 발생하고 관련 처리 건수가 유지되는지 확인한다. 집계에 변화가 있으면 정확한 리비전·모델과 상태 증표를 대조한다. v1 Catalog의 실제 확정 Topic 수는 유사도와 독립 기원 충족 여부에 따른다. 재시도 또는 실패가 남으면 GPU 준비와 Job 오류를 확인한다.
+
+롤백은 같은 프로젝트에서 새 작성자 Job을 정지한 뒤 보관한 Compose·이미지·운영 JSON과 기존 Topic 유지 프로필을 복원한다. 새 프로필도 보관하고, 원래 프로필의 권리 파일과 마운트가 유효한지 확인한 다음 서비스들을 재기동한다. 이전 Backend는 원래 프로필이 가리키던 G01·S01을 읽는다. 새 파생물, 공유 임베딩, 기존 Bronze·Silver·체크포인트와 실행 원장은 함께 보존한다. 이전 Driver에서 새 `pending` 행을 지원하는지는 이전 릴리스에 따라 확인하며, 지원하지 않는 Driver로 복귀한 경우 수정된 Driver에서 새 행의 처리를 재개한다.
+
 ## 빌드와 배포 수용
 
 1. 사용자가 승인된 전체 Git 커밋에서 이미지 표의 타깃을 각각 빌드한다. Mac ARM64에서 Buildx의 `--platform linux/amd64`를 지정하고, `docker image inspect --format '{{.Os}}/{{.Architecture}}' "$IMAGE_REF"`가 `linux/amd64`를 반환하는지 확인한다.
@@ -103,3 +161,28 @@ flowchart LR
 ```
 
 로컬 정적 검사는 `bash infra/ops/check_compose.sh`와 `python -B -m pytest -q tests/test_ops_container_entrypoint.py`로 실행한다. 사용자 운영 환경의 볼륨·이미지·GPU 없이 Compose 해석과 래퍼 기능만 검증한다.
+
+### R01b 기사 기반 Topic 확인
+
+R01b만 배포할 경우 Spark, Backend, Web 세 이미지를 빌드하고 기존 Collector·Search·GPU 이미지를 재사용한다. 비공개 분석의 소스 범위 변경도 배포할 경우 위 대기열 복구 절차의 이미지 조합을 사용한다. 데이터 작성 UID/GID, `/nabi/data` 마운트와 활성 실제 프로필은 현재 운영 구성을 사용한다. [이미지별 역할과 마운트](#이미지-빌드-정보) · [실제 문서 전환](#실제-문서-임베딩-대기열-복구)
+
+개발자가 이미지 교체를 완료한 뒤 기존 Compose 프로젝트에서 단발 배치를 실행한다. 현재 Spark 앱이 끝난 시점에 실행하면 기존 처리와 Spark 리소스 경합을 피할 수 있다.
+
+```bash
+data_compose=(docker compose --env-file "${NABI_RELEASE_DATA_ENV:?set the deployment env file}"
+  -f "${NABI_RELEASE_COMPOSE:?set the data Compose file}")
+"${data_compose[@]}" exec -T spark-driver python -B -m jobs.batch.topic_singletons \
+  --profile /nabi/data/topic-profile.json
+```
+
+배치 결과의 `topics`, `members`, `topic_input_generation`을 기록한다. 기존 Bronze, Silver, 임베딩과 Input은 그대로 사용한다. R01b가 생성하는 산출물은 별도 `revision/v2` 아래의 Catalog·Gold 집계·기사 조회 투영이다. 새 Input이 게시되면 같은 배치를 실행해 v2 결과를 갱신한다.
+
+이미 승인된 Web 설정에서 `NABI_WEB_TOPIC_CATALOG_VERSION=2`를 선택하면 `/topics`에서 v2 목록과 상세를 볼 수 있다. 기존 Web 주소를 사용해 Dataset과 게시 세대 및 건수를 확인한다.
+
+```bash
+curl -fsS "${NABI_WEB_ORIGIN:?set the existing Web origin}/api/v2/topics?limit=20" |
+  jq '{dataset, topic_input_generation, topic_catalog_generation,
+       topic_gold_generation, serving_publication, topics: .data.total}'
+```
+
+상세의 대표 기사 ID·리비전·제목·허용 링크를 같은 Input의 Silver 리비전과 대조한다. 기존 R01a 화면은 `/pipeline/documents`, 이전 확정 Topic은 `/topics/confirmed`에서 확인한다. 화면 전환을 되돌리려면 Web 설정을 `NABI_WEB_TOPIC_CATALOG_VERSION=1`로 선택한다. R01a 릴리스로 이미지까지 되돌릴 때는 보관한 Spark·Backend·Web 참조를 같은 프로젝트와 볼륨에 적용한다. v2 파일은 이후 비교 검증을 위해 보존한다. [R01b 게시와 HTTP 계약](../../contracts/topics/catalog_v2.md)

@@ -4,6 +4,8 @@
 
 불나방은 뉴스에서 사회적 이슈와 산업 동향을 발견하고, 의미적 관계와 관측량의 변화, 관련 산업 및 공식 공급·사용 거래를 탐색하는 개인 연구·학습 서비스입니다.
 
+운영자가 이용 조건을 확인한 소스를 선정하고 비공개로 뉴스의 제목·링크와 분석 결과를 탐색합니다. 일반 실제 분석은 설정된 소스 범위에서 최신 리비전, 임베딩 모델과 산출물을 검증합니다. 기존 실제 Silver 대기열과 완료 벡터를 재사용할 수 있습니다. [실제 대기열 점검과 복구](infra/ops/README.md#실제-문서-임베딩-대기열-복구)
+
 **현재 v0.0.2**의 일반 실제 모드는 `/topics`에서 확정 Topic과 후보를 따로 보여 줍니다. `/status`는 Topic과 Event 게시 상태를 각각 표시합니다. 아래 Event 데모와 화면은 기존 분석 흐름의 재현 예제입니다. [실제 모드와 배포](infra/ops/RELEASE_0.0.2.md) · [운영 기록](docs/DEVELOPMENT_STATUS.md)
 
 **v0.0.3 설계**는 단일 기사도 적격 Topic으로 탐색할 수 있게 하고, 다중 소속·관련 Topic·단기 및 장기 트렌드를 실제 입력부터 화면까지 기능별로 연결합니다. 랭킹은 중요도, 근거는 신뢰도, 의미적 유사도는 관련성을 각각 설명합니다. 개발자는 Pipeline Explorer와 Similarity Lab에서 결과를 재현하고 평가합니다. [조사와 변경 영향](docs/NABI_0.0.3_REVISION.md) · [개발 계획](docs/NABI_0.0.3_PLAN.md)
@@ -173,7 +175,7 @@ flowchart TD
     Stream --> Silver["Silver Parquet · 문서 ID와 리비전"]
     Stream --> PendingAI["임베딩 대기"]
     PendingAI --> AI["BGE-M3 추론 · 합성 검증은 Mock 또는 Fixture"]
-    Rights["Rights v1"] --> AI
+    Scope["운영자가 선택한 분석 소스"] --> AI
     AI --> Vectors["완료 임베딩"]
 
     subgraph Topic["Topic 분석 · 합성 검증"]
@@ -204,7 +206,7 @@ flowchart TD
     end
 
     Silver --> Input
-    Rights --> Input
+    Scope --> Input
     Vectors --> Input
     Silver --> Gold
     Runs -->|수집·처리 Coverage| Gold
@@ -235,14 +237,14 @@ flowchart TD
     Catalog -->|Centroid와 소속| SearchSnapshot
     Input -->|최신 리비전 벡터| SearchSnapshot
     Silver -->|정확한 리비전| SearchSnapshot
-    Rights -->|검색 이용 권리| SearchSnapshot
+    Scope -->|고정 소스 범위| SearchSnapshot
     TopicIndex -->|동일 G01과 원본 증거| S01
     DocumentIndex -->|동일 G01과 원본 증거| S01
     IndustryGold -->|동일 G01 선택 기능| S01
     Gold -->|필수 코어| S01
     Input -->|고정 문서와 리비전| S01
     Catalog -->|고정 소속과 Event 링크| S01
-    Rights -->|현재 적격성| S01
+    Scope -->|소스와 정확한 문서 참조| S01
 
     subgraph Existing["기존 Event MVP"]
         Event["Event 탐지·카탈로그"]
@@ -277,10 +279,10 @@ Complete-link는 미할당 Pending을 대상으로 신규 Topic을 찾습니다.
 |---|---|---|
 | Collector · Bronze | 출처 레코드 → 수집 ID와 계보를 담은 Bronze JSONL 및 실행 기록 | 수집 사실을 남겨 Spark 정제와 이후 재처리에서 같은 원천을 추적합니다. |
 | Spark Structured Streaming · Silver | Bronze와 체크포인트 → 정제된 문서·리비전, 계보, 임베딩 대기 | 파일 증분 처리와 재시작을 지원합니다. 출처·문서 키로 재수집과 내용 변경을 구분합니다. |
-| BGE-M3 · Topic Input | 권리를 확인한 제목 → 1,024차원 단위 벡터 → 적격 최신 문서·리비전과 벡터의 고정 세대 | 기존 다국어 모델 공간을 일관되게 사용합니다. 합성 Topic 검증은 동일 공간의 Mock 또는 Fixture 벡터를 사용합니다. |
+| BGE-M3 · Topic Input | 선택 소스의 최신 제목 → 1,024차원 단위 벡터 → 적격 최신 문서·리비전과 벡터의 고정 세대 | 기존 다국어 모델 공간을 일관되게 사용합니다. 합성 Topic 검증은 동일 공간의 Mock 또는 Fixture 벡터를 사용합니다. |
 | Anchor · Centroid · 코사인 유사도 | 문서 벡터와 고정 Catalog의 Anchor·Centroid → 하나 이상의 적격 Topic 소속 또는 Pending | 기준 문서와 소속 전체의 평균 방향을 함께 비교해 새 문서의 의미를 확인합니다. 두 기준을 모두 적용합니다. |
 | Complete-link | Pending의 적격 벡터와 근거 → 신규 Topic 후보와 Batch Catalog 게시 | 후보 그룹의 모든 구성원과 응집 조건을 확인해 약한 연결 하나로 그룹이 커지는 현상을 줄입니다. |
-| Spark Batch · trend-v1 | 고정 Silver·Topic Input·Catalog, 수집·처리 Coverage와 당시 권리 → Topic Gold 7개 테이블 | Spark는 조인과 시간창 집계를 실행합니다. 기존 Event 점수와 구성 요소를 공유해 Topic의 언급량과 변화를 비교합니다. |
+| Spark Batch · trend-v1 | 고정 Silver·Topic Input·Catalog, 수집·처리 Coverage와 소스 범위 → Topic Gold 7개 테이블 | Spark는 조인과 시간창 집계를 실행합니다. 기존 Event 점수와 구성 요소를 공유해 Topic의 언급량과 변화를 비교합니다. |
 | Centroid 후보 · 문서 근거 | 정확한 G01 세대, 고정 Catalog 전체 소속, 동일 공간의 산업 프로파일과 적격 최신 리비전 → 산업별 관련성 순위와 근거 문서 최대 1건 | Centroid로 후보를 줄인 뒤 문서로 근거를 확인합니다. 후보 점수와 문서 점수는 각각 저장합니다. |
 | 방향·가중 그래프 · 1~2홉 | 확인된 매핑 상품과 한국은행 전국 2020년 생산자가격 33×33 중간거래 행렬 → 공급→사용 노드·간선·경로 | 검증된 탐색을 재사용하며 백만원 단위 거래액의 부호와 원본 셀을 보존합니다. 의미 매핑에서 선택한 상품을 기준으로 거래 경로를 찾습니다. |
 | FAISS IndexFlatIP · Topic | 고정 Catalog의 적격 Centroid, 질의 벡터 → 관련 Topic ID와 상위 K 점수 | 전체 Topic의 대표 방향을 비교합니다. 1,024차원 단위 벡터의 내적을 정확 검색의 기준으로 사용합니다. |
@@ -290,7 +292,7 @@ Complete-link는 미할당 Pending을 대상으로 신규 Topic을 찾습니다.
 
 **구현과 검증 범위.** Topic Input·Catalog, G01 Topic Gold, I01 Topic Industry Gold, F01 Topic 검색과 S01 Topic Serving까지 합성 종단간 검증을 완료했습니다. I01은 실측 한국은행 거래표와 합성 Topic·산업 프로파일을 사용합니다. A01 합성 Topic HTTP 조회·검색은 Mac과 Linux ARM64 루프백을 통과했습니다. 직전 후보 `29038c4`의 수용은 임베딩 응답 경계의 오류 계약 위반으로 보류했습니다. 갱신 후보 `4cbb2c7`은 수정 후 A01 합성 수용 기준을 충족했습니다. A02는 기존 Event 기본 홈과 병행하는 합성 Topic 목록·상세·검색 화면으로 통합됐습니다. 실제 산업 매핑·검색 품질과 AMD64 운영 수용은 별도입니다. [A01 최종 판정](docs/DEVELOPMENT_STATUS.md#a01-최종-수용-판정) · [A02 최종 판정](docs/DEVELOPMENT_STATUS.md#a02-최종-독립-수용-판정)
 
-**세대 의존성.** I01은 Catalog·Topic Input·Silver 스냅샷·Coverage·권리가 고정된 G01과 버전·해시가 일치하는 산업 입력을 사용합니다. PIT 재현과 나중에 확보한 입력을 쓰는 Backfill은 게시 경로가 분리되며, 조회 시 현재 권리를 확인합니다. F01은 같은 G01의 최신 리비전과 Catalog Centroid를 고정하고 검색 이용 권리를 확인합니다. 고정 입력과 Parquet·JSONL의 완전성을 검증한 스냅샷으로 재구축할 수 있고, 정확한 보관 조회와 활성 fallback을 별도로 제공합니다. [F01 검색 계약](contracts/search/topic_faiss_v1.md) · [F01 재현과 성능](docs/TOPIC_SEARCH.md#성능-측정) · [S01 계약](contracts/serving/topic_v1.md) · [S01 재현과 성능](docs/TOPIC_SERVING.md#실측)
+**세대 의존성.** I01은 Catalog·Topic Input·Silver 스냅샷·Coverage와 소스 범위가 고정된 G01과 버전·해시가 일치하는 산업 입력을 사용합니다. PIT와 Backfill은 게시 경로가 분리됩니다. F01은 같은 G01의 최신 적격 리비전과 Catalog Centroid를 고정합니다. 고정 입력과 Parquet·JSONL의 완전성을 검증한 스냅샷으로 재구축하며, 정확한 보관 조회와 활성 fallback을 별도로 제공합니다. 이전 정책 기반 게시물은 기존 권리 판정을 적용해 읽습니다. [F01 검색 계약](contracts/search/topic_faiss_v1.md) · [F01 재현과 성능](docs/TOPIC_SEARCH.md#성능-측정) · [S01 계약](contracts/serving/topic_v1.md) · [S01 재현과 성능](docs/TOPIC_SERVING.md#실측)
 
 **S01 복구.** 정상 게시물은 재사용하고, 손상된 사본은 보존한 채 같은 논리 세대를 새 물리 게시물로 복구합니다. 기존 v1 정확 참조는 원래 사본을 가리킵니다. 새 Reader는 v1·v2를 읽으며 v2 Writer에 앞서 전환합니다. [복구 결정](docs/adr/0009-serving-physical-publications.md) · [저장 계약](contracts/serving/topic_v1.md#물리-게시물-및-포인터-v2)
 
@@ -333,15 +335,15 @@ Complete-link는 미할당 Pending을 대상으로 신규 Topic을 찾습니다.
 
 | 출처 | 확보 및 사용 상태 | 이용 조건과 한계 |
 |---|---|---|
-| 문화체육관광부 정책브리핑 정책뉴스 | REST API로 수집한 승인 표본 11건과 과거 조회의 고유 메타데이터 125건을 보관합니다. 조회 범위와 응답 건수를 확인하는 동안 추가 호출을 중단한 상태입니다. | 확인한 공공누리 제1유형 메타데이터 범위와 출처 표기를 적용합니다. 원문 저장·재배포 확대와 실제 임베딩·분류·검색은 이용 범위 확인이 필요합니다. `ApproveDate`의 의미와 시간대, 수집 완전성에 대한 확인이 필요합니다. 현재 실제 임베딩은 이용 범위 확인 대기(`blocked_source_rights`), 과거 분석은 기준선 부족(`insufficient_baseline`)으로 표시합니다. |
+| 문화체육관광부 정책브리핑 정책뉴스 | 초기 승인 표본 11건과 과거 조회의 고유 메타데이터 125건을 보관합니다. 조회 범위와 응답 건수를 확인하는 동안 추가 호출을 중단한 상태입니다. | 확인한 메타데이터 범위와 출처 표기를 적용합니다. 운영자가 선택한 정책뉴스의 최신 적격 리비전을 실제 임베딩에 사용합니다. `ApproveDate` 의미, 시간대, 수집 완전성은 확인이 필요합니다. 과거 비교 기준선이 부족한 경우는 `insufficient_baseline`으로 표시합니다. |
 | 한국은행 산업연관표 (KOSIS) | 전국 2020년 실측 생산자가격 통합대분류 XLSX의 33×33 거래 블록을 사용합니다. | 출처와 기준연도, 거래 수치·의미를 보존합니다. 2020년 구조로 현재의 인과 효과를 추정하는 기능은 범위 밖입니다. |
 | 후속 연도 | 한국은행 2021~2024년 연장표의 공식 공표를 확인했습니다. | 연도별 원본 구조·분류·단위를 별도 검증한 뒤 채택을 검토합니다. 실제 데이터 전환 준비의 뉴스 원천은 정책뉴스로 한정합니다. |
 
 계정의 일일 호출 제한은 1,000회입니다. 과거 조사는 프로젝트 승인 34회 중 20회 사용·14회 잔여 상태입니다. 실제 화면 활성화는 D02 품질 평가 이후 별도 승인합니다. [D01 전환 준비](docs/D01_SOURCE_READINESS.md) · [출처 등록부](docs/SOURCE_REGISTRY.md) · [제공기관 문의 최종본](docs/POLICY_NEWS_INQUIRY.md)
 
-승인된 실제 Topic을 확인하는 개발 경로와 AMD64 이미지 기반 Cron 구성은 별도로 제공됩니다. Collector, Spark 처리, FAISS를 각 런타임에서 자동 실행하며 기존 Event 홈과 Mock 경로를 유지합니다. CUDA와 외부 수집은 권리와 환경을 확인한 뒤 선택합니다. [실제 파이프라인과 운영 검증](docs/REAL_PIPELINE_OPERATIONS.md) · [이미지 및 Compose 인계](infra/ops/README.md)
+AMD64 이미지 기반 Cron은 Collector, Spark 처리, FAISS를 각 런타임에서 자동 실행합니다. 일반 비공개 분석은 `scoring.sources`로 소스를 선택합니다. CUDA 서비스 인증과 외부 수집의 설정·인증·예산은 각 경계에서 확인합니다. [실제 파이프라인과 운영 검증](docs/REAL_PIPELINE_OPERATIONS.md) · [이미지 및 Compose 인계](infra/ops/README.md)
 
-0.0.2 작업 브랜치는 실제 프로필의 `/topics/candidates`에서 유사 기사 그룹을 제공합니다. 현재 표시와 저장 권리가 유효한 제목과 링크를 보여 줍니다. Confirmed Topic은 계속 독립 출처가 필요합니다. 데이터 실행 이미지는 `1000:1000` 기본 빌드 계정을 사용합니다. [Candidate 저장 계약](contracts/topics/candidates_v1.md) · [0.0.2 빌드와 롤백](infra/ops/RELEASE_0.0.2.md)
+0.0.2에서 도입한 `/topics/candidates`는 실제 프로필의 유사 기사 그룹과 제목·링크를 제공합니다. 이전 정책 기반 프로필은 그 게시의 표시 범위에 따릅니다. 기존 v1 Confirmed Topic은 독립 기원 증거가 필요합니다. 데이터 실행 이미지는 `1000:1000` 기본 빌드 계정을 사용합니다. [Candidate 저장 계약](contracts/topics/candidates_v1.md) · [0.0.2 빌드와 롤백](infra/ops/RELEASE_0.0.2.md)
 
 일반 실제 모드의 기본 화면은 `/topics`입니다. 확정 Topic과 후보를 함께 확인하고, `/status`에서 각 Serving 게시 상태와 운영 Job 기록을 볼 수 있습니다. 기존 Event 대시보드는 `/event-dashboard`에서 접근합니다. [운영 상태 계약](contracts/api/operations_status_v1.md)
 

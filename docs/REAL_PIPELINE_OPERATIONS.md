@@ -17,9 +17,9 @@ flowchart LR
 flowchart LR
   Source["정책뉴스 · 승인된 순방향 조회만"] --> Bronze["Bronze JSONL · 기존 불변 파일"]
   Bronze --> Silver["Spark AvailableNow · Silver Parquet · 체크포인트"]
-  Silver --> Pending["Embedding Pending · 최신 승인 리비전"]
-  Pending -->|"전송 직전 권리와 모델 검사"| AI["A5000 BGE-M3 CUDA"]
-  AI -->|"반환 벡터 확인 · 저장 권리 재확인"| Input["Topic Input"]
+  Silver --> Pending["Embedding Pending · 선택한 소스와 최신 리비전"]
+  Pending -->|"문서 인증과 모델 검사"| AI["A5000 BGE-M3 CUDA"]
+  AI -->|"반환 키·모델·벡터 검증과 저장"| Input["Topic Input"]
   Input --> Catalog["Topic Catalog · 기존 독립 기원"]
   Catalog --> Gold["G01 · trend-v1"]
   Gold --> Industry["I01 · 공식 거래표와 33개 승인 프로파일"]
@@ -36,22 +36,27 @@ flowchart LR
 
 ## 권리와 GPU 요청
 
-CUDA는 승인된 BGE-M3 revision, `title-v1`, Dense 1,024차원 및 L2 계약을 유지한다. 문서·산업 프로파일·사용자 질의는 경로별 별도 자격 증명으로 요청하며 기본값은 비활성이다. 정책뉴스 제목과 프로파일은 현재 전송 권리 및 저장 권리를 검사한다. F01은 별도 검색 권리를 사용하고 실제 표시의 제목·링크·근거는 최종 반환 직전에 해당 리비전의 현재 권리로 판단한다. 질의는 설정이 승인된 Backend에서만 승인된 GPU 연결로 전송한다. 질의 문자열과 반환 벡터는 이 경로의 저장소에 기록하지 않는다. [임베딩 전송 계약](../contracts/ai/embedding_v1.md) · [권리 저장소](../contracts/input/source_rights_v1.md)
+CUDA는 고정 BGE-M3 revision, `title-v1`, Dense 1,024차원 및 L2 계약을 사용한다. 문서·산업 프로파일·사용자 질의는 용도별 자격 증명으로 요청한다. 운영자가 수집과 분석에 사용할 소스를 선정한다. 일반 실행은 선택한 소스, 리비전, 응답의 모델과 벡터를 검증한다. F01과 S01은 고정한 입력 범위와 정확한 게시 세대를 사용한다. 질의 문자열과 반환 벡터는 이 경로의 저장소에 기록하지 않는다. [임베딩 전송 계약](../contracts/ai/embedding_v1.md) · [기존 권리 저장소의 읽기 호환](../contracts/input/source_rights_v1.md)
 
 ```mermaid
 sequenceDiagram
   participant Job as Pending 또는 산업 프로파일 Job
-  participant Rights as 현재 Rights v1
   participant AI as 승인된 CUDA API
   participant Store as 격리된 Actual 산출물
-  Job->>Rights: 정확한 입력 리비전과 전송·저장 목적 확인
   Job->>AI: 용도별 자격 증명과 고정 모델 공간
   AI-->>Job: 같은 키와 공간의 단위 벡터 또는 오류
-  Job->>Rights: 현재 저장 권리 재확인
   Job->>Store: 검증 완료 산출물 확정
 ```
 
-I01은 한국은행 2020년 기존 원본과 `bok_2020_v1`의 33개 코드·1,089개 거래 셀·부호·단위·공급 행에서 사용 열의 방향을 유지한다. 승인된 기존 자료에 확인된 공식 코드는 A, B, C01–C14, D–T다. 검토한 상품명·정의·포함 범위·대표 상품 및 필드별 원천 위치와 해시가 있어야 `topic_industry_embeddings`로 프로파일을 준비할 수 있다. 권리 리비전은 모델 호출 전에 공식 텍스트와 근거로 확정하고 생성 벡터 해시·요청·응답 해시는 별도 증거다. 해당 정의와 승인된 이용 범위를 아직 확보하지 못한 항목은 미확인 상태를 유지한다. 공식 거래표만 승인된 경우 산업 의미 매핑은 `unavailable`이다. [프로파일 준비와 2020 실측표](D01_REAL_PREVIEW.md#산업-의미-프로파일-33개) · [산업 데이터 계약](../contracts/industry/bok_2020_v1.md)
+I01은 한국은행 2020년 기존 원본과 `bok_2020_v1`의 33개 코드·1,089개 거래 셀·부호·단위·공급 행에서 사용 열의 방향을 유지한다. 승인된 기존 자료에 확인된 공식 코드는 A, B, C01–C14, D–T다. 검토한 상품명·정의·포함 범위·대표 상품 및 필드별 원천 위치와 해시가 있어야 `topic_industry_embeddings`로 프로파일을 준비할 수 있다. 프로파일 리비전은 공식 텍스트와 근거로 확정하고 생성 벡터 해시·요청·응답 해시는 별도 증거다. 해당 정의와 이용 범위를 아직 확보하지 못한 항목은 미확인 상태를 유지한다. 공식 거래표만 있는 경우 산업 의미 매핑은 `unavailable`이다. [프로파일 준비와 2020 실측표](D01_REAL_PREVIEW.md#산업-의미-프로파일-33개) · [산업 데이터 계약](../contracts/industry/bok_2020_v1.md)
+
+## 실제 문서 대기열과 완료 증표
+
+Silver는 정상 리비전을 `pending`으로 기록하고, Driver는 과거 실제 `blocked_source_rights` 행도 같은 대기열에서 읽는다. `legacy_queue_count`는 이전 표식 수다. `already_embedded`는 정확한 리비전과 모델을 검증하여 재사용한 벡터 수이며 `already_failed`는 종결한 실패 수다. 운영 페이지에서 각 수치와 Topic 할당 대기를 확인한다. [복구 및 운영 명령](../infra/ops/README.md#실제-문서-임베딩-대기열-복구)
+
+비공개 실제 분석은 `scoring.sources`의 등록 소스에 한정한다. 수집의 자격 증명, 허용 응답 형식, 예산과 원장을 유지한다. 기존 임베딩 저장소를 공유하고 새 Topic Input부터 S01까지의 파생물은 `workspace/source-scope-v1`에 게시한다.
+
+운영 실행 참조에는 실행 버전, 검증한 Silver, 소스 범위 및 모델과 도래한 재시도가 포함된다. 완료 증표는 결과 합계와 실제 상태 파일의 지문을 확인한다. 이전 증표나 파일 유실을 발견하면 기존 완료는 재사용하면서 필요한 작업을 진행한다. Topic Input 실행 참조는 입력 벡터와 소스 범위에 연결하며 후속 게시에는 정확한 세대를 사용한다. v1 Catalog의 임계값과 독립 기원 조건에 따라 확정 Topic 수가 결정된다.
 
 ## 기동, 실행과 장애 복구
 
@@ -60,15 +65,15 @@ flowchart TD
   Start["Compose init → 데이터 마운트·볼륨 식별 확인"] --> Lanes["Collector · Spark Driver · FAISS Cron"]
   Lanes --> Tick["서비스 시작 시 즉시 실행 · UTC 30/10/10분"]
   Tick --> Lock["단일 작업 잠금 · 미완료 시도 대조"]
-  Lock --> Probe["Bronze·커밋·권리·입력·산출물 확인"]
+  Lock --> Probe["Bronze·커밋·소스 범위·입력·산출물 확인"]
   Probe -->|변경 없음| Skip["기존 정상 산출물 재사용"]
   Probe -->|적격 작업| Job["독립 CLI · 시간 제한"]
-  Job -->|성공| Verify["Manifest·현재 권리·정확 참조 검증"]
+  Job -->|성공| Verify["Manifest·소스 범위·정확 참조 검증"]
   Verify --> Commit["불변 산출물과 활성 참조 · 영속 실행 기록"]
   Job -->|일시 실패| Retry["제한 백오프 · 다음 Cron에서 재확인"]
   Job -->|중단| Reconcile["살아 있는 작업·체크포인트·기존 산출물 대조"]
   Reconcile --> Lock
-  Probe -->|권리·모델·서비스 부적격| Blocked["단계별 차단 및 상태 기록"]
+  Probe -->|입력·모델·서비스 부적격| Blocked["단계별 차단 및 상태 기록"]
 ```
 
 Collector는 독립 Lane을 사용한다. 분석 Lane은 Bronze와 커밋된 Spark 체크포인트를 가볍게 대조하고, 필요할 때만 Master·Worker 및 남아 있는 앱을 확인한 뒤 AvailableNow 또는 Batch를 시작한다. 일반 처리 과정은 Silver 확정, 승인된 Pending, Input/Catalog, G01 순이며 I01과 F01은 선택 기능이다. F01은 Driver가 검증한 Parquet와 교환 스냅샷을 CPU 인덱스 Lane에 넘긴다. 새 F01 실제 게시 ID는 같은 G01에서 다음 제공 확인에 반영한다. 먼저 준비된 코어는 선택 기능과 별도로 게시할 수 있다.
@@ -81,9 +86,9 @@ Collector는 독립 Lane을 사용한다. 분석 Lane은 Bronze와 커밋된 Spa
 | --- | --- |
 | Collector·순방향 예산 | 이미 존재하는 Bronze는 독립 처리한다. 불명확한 외부 호출은 자동 재발행하지 않는다. |
 | Spark의 Master·Worker·Driver | 동일 경로·query ID의 커밋 및 오프셋을 확인한다. 실행이 남아 있으면 대기하며, 중단된 AvailableNow는 기존 체크포인트에서 재개한다. |
-| GPU 및 벡터 쓰기 | 승인된 Pending을 유지한다. 명시된 일시 오류는 제한된 재시도와 backoff를 적용한다. 반송 벡터의 모델 또는 권리가 부적격이면 저장하지 않는다. |
+| GPU 및 벡터 쓰기 | 현재 Pending을 유지한다. 명시된 일시 오류는 제한된 재시도와 backoff를 적용한다. 반환 리비전과 모델 공간 및 벡터를 검증한 뒤 저장한다. |
 | G01·I01·F01·S01 | 기존 세대 원본을 보존한다. 유효한 참조만 원자적으로 게시한다. S01의 fallback은 동일 G01과 현재 적격성을 전제로 한다. 새 G01은 준비됐지만 동일 G01의 S01 공통 코어가 부적격하면 Topic 조회는 503이다. |
-| Backend·Vue·Cron | Backend가 승인된 프로필과 현재 권리를 각 요청에서 재검증한다. Vue는 409에서 정확 참조를 새로 고정한다. Restart Policy 후 Job은 남은 실행 기록을 대조한다. |
+| Backend·Vue·Cron | Backend가 선택한 프로필과 현재 게시 참조를 검증한다. 이전 정책 기반 게시물은 기존 권리 판정을 적용한다. Vue는 409에서 정확 참조를 새로 고정한다. Restart Policy 후 Job은 남은 실행 기록을 대조한다. |
 
 ## 검증과 배포 승인
 
@@ -93,7 +98,7 @@ Collector는 독립 Lane을 사용한다. 분석 Lane은 Bronze와 커밋된 Spa
 - 배포 릴리스는 동일 커밋의 `linux/amd64` 이미지를 사용자 레지스트리에 올려 인계한다. 운영 서버는 빌드 없이 승인된 기존 프로젝트 이름, 이미지·포트·볼륨 설정으로 기동한다. [서비스별 빌드 경로와 볼륨](../infra/ops/README.md#이미지-빌드-정보)
 - 이전 태그로 복귀할 경우 해당 Reader와 현재 저장 형식의 호환성 및 권리·활성 세대 상태를 먼저 확인한다. 현재 데이터·원장과 모델 캐시는 보존하고, 이전 검증 구성의 이미지 참조·서버 프로필로 복귀한다. [운영 수용과 롤백](../infra/ops/README.md#빌드와-배포-수용)
 
-최종 합성 재현은 기존 JVM·Spark와 CPU FAISS·Backend Python 패키지가 모두 보이는 로컬 환경에서 수행했다. 아래 두 변수는 아직 존재하지 않는 별도 출력 디렉터리의 절대 경로다. 첫 실행은 가짜 권리와 주입 벡터로 고정 Topic과 검색을 확인한다. 두 번째 실행은 첫 출력의 합성 Bronze와 완료 벡터를 복사해 자동 실행, GPU 미준비, 미변경 재실행, 손상된 F01 교환본의 복구를 확인한다.
+합성 재현에는 기존 JVM·Spark와 CPU FAISS·Backend Python 패키지가 있는 로컬 환경을 사용한다. 아래 두 변수에는 새 출력 디렉터리의 절대 경로를 지정한다. 첫 실행은 권리 파일 없이 합성 소스와 루프백 테스트 인코더를 사용해 벡터 생성·재사용, 고정 Topic과 검색을 확인한다. 두 번째 실행은 첫 출력의 합성 Bronze와 완료 벡터를 복사해 자동 실행, GPU 미준비, 미변경 재실행, 손상된 F01 교환본의 복구를 확인한다. 기존 한국은행 표를 시험에 연결하려면 첫 명령에 `--workbook`으로 로컬 경로를 전달한다.
 
 ```bash
 python -B -m tests.real_preview_scenario "$SYNTHETIC_PREVIEW"
@@ -103,6 +108,8 @@ python -B -m tests.operations_scenario "$SYNTHETIC_OPERATIONS" "$SYNTHETIC_PREVI
 [개발 장부의 실행 증거](DEVELOPMENT_STATUS.md#d01-실제-데이터-파이프라인과-cron-준비)
 
 ### 독립 검토 후 확정 경계
+
+이 절과 아래의 기존 권리 가드는 이전 정책 기반 릴리스의 검토 이력이다. 새 일반 경로는 [ADR 0016](adr/0016-source-scoped-private-analysis.md)의 소스 범위와 운영 수집 설정을 사용한다.
 
 정책뉴스 제목·산업 프로파일 설명의 소켓 쓰기 직전에 권리를 확인하고 정책 공유 잠금 안에서 전송을 시작한다. 응답 대기는 잠금 밖에서 진행하며 벡터 저장 권리를 별도로 확인한다. Collector는 원천 작성자 잠금 아래에서 Bronze와 완료 기록 각각의 이름 교체 직전에 저장 권리를 확인한다. 이미 확정한 전송과 원자 게시의 순서는 보존한다. 실제 Topic의 Catalog는 독립 기원 판단에 적용한 문서·리비전·필드에 고정되며 해당 권리가 철회되면 Catalog를 재평가한다. [이용 권한 계약](../contracts/input/source_rights_v1.md) · [Catalog 계약](../contracts/topics/catalog_v1.md)
 
