@@ -4,6 +4,7 @@ from collections import Counter
 
 from pyspark.sql import DataFrame, Window, functions as F
 
+from analysis.events import digest
 from analysis.industry import TradeTable
 from analysis.industry_mapping import path_rows
 from analysis.real_preview import topic_source
@@ -33,7 +34,11 @@ def verified_topics_and_members(catalog: dict, members: list[dict]) -> tuple[lis
             raise ValueError("Invalid Catalog membership or exact revision reference")
         keys.add(key)
         counts[topic_id] += 1
-        links.append((topic_id, member["dataset"], *ref, member["decisions"]["analyze"]["decision_id"]))
+        if "scope_generation" in member:
+            proof = digest([member["scope_generation"], member["dataset"], ref])
+        else:
+            proof = member["decisions"]["analyze"]["decision_id"]
+        links.append((topic_id, member["dataset"], *ref, proof))
     for topic_id, item in topics.items():
         if (item["eligible_count"] != counts[topic_id] or item["status"] not in ("active", "inactive")
                 or (item["status"] == "active") != (item["centroid"] is not None)

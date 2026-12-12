@@ -1,4 +1,4 @@
-"""Dataset and embedding-space boundaries shared by the Topic preview."""
+"""Registered Topic sources and embedding-space boundaries."""
 
 from ai.contract import DIMENSION, MODEL_ID, MODEL_REVISION, PREPROCESSING, REAL_PREVIEW_SOURCE
 from analysis.events import EmbeddingSpace
@@ -16,4 +16,4 @@ def validate_topic_space(space: EmbeddingSpace) -> None:
     if space.dataset == "real" and space != EmbeddingSpace(
         "real", MODEL_ID, MODEL_REVISION, PREPROCESSING, "cuda", DIMENSION,
     ):
-        raise ValueError("Real Topic preview requires the pinned BGE-M3 CUDA space")
+        raise ValueError("Real Topic analysis requires the pinned BGE-M3 CUDA space")

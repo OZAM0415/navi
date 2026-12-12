@@ -50,8 +50,7 @@ def scenario(tmp_path):
                             parent_dir=upstream, output_profile=lambda root, _: root,
                             inputs=SimpleNamespace(silver=upstream, collections=upstream,
                                                    catalog=SimpleNamespace(root=upstream),
-                                                   source=SimpleNamespace(root=upstream,
-                                                                          rights=SimpleNamespace(path=upstream))))
+                                                   source=SimpleNamespace(root=upstream, legacy_policy_paths=(upstream,))))
     snapshot, index = tmp_path / "snapshot", tmp_path / "index"
     snapshot.mkdir(mode=0o700)
     for kind in ("parquet", "exchange"):

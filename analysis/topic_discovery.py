@@ -7,7 +7,8 @@ from urllib.parse import urlsplit
 
 from analysis.events import complete_link_groups, cosine, digest, unit
 from analysis.real_preview import topic_source
-from analysis.source_rights import RightsSnapshot, nonempty
+from analysis.source_rights import nonempty
+from analysis.source_scope import Eligibility, permits
 from analysis.topics import TopicDocument, TopicPolicy
 
 
@@ -19,7 +20,7 @@ class Evidence:
 
 
 def evidence_for(
-    rows: list[dict], documents: dict[str, TopicDocument], rights: RightsSnapshot, at: datetime,
+    rows: list[dict], documents: dict[str, TopicDocument], rights: Eligibility, at: datetime,
     *, dataset: str = "mock",
 ) -> dict[str, Evidence]:
     result = {}
@@ -35,9 +36,10 @@ def evidence_for(
         permitted = {}
         for field, purpose in (("origin_ref", "analyze"), ("canonical_url", "analyze"), ("title", "display_evidence")):
             value = row.get(field)
-            if nonempty(value) and rights.decide(
+            if nonempty(value) and permits(
+                rights,
                 dataset, document.source, document.doc_id, document.revision_id, purpose, (field,), at=at,
-            ).status == "allowed":
+            ):
                 permitted[field] = value
         result[document.doc_id] = Evidence(**permitted)
     return result

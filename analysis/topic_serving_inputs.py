@@ -1,7 +1,7 @@
 """Serving's read-only checks of G01 and the independent I01 and F01 publications."""
 import fcntl
 import json
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -9,17 +9,22 @@ from pathlib import Path
 from typing import TYPE_CHECKING, NamedTuple
 
 from analysis.events import digest
-from analysis.source_rights import RightsSnapshot, unique_fields
+from analysis.source_rights import unique_fields
+from analysis.source_scope import Eligibility, captured_eligibility, permits
 from analysis import topic_search_artifacts as search
 from analysis.topic_industry_rights import require_profile_rights
 from analysis.topic_serving_store import INVALID, REVISION_KEY, binding, hash_id, local, read_object
 from jobs.batch import topic_gold_publication as gold
 from jobs.batch import topic_industry_publication as industry
-from jobs.batch.topic_gold_inputs import Inputs, generation_identity, instant, member_ref, serving_rights
+from jobs.batch.topic_gold_inputs import (
+    Inputs, generation_identity, instant, member_ref, serving_rights, validate_silver_dataset,
+)
+from jobs.batch.topic_input import TopicInputs
 from jobs.batch.topic_search_inputs import (
     LINK_FIELDS, TABLES as SEARCH_TABLES, Scope, logical_key, parquet_proof_location, parquet_verification,
     read_snapshot, search_allowed,
 )
+from jobs.silver_snapshot import batch_directories, select_silver, verified_silver_content
 
 if TYPE_CHECKING:
     from analysis.topic_search import TopicIndexes
@@ -74,9 +79,38 @@ def document_key(row: dict) -> tuple[str, ...]:
     return tuple(row[key] for key in REVISION_KEY)
 
 
-def display_allowed(rights: RightsSnapshot, row: dict, field: str, now: datetime) -> bool:
-    return all(rights.decide(*document_key(row), purpose, (field,), at=now).status == "allowed"
+def display_allowed(rights: Eligibility, row: dict, field: str, now: datetime) -> bool:
+    return all(permits(rights, *document_key(row), purpose, (field,), at=now)
                for purpose in ("persist_metadata", "display_evidence"))
+
+
+@contextmanager
+def current_topic_input(source: TopicInputs, silver: Path, verification_root: Path) -> Iterator[
+    tuple[dict, list[dict], list[Path], Eligibility]
+]:
+    """Pin the current Silver and Topic Input with read-only shared locks."""
+    with (
+        local(silver / ".writer.lock").open("rb") as silver_lock,
+        local(source.root / ".writer.lock").open("rb") as input_lock,
+    ):
+        for lock in (silver_lock, input_lock):
+            fcntl.flock(lock.fileno(), fcntl.LOCK_SH | fcntl.LOCK_NB)
+        with source.policy_lock(read_only=True, blocking=False):
+            dataset = source.space.dataset
+            validate_silver_dataset(silver, dataset)
+            manifest, members = source._read(source._pointer().get("current"))
+            identity = manifest["identity"]
+            cutoff = identity["silver_as_of"]
+            if instant(cutoff) > datetime.now(UTC):
+                raise ValueError("Topic Input uses a future Silver cutoff")
+            batches, reference = select_silver(silver, cutoff)
+            if reference != identity["silver_snapshot"] or batches != batch_directories(silver):
+                raise ValueError("Topic Input does not cover the current Silver head")
+            if dataset == "real":
+                verified_silver_content(silver, batches, verification_root)
+            if source.rights is None:
+                source._check_rights(identity["rights_generation"], members)
+            yield manifest, members, batches, source.eligibility()
 
 
 @dataclass(frozen=True)
@@ -208,7 +242,7 @@ class Authority:
                 )):
             raise ValueError("I01 capture, asset references or settings mismatch")
         if parent["dataset"] == "real":
-            require_profile_rights(capture["industry_inputs"], self.inputs.source.rights.load(),
+            require_profile_rights(capture["industry_inputs"], self.inputs.source.eligibility(),
                                    capture["available_at"], datetime.now(UTC))
         verified = industry.read_generation(location.profile, candidate)
         return {
@@ -363,10 +397,10 @@ def verify_index_vectors(folder: Path, snapshot: Path, exchange: dict, proof: di
     verify_physical_mapping(folder, expected)
 
 
-def validate_search_rights(folder: Path, parent: dict, rights: RightsSnapshot, members: list[dict]) -> None:
+def validate_search_rights(folder: Path, parent: dict, rights: Eligibility, members: list[dict]) -> None:
     """Check every indexed revision, including all contributors of every indexed Topic."""
     pinned = {document_key(row): row for row in members}
-    historical = RightsSnapshot.parse(parent["input_capture"]["rights"])
+    historical = captured_eligibility(parent["input_capture"])
     at, now = instant(parent["input_as_of"]), datetime.now(UTC)
     indexed = set()
     with local(folder / "documents.jsonl").open("rb") as stream:

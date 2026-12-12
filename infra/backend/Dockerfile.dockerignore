@@ -12,7 +12,9 @@
 !infra/container_identity.py
 !infra/backend/requirements.txt
 !analysis/source_rights.py
+!analysis/source_scope.py
 !analysis/real_preview.py
+!analysis/topic_singletons.py
 !analysis/topic_industry_rights.py
 !analysis/topic_catalog.py
 !analysis/topic_candidates.py

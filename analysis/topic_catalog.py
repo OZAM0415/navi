@@ -13,7 +13,7 @@ from analysis.event_catalog import atomic_json
 from analysis.events import EmbeddingSpace, digest
 from analysis.real_preview import validate_topic_space
 from analysis.search_contract import HASH, fsync_directory, read_topic_pointer
-from analysis.source_rights import RightsSnapshot
+from analysis.source_scope import Eligibility, permits
 from analysis.topic_inputs import TopicInput
 from analysis.topics import ALGORITHM, TopicPolicy, supports
 
@@ -21,9 +21,9 @@ from analysis.topics import ALGORITHM, TopicPolicy, supports
 ORIGIN_FIELDS = ("origin_ref", "canonical_url")
 
 
-def origin_access(rights: RightsSnapshot, document: dict, fields: tuple[str, ...], at: datetime) -> bool:
-    return rights.decide("real", document["source"], document["doc_id"], document["revision_id"],
-                         "analyze", fields, at=at).status == "allowed"
+def origin_access(rights: Eligibility, document: dict, fields: tuple[str, ...], at: datetime) -> bool:
+    return permits(rights, "real", document["source"], document["doc_id"], document["revision_id"],
+                   "analyze", fields, at=at)
 
 
 def valid_discovery_evidence(
@@ -76,7 +76,7 @@ class TopicCatalog:
             raise ValueError("Topic catalog generation is invalid")
         return data
 
-    def origins_current(self, data: dict, rights: RightsSnapshot, now: datetime) -> bool:
+    def origins_current(self, data: dict, rights: Eligibility, now: datetime) -> bool:
         if self.space.dataset != "real":
             return True
         members = defaultdict(list)
@@ -89,7 +89,7 @@ class TopicCatalog:
         return all(valid_discovery_evidence(topic, members[topic["topic_id"]], allowed, self.policy.min_independent)
                    for topic in data["topics"] if topic["status"] == "active")
 
-    def visible(self, data: dict, view: TopicInput, rights: RightsSnapshot) -> bool:
+    def visible(self, data: dict, view: TopicInput, rights: Eligibility) -> bool:
         if (data["rights_generation"] != view.rights_generation or rights.generation != view.rights_generation
                 or any(doc.space != self.space for doc in view.documents.values())):
             return False
@@ -105,12 +105,12 @@ class TopicCatalog:
                 ref = topic["representative"]
                 if not supports(ref, view.documents):
                     return False
-                if rights.decide(self.space.dataset, ref["source"], ref["doc_id"], ref["revision_id"], "display_evidence",
-                                 ("title",), at=now).status != "allowed":
+                if not permits(rights, self.space.dataset, ref["source"], ref["doc_id"], ref["revision_id"],
+                               "display_evidence", ("title",), at=now):
                     return False
         return True
 
-    def read_current(self, view: TopicInput, rights: RightsSnapshot) -> tuple[str | None, dict | None]:
+    def read_current(self, view: TopicInput, rights: Eligibility) -> tuple[str | None, dict | None]:
         pointers = self.pointers()
         for key in ("current", "previous"):
             if key == "previous" and pointers.get("previous_safe") is not True:

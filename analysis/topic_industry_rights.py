@@ -1,10 +1,11 @@
-"""Validate rights for the fixed inputs of an I01 real preview publication."""
+"""Validate fixed I01 profile evidence and read legacy policy-bound publications."""
 from datetime import datetime
 
 from ai.contract import REAL_PROFILE_SOURCE
 from analysis.events import digest, utc
 from analysis.search_contract import HASH
-from analysis.source_rights import RightsSnapshot, nonempty
+from analysis.source_rights import nonempty
+from analysis.source_scope import Eligibility, SourceScope
 
 APPROVED_BOK_SHA256 = "52ead6419ade844a6db720885bf8ef9e8212f73b3459f9cb6174879a1c2b3858"
 PROFILE_SOURCE = REAL_PROFILE_SOURCE
@@ -21,7 +22,7 @@ def valid_hash(value: object) -> bool:
     return isinstance(value, str) and HASH.fullmatch(value) is not None
 
 
-def require_profile_rights(assets: dict, rights: RightsSnapshot, available_at: str, now: datetime) -> None:
+def require_profile_evidence(assets: dict, available_at: str) -> dict:
     profiles = assets["profiles"]
     verified = profiles.get("verification")
     if (profiles["generation_method"] != REAL_METHOD
@@ -38,6 +39,18 @@ def require_profile_rights(assets: dict, rights: RightsSnapshot, available_at: s
                     "revision_id", "text_sha256", "vector_sha256", "request_sha256", "response_sha256",
                 ))):
             raise ValueError("Invalid captured real industry profile proof")
+    return verified
+
+
+def require_profile_rights(assets: dict, rights: Eligibility, available_at: str, now: datetime) -> None:
+    verified = require_profile_evidence(assets, available_at)
+    if isinstance(rights, SourceScope):
+        if rights.dataset != "real":
+            raise ValueError("Real industry profiles require the real dataset")
+        return
+    captured = datetime.fromisoformat(utc(available_at))
+    for code, proof in verified.items():
+        inference = datetime.fromisoformat(utc(proof["inferred_at"]))
         ref = ("real", PROFILE_SOURCE, code, proof["revision_id"])
         operations = (
             ("embed", ("description",), inference),

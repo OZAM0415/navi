@@ -9,12 +9,15 @@ const preview = process.argv.includes('--real-preview')
 const previewHost = '127.0.0.1'
 const previewPort = 18697
 const topicDataset = process.env.NABI_WEB_TOPIC_DATASET || 'mock'
+const topicCatalogVersion = process.env.NABI_WEB_TOPIC_CATALOG_VERSION || '1'
 if (!['mock', 'real'].includes(topicDataset)) throw new Error('NABI_WEB_TOPIC_DATASET must be mock or real')
+if (!['1', '2'].includes(topicCatalogVersion)) throw new Error('NABI_WEB_TOPIC_CATALOG_VERSION must be 1 or 2')
 const topicMarkers = preview ? ['<meta name="nabi-topic-preview" content="real" />']
   : topicDataset === 'real' ? ['<meta name="nabi-topic-dataset" content="real" />'] : []
 if (!preview && topicDataset === 'real' && process.env.NABI_WEB_ENABLE_REAL_QUERY === '1') {
   topicMarkers.push('<meta name="nabi-topic-query" content="enabled" />')
 }
+if (!preview && topicCatalogVersion === '2') topicMarkers.push('<meta name="nabi-topic-catalog" content="2" />')
 const backend = preview ? 'http://127.0.0.1:18696'
   : process.env.NABI_WEB_BACKEND_ORIGIN || 'http://127.0.0.1:18092'
 const proxy = createApiProxy(backend, { topicOnly: preview })

@@ -72,15 +72,18 @@ def run_batch(spark, store: TopicCandidateStore, expected_input: str,
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    for name in ("silver", "input-root", "rights", "space", "policy", "output"):
+    for name in ("silver", "input-root", "space", "policy", "output"):
         parser.add_argument(f"--{name}", type=Path, required=True)
+    parser.add_argument("--rights", type=Path, help=argparse.SUPPRESS)
+    parser.add_argument("--silver-verification-root", type=Path)
     parser.add_argument("--input-generation", required=True)
     parser.add_argument("--similarity-threshold", type=float, default=DEFAULT_THRESHOLD)
     args = parser.parse_args()
-    require_separate(args.output, args.silver, args.input_root, args.rights, args.space, args.policy)
+    require_separate(args.output, args.silver, args.input_root, args.rights, args.space, args.policy,
+                     args.silver_verification_root)
     threshold = checked_threshold(args.similarity_threshold)
-    source = TopicInputs(args.input_root, RightsStore(args.rights), load_space(args.space))
-    store = TopicCandidateStore(args.output, source, args.silver)
+    source = TopicInputs(args.input_root, RightsStore(args.rights) if args.rights else None, load_space(args.space))
+    store = TopicCandidateStore(args.output, source, args.silver, verification_root=args.silver_verification_root)
 
     from pyspark.sql import SparkSession
 

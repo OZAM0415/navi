@@ -2,6 +2,8 @@
 
 G01-D01~D06의 별도 합성 Gold 계약이다. [Event Gold v1](trends_v1.md), [Silver v1](../silver/bronze_to_silver_v1.md), [Topic Input v1](../input/topic_input_v1.md), [Topic Catalog v1](../topics/catalog_v1.md), [Coverage v1](../input/collection_coverage_v1.md), [Rights v1](../input/source_rights_v1.md)을 입력 또는 호환 기준으로 사용한다.
 
+새 비공개 실제 캡처는 `source_scope`에 데이터셋과 등록 소스를 고정한다. `rights_generation`은 이 범위의 지문을 참조한다. 이전 분석의 `rights` 캡처도 해당 지문과 함께 읽는다. 시간창·관측 기준선 및 집계 결과 형식은 기존 계약을 따른다. [소스 범위 결정](../../docs/adr/0016-source-scoped-private-analysis.md)
+
 ## 모집단과 시각
 
 - 문서 키는 `(dataset, source, doc_id)`, 리비전 키는 이에 `revision_id`를 더한다. 고정 Silver의 마지막 **수집 관측**에서 최신 리비전을 먼저 선택한다. 원천 버전 번호가 없으면 뒤늦게 수집된 옛 내용과 실제 원천 최신 버전을 구별할 수 없다. 기존 리비전 재관측도 Silver v1 규칙을 따른다. 권리가 없는 최신 리비전을 과거 리비전으로 대체하지 않는다.

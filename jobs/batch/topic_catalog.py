@@ -8,18 +8,19 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from analysis.events import ALGORITHM as EVENT_ALGORITHM, canonical, digest
-from analysis.source_rights import RightsSnapshot, RightsStore, nonempty
+from analysis.source_rights import RightsStore, nonempty
+from analysis.source_scope import Eligibility
 from analysis.topic_batch import BatchInputs, rebuild
 from analysis.topic_catalog import TopicCatalog, origin_access
 from analysis.topic_discovery import evidence_for
 from analysis.topic_inputs import TopicInput, locked_input
 from analysis.topics import TopicDocument, load_policy, load_space
-from jobs.batch.topic_input import TopicInputs, decisions
+from jobs.batch.topic_input import TopicInputs, member_eligibility
 from jobs.streaming.topic_assignment import require_separate
 
 
 def historical_vectors(
-    source: TopicInputs, generation: str | None, snapshot: RightsSnapshot, now: datetime,
+    source: TopicInputs, generation: str | None, snapshot: Eligibility, now: datetime,
 ) -> dict[str, TopicDocument]:
     """Read old vectors only if every archived row is still authorized for use."""
     if generation is None:
@@ -27,7 +28,7 @@ def historical_vectors(
     folder = source.root / "generations" / generation
     try:
         members = [json.loads(line) for line in (folder / "members.jsonl").read_bytes().splitlines()]
-        if any(decisions(snapshot, member, now) is None for member in members):
+        if any(member_eligibility(snapshot, member, now) is None for member in members):
             return {}
         _, verified = source._read(generation)
         if verified != members:
@@ -100,7 +101,7 @@ def run_batch(
         with locked_input(source) as view:
             if old and old["silver_as_of"] > view.manifest["identity"]["silver_as_of"]:
                 raise ValueError("Cannot replace the Topic catalog with an earlier Silver cutoff")
-            rights = source.rights.load()
+            rights = source.eligibility()
             event_generation, event_rows = event_snapshot(events, catalog)
             unit_id = digest([unit, view.generation, catalog.policy.key, corroboration, event_generation])
             if unit_id in old.get("completed_units", []):
@@ -121,7 +122,7 @@ def run_batch(
                              allowed if catalog.space.dataset == "real" else None)
         output = rebuild(old, inputs, unit_id)
         with locked_input(source, view.generation) as current:
-            if not catalog.visible(output, current, source.rights.load()):
+            if not catalog.visible(output, current, source.eligibility()):
                 raise ValueError("Topic catalog no longer meets current rights")
             generation = catalog.publish_locked(output, head, safe_fallback(old, output))
         return {"generation": generation, "reused": False, "seconds": round(time.monotonic() - started, 6),
@@ -130,8 +131,9 @@ def run_batch(
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    for name in ("input-root", "rights", "space", "policy", "catalog"):
+    for name in ("input-root", "space", "policy", "catalog"):
         parser.add_argument(f"--{name}", type=Path, required=True)
+    parser.add_argument("--rights", type=Path, help=argparse.SUPPRESS)
     for name in ("evidence", "corroboration", "event-catalog"):
         parser.add_argument(f"--{name}", type=Path)
     parser.add_argument("--unit", required=True)
@@ -139,7 +141,7 @@ def main() -> None:
     require_separate(args.input_root, args.rights, args.catalog, *(p for p in
                      (args.evidence, args.corroboration, args.event_catalog) if p is not None))
     space = load_space(args.space)
-    source = TopicInputs(args.input_root, RightsStore(args.rights), space)
+    source = TopicInputs(args.input_root, RightsStore(args.rights) if args.rights else None, space)
     catalog = TopicCatalog(args.catalog, space, load_policy(args.policy))
     corroboration = None
     if args.corroboration:

@@ -12,7 +12,7 @@ from pyspark.sql import SparkSession, functions as F
 from analysis.event_catalog import atomic_json
 from analysis.real_preview import topic_source
 from analysis.search_contract import fsync_directory, private_publication_stage
-from analysis.source_rights import RightsSnapshot
+from analysis.source_scope import captured_eligibility
 from jobs.batch.topic_gold_inputs import collection_paths
 from jobs.batch.topic_search_inputs import (
     DOCUMENT_FIELDS, LINK_FIELDS, REVISION_KEY, Scope, add_scope_arguments, eligible_projection, instant,
@@ -47,7 +47,8 @@ def validate_parquet(expected, written, table: str, expected_count: int) -> None
 def export(spark: SparkSession, scope: Scope, capture_path: Path, output: Path, *, explain: bool = False) -> dict:
     parent = scope.parent()
     require_separate(output, scope.inputs.silver, scope.inputs.source.root, scope.inputs.catalog.root, scope.parent_dir,
-                     *collection_paths(scope.inputs.collections, parent["dataset"]), scope.inputs.source.rights.path, capture_path)
+                     *collection_paths(scope.inputs.collections, parent["dataset"]),
+                     *scope.inputs.source.legacy_policy_paths, capture_path)
     spark.conf.set("spark.sql.session.timeZone", "UTC")
     gold = parent["input_capture"]
     captured = instant(parent["input_as_of"])
@@ -56,7 +57,7 @@ def export(spark: SparkSession, scope: Scope, capture_path: Path, output: Path, 
     batches, members, catalog = scope.pinned(parent)
     with scope.guard(parent, require_head=scope.active) as rights:
         selected, topics, links = eligible_projection(
-            members, catalog, RightsSnapshot.parse(gold["rights"]), rights, captured, datetime.now(UTC))
+            members, catalog, captured_eligibility(gold), rights, captured, datetime.now(UTC))
 
     dataset = bindings["dataset"]
     latest = (read_current_documents(spark, scope.inputs.silver, batches=batches,
@@ -115,7 +116,7 @@ def export(spark: SparkSession, scope: Scope, capture_path: Path, output: Path, 
         fsync_directory(stage)
         with scope.guard(parent, require_head=scope.active) as current:
             latest = projected_rows(*eligible_projection(
-                members, catalog, RightsSnapshot.parse(gold["rights"]), current, captured, datetime.now(UTC)))
+                members, catalog, captured_eligibility(gold), current, captured, datetime.now(UTC)))
             if population_signatures(latest) != expected:
                 raise PermissionError("Topic search eligibility changed during snapshot export")
             proof, verification = parquet_verification(output, manifest, expected)

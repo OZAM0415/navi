@@ -70,7 +70,8 @@ class TopicDocument:
     embedding_key: str
     vector_sha256: str
     vector: tuple[float, ...]
-    decisions: dict
+    decisions: dict | None = None
+    scope_generation: str | None = None
 
     @classmethod
     def from_input(cls, space: EmbeddingSpace, member: dict, vector: list[float]) -> "TopicDocument":

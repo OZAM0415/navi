@@ -1230,6 +1230,236 @@
         }
       }
     },
+    "/api/v2/topics": {
+      "get": {
+        "summary": "Singleton Topics",
+        "operationId": "singleton_topics_api_v2_topics_get",
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 100,
+              "minimum": 1,
+              "default": 20,
+              "title": "Limit"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "default": 0,
+              "title": "Offset"
+            }
+          },
+          {
+            "name": "serving_generation",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{64}$"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Serving Generation"
+            }
+          },
+          {
+            "name": "serving_publication",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^([0-9a-f]{64})-[0-9a-f]{32}$"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Serving Publication"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TopicEnvelope_Page_SingletonTopicOverview__"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        }
+      }
+    },
+    "/api/v2/topics/{topic_id}": {
+      "get": {
+        "summary": "Singleton Topic",
+        "operationId": "singleton_topic_api_v2_topics__topic_id__get",
+        "parameters": [
+          {
+            "name": "topic_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Topic Id"
+            }
+          },
+          {
+            "name": "serving_generation",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{64}$"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Serving Generation"
+            }
+          },
+          {
+            "name": "serving_publication",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^([0-9a-f]{64})-[0-9a-f]{32}$"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Serving Publication"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TopicEnvelope_SingletonTopicDetail_"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Not Found"
+          }
+        }
+      }
+    },
     "/health": {
       "get": {
         "summary": "Health",
@@ -4417,6 +4647,37 @@
         ],
         "title": "Page[IndustryProduct]"
       },
+      "Page_SingletonTopicOverview_": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/SingletonTopicOverview"
+            },
+            "type": "array",
+            "title": "Items"
+          },
+          "limit": {
+            "type": "integer",
+            "title": "Limit"
+          },
+          "offset": {
+            "type": "integer",
+            "title": "Offset"
+          },
+          "total": {
+            "type": "integer",
+            "title": "Total"
+          }
+        },
+        "type": "object",
+        "required": [
+          "items",
+          "limit",
+          "offset",
+          "total"
+        ],
+        "title": "Page[SingletonTopicOverview]"
+      },
       "Page_TimelineWindow_": {
         "properties": {
           "items": {
@@ -4741,6 +5002,122 @@
           "matches"
         ],
         "title": "SearchResult"
+      },
+      "SingletonTopicDetail": {
+        "properties": {
+          "topic_id": {
+            "type": "string",
+            "title": "Topic Id"
+          },
+          "representative": {
+            "$ref": "#/components/schemas/DocumentReference"
+          },
+          "representative_title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Representative Title"
+          },
+          "document_count": {
+            "type": "integer",
+            "title": "Document Count"
+          },
+          "sources": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Sources"
+          },
+          "first_discovered_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "First Discovered At"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Updated At"
+          },
+          "documents": {
+            "items": {
+              "$ref": "#/components/schemas/TopicDocument"
+            },
+            "type": "array",
+            "title": "Documents"
+          }
+        },
+        "type": "object",
+        "required": [
+          "topic_id",
+          "representative",
+          "representative_title",
+          "document_count",
+          "sources",
+          "first_discovered_at",
+          "updated_at",
+          "documents"
+        ],
+        "title": "SingletonTopicDetail"
+      },
+      "SingletonTopicOverview": {
+        "properties": {
+          "topic_id": {
+            "type": "string",
+            "title": "Topic Id"
+          },
+          "representative": {
+            "$ref": "#/components/schemas/DocumentReference"
+          },
+          "representative_title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Representative Title"
+          },
+          "document_count": {
+            "type": "integer",
+            "title": "Document Count"
+          },
+          "sources": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Sources"
+          },
+          "first_discovered_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "First Discovered At"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Updated At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "topic_id",
+          "representative",
+          "representative_title",
+          "document_count",
+          "sources",
+          "first_discovered_at",
+          "updated_at"
+        ],
+        "title": "SingletonTopicOverview"
       },
       "Source": {
         "properties": {
@@ -5467,6 +5844,93 @@
         ],
         "title": "TopicEnvelope[Annotated[Union[TopicSearchTopics, TopicSearchDocuments], FieldInfo(annotation=NoneType, required=True, discriminator='target')]]"
       },
+      "TopicEnvelope_Page_SingletonTopicOverview__": {
+        "properties": {
+          "dataset": {
+            "type": "string",
+            "enum": [
+              "mock",
+              "real"
+            ],
+            "title": "Dataset"
+          },
+          "serving_generation": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Serving Generation"
+          },
+          "serving_publication": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^([0-9a-f]{64})-[0-9a-f]{32}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Serving Publication"
+          },
+          "topic_gold_generation": {
+            "type": "string",
+            "title": "Topic Gold Generation"
+          },
+          "topic_catalog_generation": {
+            "type": "string",
+            "title": "Topic Catalog Generation"
+          },
+          "topic_input_generation": {
+            "type": "string",
+            "title": "Topic Input Generation"
+          },
+          "silver_snapshot": {
+            "type": "string",
+            "title": "Silver Snapshot"
+          },
+          "analysis_as_of": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Analysis As Of"
+          },
+          "input_as_of": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Input As Of"
+          },
+          "published_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Published At"
+          },
+          "stale": {
+            "type": "boolean",
+            "title": "Stale"
+          },
+          "features": {
+            "$ref": "#/components/schemas/TopicFeatures"
+          },
+          "data": {
+            "$ref": "#/components/schemas/Page_SingletonTopicOverview_"
+          }
+        },
+        "type": "object",
+        "required": [
+          "dataset",
+          "serving_generation",
+          "serving_publication",
+          "topic_gold_generation",
+          "topic_catalog_generation",
+          "topic_input_generation",
+          "silver_snapshot",
+          "analysis_as_of",
+          "input_as_of",
+          "published_at",
+          "stale",
+          "features",
+          "data"
+        ],
+        "title": "TopicEnvelope[Page[SingletonTopicOverview]]"
+      },
       "TopicEnvelope_Page_TopicDocument__": {
         "properties": {
           "dataset": {
@@ -5727,6 +6191,93 @@
           "data"
         ],
         "title": "TopicEnvelope[Page[TopicTimelineWindow]]"
+      },
+      "TopicEnvelope_SingletonTopicDetail_": {
+        "properties": {
+          "dataset": {
+            "type": "string",
+            "enum": [
+              "mock",
+              "real"
+            ],
+            "title": "Dataset"
+          },
+          "serving_generation": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Serving Generation"
+          },
+          "serving_publication": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^([0-9a-f]{64})-[0-9a-f]{32}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Serving Publication"
+          },
+          "topic_gold_generation": {
+            "type": "string",
+            "title": "Topic Gold Generation"
+          },
+          "topic_catalog_generation": {
+            "type": "string",
+            "title": "Topic Catalog Generation"
+          },
+          "topic_input_generation": {
+            "type": "string",
+            "title": "Topic Input Generation"
+          },
+          "silver_snapshot": {
+            "type": "string",
+            "title": "Silver Snapshot"
+          },
+          "analysis_as_of": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Analysis As Of"
+          },
+          "input_as_of": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Input As Of"
+          },
+          "published_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Published At"
+          },
+          "stale": {
+            "type": "boolean",
+            "title": "Stale"
+          },
+          "features": {
+            "$ref": "#/components/schemas/TopicFeatures"
+          },
+          "data": {
+            "$ref": "#/components/schemas/SingletonTopicDetail"
+          }
+        },
+        "type": "object",
+        "required": [
+          "dataset",
+          "serving_generation",
+          "serving_publication",
+          "topic_gold_generation",
+          "topic_catalog_generation",
+          "topic_input_generation",
+          "silver_snapshot",
+          "analysis_as_of",
+          "input_as_of",
+          "published_at",
+          "stale",
+          "features",
+          "data"
+        ],
+        "title": "TopicEnvelope[SingletonTopicDetail]"
       },
       "TopicEnvelope_TopicDetail_": {
         "properties": {

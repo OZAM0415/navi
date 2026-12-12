@@ -35,12 +35,33 @@ def test_existing_gpu_probe_records_a_bounded_readiness_observation(tmp_path, mo
                 "inference_mode": "cuda", "private": "internal-token"}
 
     monkeypatch.setattr(pipeline, "local_status", ready)
-    assert pipeline.gpu_ready(config, "NABI_AI_REAL_PREVIEW_TOKEN") is (problem is None)
+    monkeypatch.setattr("ai.consumer.EmbeddingClient.verify_document_access", lambda *_: None, raising=False)
+    assert pipeline.gpu_ready(config, "NABI_AI_REAL_DOCUMENT_TOKEN") is (problem is None)
     assert calls == ["http://private-peer/ready"]
     saved = pipeline.read(tmp_path / "v1/real/process/gpu-readiness.json")
     assert set(saved) == {"dataset", "observed_at", "result"}
     assert saved["result"] == expected
     assert datetime.fromisoformat(saved["observed_at"]).utcoffset().total_seconds() == 0
+
+
+def test_ready_gpu_with_rejected_document_credentials_does_not_launch_embedding(tmp_path, monkeypatch):
+    from ai.consumer import DeliveryError
+
+    config = SimpleNamespace(ai_origin="http://private-peer", state_root=tmp_path, dataset="real")
+    model = pipeline.model_for("cuda")
+    monkeypatch.setenv("NABI_AI_REAL_DOCUMENT_TOKEN", "rejected-fixture-token")
+    monkeypatch.setattr(pipeline, "local_status", lambda _: {
+        **model.identity(), "status": "ready", "inference_mode": "cuda", "dimension": pipeline.DIMENSION,
+    })
+
+    def reject(*_):
+        raise DeliveryError("http_401", False)
+
+    monkeypatch.setattr("ai.consumer.EmbeddingClient.verify_document_access", reject, raising=False)
+    assert pipeline.gpu_ready(config, "NABI_AI_REAL_DOCUMENT_TOKEN") is False
+    observation = pipeline.read(tmp_path / "v1/real/process/gpu-readiness.json")
+    assert observation["result"] == "incompatible"
+    assert "rejected-fixture-token" not in str(observation)
 
 
 def test_unapproved_collection_never_launches_a_provider_command(tmp_path, monkeypatch):
@@ -70,11 +91,31 @@ def test_operation_template_requires_inputs_and_outputs_under_data_volume(tmp_pa
     assert config.collections == volume
     assert config.silver_real == volume / "silver/v1/real"
     assert not config.enable_document_embedding and config.collection_approval is None
+    raw["rights"] = "/ignored/legacy/file.json"
+    path.write_text(json.dumps(raw))
+    assert pipeline.load(path) == config
 
     raw["workspace"] = str(volume / "bronze/real-topic")
     path.write_text(json.dumps(raw))
     with pytest.raises(ValueError, match="Overlapping"):
         pipeline.load(path)
+
+
+def test_real_analysis_sources_must_match_the_registered_dataset(tmp_path):
+    import json
+
+    space, scoring = tmp_path / "space.json", tmp_path / "scoring.json"
+    space.write_bytes(Path("infra/ops/space.example.json").read_bytes())
+    profile = json.loads(Path("infra/ops/topic-scoring.example.json").read_bytes())
+    config = SimpleNamespace(space=space, scoring=scoring, dataset="real", workspace=tmp_path / "work",
+                             policy=Path("analysis/topic_policy.synthetic.json"))
+    scoring.write_text(json.dumps(profile))
+    source, _ = pipeline.model_inputs(config)
+    assert source.eligibility().record() == {"scope_version": 1, "dataset": "real", "source": "policy-news"}
+    profile["scoring"]["sources"] = ["mock"]
+    scoring.write_text(json.dumps(profile))
+    with pytest.raises(ValueError, match="sources must match"):
+        pipeline.model_inputs(config)
 
 
 def test_collection_budget_is_distinct_from_other_account_usage(tmp_path):
@@ -99,7 +140,6 @@ def test_forward_collection_rejects_incomplete_response_and_never_duplicates_slo
     import json
     from datetime import timedelta
 
-    from analysis.source_rights import RightsStore
     from collectors.nabi_collector.policy_news import IncompleteResponse
 
     now = datetime.now(UTC)
@@ -111,12 +151,6 @@ def test_forward_collection_rejects_incomplete_response_and_never_duplicates_slo
         "expires_at": (now + timedelta(days=1)).isoformat(), "daily_calls": 2,
         "other_account_calls_reserved": 0, "quota_timezone": "UTC",
     }))
-    store = RightsStore(tmp_path / "rights.json")
-    store.replace({"schema_version": 1, "policies": [{
-        "dataset": "real", "source": "policy-news", "policy_id": "fixture", "evidence_ref": "synthetic:policy",
-        "effective_from": (now - timedelta(days=1)).isoformat(), "expires_at": None,
-        "permissions": {"collect": list(collection.METADATA), "persist_metadata": list(collection.METADATA)},
-    }]})
     monkeypatch.setenv("NABI_POLICY_NEWS_END_POINT", "https://example.invalid")
     monkeypatch.setenv("NABI_POLICY_NEWS_SERVICE_KEY", "synthetic-token")
     calls = []
@@ -127,7 +161,7 @@ def test_forward_collection_rejects_incomplete_response_and_never_duplicates_slo
 
     target = tmp_path / "collection"
     evidence = tmp_path / "state/request.json"
-    arguments = approval, store.path, target, "fixture", now.date(), evidence
+    arguments = approval, target, "fixture", now.date(), evidence
     with pytest.raises(IncompleteResponse):
         collection.one_slot(*arguments, receive=receive)
     with pytest.raises(FileExistsError):
@@ -137,3 +171,18 @@ def test_forward_collection_rejects_incomplete_response_and_never_duplicates_slo
     record = pipeline.read(evidence)
     assert record["status"] == "failed" and record["reason"] == "incomplete_response"
     assert [record["audit"][field] for field in ("declared_count", "returned_count")] == [1, 0]
+
+def test_embedding_receipt_requires_present_artifacts_and_accounted_candidates(tmp_path):
+    from ai.consumer import embedding_state_ref
+    from jobs.operations_pipeline import verify_embedding
+
+    vector = tmp_path / "aa" / ("a" * 64 + ".json")
+    vector.parent.mkdir()
+    vector.write_text('{"status":"embedded"}')
+    counts_only = {"queue_candidates": 1, "legacy_queue_count": 1, "embedded": 1}
+    assert verify_embedding(tmp_path, counts_only) is None
+    receipt = {**counts_only, "embedding_state_ref": embedding_state_ref(tmp_path)}
+    assert verify_embedding(tmp_path, receipt) == receipt
+    assert verify_embedding(tmp_path, {**receipt, "queue_candidates": 2}) is None
+    vector.rename(tmp_path / "synthetic-missing-vector.json")
+    assert verify_embedding(tmp_path, receipt) is None

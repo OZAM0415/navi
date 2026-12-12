@@ -207,7 +207,8 @@ def publication_clock(tmp_path, monkeypatch):
     catalog_path = catalog_root / "manifest.json"
     atomic_json(catalog_path, catalog_manifest)
     atomic_json(gold / "current.json", {"current": "a" * 64, "previous": None})
-    source = SimpleNamespace(root=source_root, pointer=input_pointer, rights=rights, _read=lambda _: ({}, [member]))
+    source = SimpleNamespace(root=source_root, pointer=input_pointer, rights=rights, _read=lambda _: ({}, [member]),
+                             eligibility=rights.load, policy_lock=rights.locked, legacy_policy_paths=(rights.path,))
     catalog = SimpleNamespace(root=catalog_root, pointer=catalog_pointer, pointers=lambda: {"current": "catalog"},
                               path=lambda _: catalog_path, read=lambda _: catalog_manifest)
     inputs = topic_gold_inputs.Inputs(silver, tmp_path / "collections", source, catalog)

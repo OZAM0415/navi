@@ -34,12 +34,12 @@ RESULT_STATES = {
 DISABLED_REASONS = {"collection_disabled", "document_embedding_disabled", "industry_disabled", "search_disabled"}
 WAIT_REASONS = {
     "no_bronze", "silver_not_ready", "spark_active_application", "backoff", "shutdown", "launch_gate_busy",
-    "gold_capture_not_ready", "industry_not_ready", "search_export_not_ready",
+    "topic_input_not_ready", "gold_capture_not_ready", "industry_not_ready", "search_export_not_ready",
 }
 PUBLIC_REASONS = DISABLED_REASONS | WAIT_REASONS | {
     "verified_completion", "verified_existing_artifact", "recovered_artifact", "document_gpu_unavailable",
     "profile_gpu_unavailable", "spark_unavailable", "industry_inputs_unavailable", "collection_approval_unavailable",
-    "collection_rights_unavailable", "collection_recovery_rights_unavailable", "collection_budget_reached",
+    "collection_budget_reached",
     "collection_response_unverified", "previous_collection_unresolved", "collection_reservation_unverified",
     "collection_bronze_unverified", "collection_completion_unavailable", "collection_completion_unverified",
     "silver_integrity_failed", "search_export_stale", "search_export_unverified", "output_unverified",
@@ -305,6 +305,16 @@ def operations_status(root: Path, config_path: Path | None, schedule: str | None
     topic_search = faiss.model_copy(update={"name": "topic_search"}) if query_configured else ComponentStatus(
         name="topic_search", state="disabled", evidence="configuration", reason="query_not_configured",
     )
+    embedding = jobs["embedding"].component("embedding", counts=public_counts(
+        jobs["embedding"].success, "queue_candidates", "legacy_queue_count", "embedded", "already_embedded",
+        "already_failed", "already_final", "deferred", "retryable_error", "permanent_error",
+        "invalid_silver_item",
+    ))
+    if embedding.state == "healthy" and (queued := embedding.counts.get("queue_candidates", 0)) > 0:
+        if embedding.counts.get("deferred", 0) + embedding.counts.get("retryable_error", 0) == queued:
+            embedding = embedding.model_copy(update={"state": "pending", "reason": "embedding_retry_pending"})
+        elif embedding.counts.get("already_failed", 0) + embedding.counts.get("permanent_error", 0) == queued:
+            embedding = embedding.model_copy(update={"state": "failed", "reason": "embedding_items_failed"})
     stages = [
         ComponentStatus(name="backend", state="healthy", evidence="response", observed_at=now),
         jobs["collect"].component("collector", schedule=schedule if schedule and re.fullmatch(
@@ -316,10 +326,7 @@ def operations_status(root: Path, config_path: Path | None, schedule: str | None
                         } else None, counts=bronze),
         jobs["silver"].component("silver", counts=silver),
         gpu_status(state_root),
-        jobs["embedding"].component("embedding", counts=public_counts(
-            jobs["embedding"].success, "embedded", "already_final", "deferred", "retryable_error", "permanent_error",
-            "blocked_source_rights", "delivery_blocked_source_rights",
-        )),
+        embedding,
         jobs["topic_input"].component("topic_input", generation=jobs["topic_input"].generation(),
                                       counts=public_counts(jobs["topic_input"].success, "documents")),
         jobs["topic_candidates"].component("topic_candidates", generation=jobs["topic_candidates"].generation(),

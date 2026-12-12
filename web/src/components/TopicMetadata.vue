@@ -16,6 +16,7 @@ defineProps<{
   hideFeatures?: boolean
   refreshLabel?: string
   demoText?: string
+  analysisGenerations?: { topic_catalog_generation: string; topic_gold_generation: string }
 }>()
 defineEmits<{ refresh: [] }>()
 const preview = realTopicPreview()
@@ -44,6 +45,13 @@ const preview = realTopicPreview()
         </dd></div>
       </template>
     </dl>
+    <details v-if="analysisGenerations" class="topic-timeline-table">
+      <summary>분석 세대</summary>
+      <dl class="topic-record-ids">
+        <div><dt>Catalog</dt><dd class="mono wrap">{{ analysisGenerations.topic_catalog_generation }}</dd></div>
+        <div><dt>Gold</dt><dd class="mono wrap">{{ analysisGenerations.topic_gold_generation }}</dd></div>
+      </dl>
+    </details>
     <div v-if="error !== 'demo_disabled'" class="topic-refresh">
       <button type="button" class="button quiet" :disabled="loading" @click="$emit('refresh')">
         <Icon name="refresh" :size="15" /> {{ refreshLabel ?? 'Topic 갱신' }}

@@ -11,7 +11,7 @@ from pyspark.sql import SparkSession, Window, functions as F
 
 from analysis.events import digest
 from analysis.real_preview import topic_source
-from analysis.source_rights import RightsSnapshot
+from analysis.source_scope import captured_eligibility
 from analysis.topic_serving_inputs import (
     Authority, IndustryLocation, SearchLocation, display_allowed, document_key,
     feature_state, validate_search_rights,
@@ -39,7 +39,7 @@ def relations(spark, authority, parent, batches, members, catalog, rights):
         [tuple(row[key] for key in DOCUMENT_FIELDS) for row in members],
         ", ".join(f"{key} string" for key in DOCUMENT_FIELDS),
     )
-    historical = RightsSnapshot.parse(snapshot["rights"])
+    historical = captured_eligibility(snapshot)
     at, now = instant(snapshot["input_as_of"]), datetime.now(UTC)
     permissions = spark.createDataFrame([
         (*document_key(row), *(display_allowed(historical, row, field, at)
@@ -177,7 +177,7 @@ def publish_read_model(spark, authority, root: Path, generation: str, *,
     parent, common = authority.parent(generation)
     protected = [authority.gold_dir, authority.inputs.silver, *collection_paths(authority.inputs.collections, common["dataset"]),
                  authority.inputs.catalog.root,
-                 authority.inputs.source.root, authority.inputs.source.rights.path]
+                 authority.inputs.source.root, *authority.inputs.source.legacy_policy_paths]
     if authority.industry_location is not None:
         protected += [authority.industry_location.profile, authority.industry_location.captures]
     if authority.search_location is not None:

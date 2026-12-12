@@ -9,7 +9,7 @@ from typing import Protocol
 from weakref import WeakValueDictionary
 
 from analysis.events import EmbeddingSpace, digest
-from analysis.source_rights import RightsSnapshot
+from analysis.source_scope import Eligibility, permits
 from analysis.topic_serving_inputs import (
     Authority, PhysicalVectorMismatch, SearchSource, display_allowed, document_key, feature_state,
     validate_search_rights, verify_physical_vectors,
@@ -76,16 +76,16 @@ class LoadedGeneration:
             return self.search_index
 
 
-def present_document(rights: RightsSnapshot, row: dict, now: datetime) -> dict:
+def present_document(rights: Eligibility, row: dict, now: datetime) -> dict:
     return {**row, **{key: row[key] if row.get(key) is not None and display_allowed(rights, row, key, now)
                      else None for key in DISPLAY_FIELDS}}
 
 
-def _evidence_allowed(rights: RightsSnapshot, row: dict, now: datetime) -> bool:
-    return rights.decide(*document_key(row), "display_evidence", EVIDENCE_FIELDS, at=now).status == "allowed"
+def _evidence_allowed(rights: Eligibility, row: dict, now: datetime) -> bool:
+    return permits(rights, *document_key(row), "display_evidence", EVIDENCE_FIELDS, at=now)
 
 
-def _restrict_response_display(part: dict, rights: RightsSnapshot, now: datetime) -> None:
+def _restrict_response_display(part: dict, rights: Eligibility, now: datetime) -> None:
     """Apply display rights to a detached result."""
     table = part.get("table")
     if table == "documents":

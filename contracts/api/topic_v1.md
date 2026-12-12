@@ -75,7 +75,7 @@ A02는 화면 묶음에 정확한 Serving 조합을 넘기고 409에서 묶음 �
 
 ## OpenAPI와 합성 예제
 
-[합본 OpenAPI](openapi.topic.v1.json)는 [실제 운영 상태 경로](operations_status_v1.md)를 포함한 일반 앱의 22개 경로를 담는다. 기존 Event 전용 [OpenAPI](openapi.v1.json)는 Vue의 입력이다. [저장된 합성 HTTP 요청과 응답](topic_examples/http.json)은 로컬 루프백의 실제 결과다. R01a의 예제 키는 `article_list`다. 예제의 정확한 ID는 그 실행에서 선택한 합성 게시물에 해당한다. [재현 명령과 성능](../../docs/TOPIC_API.md)
+[합본 OpenAPI](openapi.topic.v1.json)는 [실제 운영 상태 경로](operations_status_v1.md)와 [R01b v2 목록·상세](../topics/catalog_v2.md#api와-웹)를 포함한 일반 앱의 경로를 담는다. 기존 Event 전용 [OpenAPI](openapi.v1.json)는 Vue의 입력이다. [저장된 합성 HTTP 요청과 응답](topic_examples/http.json)은 로컬 루프백의 실제 v1 결과다. R01a의 예제 키는 `article_list`다. 예제의 정확한 ID는 그 실행에서 선택한 합성 게시물에 해당한다. [재현 명령과 성능](../../docs/TOPIC_API.md)
 
 ## Topic Candidate 조회
 

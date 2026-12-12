@@ -16,17 +16,18 @@ from analysis.industry import TradeTable, load_trade_table
 from analysis.industry_mapping import CLASSIFICATION, table_evidence
 from analysis.real_preview import topic_source, validate_topic_space
 from analysis.search_contract import HASH, fsync_directory
-from analysis.source_rights import RightsSnapshot, RightsStore
+from analysis.source_rights import RightsStore
+from analysis.source_scope import captured_eligibility
 from analysis.topic_catalog import TopicCatalog
 from analysis.topic_industry_mapping import ALGORITHM, IndustrySettings, ProfileSet, load_profile_set
-from analysis.topic_industry_rights import APPROVED_BOK_SHA256, require_profile_rights
+from analysis.topic_industry_rights import APPROVED_BOK_SHA256, require_profile_evidence, require_profile_rights
 from analysis.topics import TopicDocument, load_policy
 from jobs.batch import topic_gold_publication as upstream
 from jobs.batch import topic_industry_publication as publication
 from jobs.batch.topic_gold_inputs import Inputs, collection_paths, current_rights, generation_identity, instant, json_file, pinned_inputs
 from jobs.batch.topic_industry_mapping import KEYS, build_outputs
 from jobs.batch.topic_industry_publication import generation_identity_for, industry_scope, output_profile, verify_availability
-from jobs.batch.topic_input import TopicInputs, decisions
+from jobs.batch.topic_input import TopicInputs, matches_eligibility
 from jobs.batch.topic_trends import REVISION_KEY, duplicate_keys
 from jobs.batch.trends import read_current_documents
 from jobs.streaming.topic_assignment import load_space, require_separate
@@ -81,14 +82,15 @@ def load_assets(workbook: Path, profiles: Path, settings: Path, space: Embedding
 
 def capture_assets(root: Path, assets: Assets, space: EmbeddingSpace, rights: RightsStore | None = None) -> Path:
     validate_topic_space(space)
-    if space.dataset == "real" and rights is None:
-        raise PermissionError("An approved industry profile rights store is required")
     with rights.locked(read_only=True) if rights is not None else nullcontext():
         now = datetime.now(UTC)
         record = {"schema_version": 1, "available_at": utc(now.isoformat()),
                   "space": asdict(space), "industry_inputs": assets.reference()}
         if space.dataset == "real":
-            require_profile_rights(record["industry_inputs"], rights.load(), record["available_at"], now)
+            if rights is None:
+                require_profile_evidence(record["industry_inputs"], record["available_at"])
+            else:
+                require_profile_rights(record["industry_inputs"], rights.load(), record["available_at"], now)
         upstream.private_directory(root)
         path = root / f"{digest(record)}.json"
         atomic_json(path, record)
@@ -140,7 +142,7 @@ def guard_generation(
                 raise ValueError("Active G01 generation changed before Topic industry publication or reading")
         if inputs.source.space.dataset == "real":
             locks.enter_context(current_rights(inputs, parent, exact_head=active, serving_read=True))
-            require_profile_rights(capture["industry_inputs"], inputs.source.rights.load(), capture["available_at"],
+            require_profile_rights(capture["industry_inputs"], inputs.source.eligibility(), capture["available_at"],
                                    datetime.now(UTC))
         else:
             locks.enter_context(current_rights(inputs, parent, exact_head=active))
@@ -148,15 +150,13 @@ def guard_generation(
 
 
 def validate_vectors(path: Path, space: EmbeddingSpace, members: list[dict], snapshot: dict) -> None:
-    rights = RightsSnapshot.parse(snapshot["rights"])
+    rights = captured_eligibility(snapshot)
     at = instant(snapshot["input_as_of"])
     with path.open("rb") as stream:
         for member, line in zip(members, stream, strict=True):
             blob = json.loads(line)
-            authorization = decisions(rights, member, at)
-            if (blob["embedding_key"] != member["embedding_key"] or authorization is None
-                    or authorization != member["decisions"]):
-                raise ValueError("Invalid pinned vector reference or historical analysis rights")
+            if blob["embedding_key"] != member["embedding_key"] or not matches_eligibility(rights, member, at):
+                raise ValueError("Invalid pinned vector reference or captured eligibility")
             TopicDocument.from_input(space, member, blob["vector"])
 
 
@@ -344,11 +344,11 @@ def main() -> None:
         command = commands.add_parser(name)
         for option in ("workbook", "profiles", "settings", "space"):
             command.add_argument(f"--{option}", required=True, type=Path)
+        command.add_argument("--rights", type=Path, help=argparse.SUPPRESS)
         if name == "capture":
             command.add_argument("--capture-root", required=True, type=Path)
-            command.add_argument("--rights", type=Path, help="Rights v1 store for approved real profile inputs")
             continue
-        for option in ("silver-root", "collection-root", "input-root", "catalog", "rights", "policy",
+        for option in ("silver-root", "collection-root", "input-root", "catalog", "policy",
                        "topic-gold-profile", "output-root"):
             command.add_argument(f"--{option}", required=True, type=Path)
         command.add_argument("--topic-gold-generation", required=True)
@@ -375,7 +375,7 @@ def main() -> None:
         return
 
     inputs = Inputs(args.silver_root.resolve() / "v1" / space.dataset, args.collection_root.resolve(),
-                    TopicInputs(args.input_root, RightsStore(args.rights), space),
+                    TopicInputs(args.input_root, RightsStore(args.rights) if args.rights else None, space),
                     TopicCatalog(args.catalog, space, load_policy(args.policy)))
     capture_path = args.capture if args.capture is not None else args.capture_root
     try:

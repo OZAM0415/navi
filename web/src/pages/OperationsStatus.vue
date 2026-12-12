@@ -22,14 +22,25 @@ const metrics: Record<string, Record<string, string>> = {
   bronze: { documents: '마지막 검증 수집 슬롯', input_count: 'Silver에서 확인한 입력' },
   silver: { input_count: '처리 입력', document_revision_count: '새 문서 리비전',
     duplicate_count: '중복', quarantine_count: '격리' },
-  embedding: { embedded: '새 임베딩', deferred: '재시도 대기', retryable_error: '일시 실패',
-    permanent_error: '영구 실패', already_final: '이미 종료된 처리',
-    blocked_source_rights: '입력 권리 제한', delivery_blocked_source_rights: '전송 권리 제한' },
+  embedding: { queue_candidates: '현재 대기열', legacy_queue_count: '이전 대기열 항목',
+    embedded: '새 임베딩', already_embedded: '재사용 벡터', already_failed: '기존 영구 실패',
+    deferred: '재시도 대기', retryable_error: '일시 실패', permanent_error: '새 영구 실패',
+    invalid_silver_item: '입력 검증 실패' },
   topic_input: { documents: '분석 대상' },
   topic_candidates: { candidates: '후보' },
   catalog: { topics: '확정 Topic', pending: '할당 대기' },
   topic_serving: { documents: '분석 대상', topics: '확정 Topic' },
   event_serving: { events: '게시된 Event' },
+}
+
+function stageMetrics(row: ComponentStatus) {
+  if (row.name === 'embedding' && row.counts?.queue_candidates == null && row.counts?.already_final != null) {
+    return {
+      embedded: '새 임베딩', already_final: '이전 종료 합계', deferred: '재시도 대기',
+      permanent_error: '영구 실패',
+    }
+  }
+  return metrics[row.name]
 }
 </script>
 
@@ -82,7 +93,7 @@ const metrics: Record<string, Record<string, string>> = {
                   <small v-if="row.observed_at" class="muted">최근 확인 · UTC {{ time(row.observed_at) }}</small>
                 </td>
                 <td>
-                  <div v-for="(caption, field) in metrics[row.name]" :key="field">
+                  <div v-for="(caption, field) in stageMetrics(row)" :key="field">
                     {{ caption }} <strong>{{ row.counts?.[field] == null ? '미확인' : number(row.counts[field]) }}</strong>
                   </div>
                   <div v-if="row.name === 'collector'">수집 주기 · UTC <span class="mono">{{ row.schedule ?? '미확인' }}</span></div>

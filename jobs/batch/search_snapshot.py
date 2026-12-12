@@ -29,8 +29,10 @@ def project(
     gold_events: DataFrame, space: EmbeddingSpace,
 ) -> tuple[DataFrame, DataFrame]:
     matching_dataset = F.col("is_mock") == F.lit(space.dataset == "mock")
+    # Event v1 keeps its synthetic search scope. Real search uses the Topic source-policy join.
     rights = queue.groupBy(*KEYS).agg(
-        F.max(F.when(matching_dataset & (F.col("status") == "pending"), 1).otherwise(0)).alias("allowed"),
+        F.max(F.when(F.lit(space.dataset == "mock") & matching_dataset & (F.col("status") == "pending"), 1)
+              .otherwise(0)).alias("allowed"),
         F.max(F.when(F.col("status") == "blocked_source_rights", 1).otherwise(0)).alias("blocked"),
     ).where("allowed = 1 AND blocked = 0").select(*KEYS)
     identity = F.lit(True)

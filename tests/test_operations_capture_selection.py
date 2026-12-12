@@ -9,6 +9,7 @@ from types import SimpleNamespace
 import pytest
 
 from analysis.events import digest
+from analysis.source_scope import SourceScope
 from jobs import operations_pipeline as pipeline
 from jobs.batch import topic_industry_publication as industry_store
 from tests.test_real_preview_gold import SPACE
@@ -55,6 +56,27 @@ def test_manual_serving_keeps_active_gold_when_industry_proof_disappears(tmp_pat
     assert "--industry-generation" not in args
 
 
+def test_unpublished_scoped_analysis_preserves_legacy_serving_profile(tmp_path, monkeypatch):
+    config, runner, _, _ = capture_fixture(tmp_path, monkeypatch, "ready")
+    profile = config.data_root / "topic-profile.json"
+    legacy_root = config.workspace / "serving"
+    legacy_root.mkdir(parents=True)
+    pointer = legacy_root / "current.json"
+    pointer.write_text('{"current":"legacy"}')
+    profile.write_text(json.dumps({"serving_root": str(legacy_root), "rights": str(tmp_path / "old.json")}))
+    before = profile.read_bytes(), pointer.read_bytes()
+    start = pipeline.run_job
+
+    def fail_serving(runner, name, *args, **kwargs):
+        if name == "serving":
+            return {"exit_code": 1, "status": "failed", "receipt": None}
+        return start(runner, name, *args, **kwargs)
+
+    monkeypatch.setattr(pipeline, "run_job", fail_serving)
+    assert pipeline.process(config, runner, None) == 1
+    assert (profile.read_bytes(), pointer.read_bytes()) == before
+
+
 def test_candidates_use_the_same_independent_batch_for_cron_and_manual_execution(tmp_path, monkeypatch):
     config, runner, executed, _ = capture_fixture(tmp_path, monkeypatch, "ready")
     exported = []
@@ -70,14 +92,16 @@ def test_candidates_use_the_same_independent_batch_for_cron_and_manual_execution
     candidates, = [args for name, args in executed if name == "topic_candidates"]
     assert candidates[candidates.index("--input-generation") + 1] == "a" * 64
     assert candidates[candidates.index("--similarity-threshold") + 1] == 0.60
-    assert exported[0]["input"] == config.workspace / "input"
+    assert exported[0]["input"] == pipeline.analysis_root(config) / "input"
+    assert exported[0]["silver_verification"] == config.workspace / "silver-verification"
+    assert "rights" not in exported[0]
     executed.clear()
     assert pipeline.process(config, runner, "topic_candidates") == 0
     assert executed == [("topic_candidates", candidates)]
 
 
 def capture_fixture(tmp_path, monkeypatch, industry):
-    files = {name: tmp_path / name for name in ("space", "policy", "scoring", "rights")}
+    files = {name: tmp_path / name for name in ("space", "policy", "scoring")}
     for file in files.values():
         file.write_text("{}")
     files["space"].write_text(json.dumps(asdict(SPACE)))
@@ -92,10 +116,11 @@ def capture_fixture(tmp_path, monkeypatch, industry):
         collections=tmp_path / "collection", dataset="real", search=True, corroboration=None,
         enable_document_embedding=False, candidate_similarity_threshold=0.60, **files,
     )
-    rights = SimpleNamespace(generation="b" * 64, policies=())
-    source = SimpleNamespace(read_current=lambda: {"generation": "a" * 64}, rights=SimpleNamespace(load=lambda: rights), space=SPACE)
+    scope = SourceScope("real", "policy-news")
+    source = SimpleNamespace(read_current=lambda: {"generation": "a" * 64}, scope=scope, space=SPACE)
     catalog = SimpleNamespace(pointers=lambda: {"current": "c" * 64})
-    runner = SimpleNamespace(clock=lambda: NOW, blocked=lambda *args, **kwargs: {"exit_code": 75})
+    runner = SimpleNamespace(clock=lambda: NOW, blocked=lambda *args, **kwargs: {"exit_code": 75},
+                             completed_receipt=lambda *_: None)
     monkeypatch.setattr(pipeline, "verified_silver", lambda *_: {"silver_ref": "d" * 64})
     monkeypatch.setattr(pipeline, "model_inputs", lambda *_: (source, catalog))
     proof = tmp_path / "industry.json"
@@ -122,7 +147,8 @@ def capture_fixture(tmp_path, monkeypatch, industry):
                 "profile": {"scoring": asdict(pipeline.scoring_settings(raw, "real")),
                             "collections": raw["collections"], "publishers": {}},
                 "topic_input_generation": "a" * 64, "topic_catalog_generation": "c" * 64,
-                "rights_generation": rights.generation, "coverage": [], "scope_collections": [],
+                "rights_generation": scope.generation, "source_scope": scope.record(),
+                "coverage": [], "scope_collections": [],
                 "embedding_space": asdict(SPACE),
             }
             capture = Path(args[args.index("--capture-root") + 1]) / "fixture.json"

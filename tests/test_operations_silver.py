@@ -113,6 +113,37 @@ def test_file_source_compact_log_is_recognized(silver_state):
     assert verified_silver(config, bronze_inputs(config))
 
 
+def test_manual_embedding_reuses_verified_silver_after_source_log_housekeeping(silver_state, monkeypatch):
+    from analysis.events import digest
+    from jobs import operations_pipeline as pipeline
+
+    config, bronze, checkpoint, batch = silver_state
+    older = bronze.with_name("older.jsonl")
+    write(older, "{}\n")
+    logs = checkpoint / "sources/0"
+    write(logs / "0", f"v1\n{json.dumps(tracked_file(older, 0))}\n")
+    write(logs / "1", f"v1\n{json.dumps(tracked_file(bronze, 1))}\n")
+    write(checkpoint / "offsets/0", 'v1\n{}\n{"logOffset":1}\n')
+    config.enable_document_embedding = False
+    monkeypatch.setattr(pipeline, "model_inputs", lambda _: (
+        SimpleNamespace(scope=SimpleNamespace(generation="source-scope")), None,
+    ))
+    config.space = config.workspace / "space.json"
+    write(config.space, "{}")
+
+    with Runner(config.workspace / "runs", "process", "real", emit=lambda _: None) as runner:
+        assert process(config, runner, "silver") == 0
+        # The current checkpoint and log stay intact while older source evidence is missing.
+        (logs / "0").unlink()
+        assert verified_silver(config, bronze_inputs(config)) is None
+        assert process(config, runner, "embedding") == 78
+        assert {row["job"]: row["reason"] for row in runner.status()}["embedding"] == "document_embedding_disabled"
+        assert (runner.root / "silver/inputs" / f"{digest(bronze_inputs(config))}.json").is_file()
+        (batch / "documents/_SUCCESS").unlink()
+        assert process(config, runner, "embedding") == 75
+        assert {row["job"]: row["reason"] for row in runner.status()}["embedding"] == "silver_not_ready"
+
+
 def test_source_path_replacement_with_new_mtime_is_not_old_commit(silver_state):
     config, bronze, _, _ = silver_state
     before = bronze.stat()
@@ -138,23 +169,70 @@ def test_damaged_silver_is_not_readopted_from_bronze_logs(silver_state, table):
     assert artifact.read_bytes() == b"PAR1damaged\x01\x00\x00\x00PAR1"
 
 
+def test_embedding_supersedes_legacy_receipts_and_repairs_missing_state(silver_state, monkeypatch):
+    from ai.consumer import embedding_state_ref
+    from analysis.events import digest
+    from jobs import operations_pipeline as pipeline
+
+    config, _, _, _ = silver_state
+    config.space = config.workspace / "space.json"
+    config.scoring = config.workspace / "scoring.json"
+    write(config.space, Path("infra/ops/space.example.json").read_text())
+    write(config.scoring, Path("infra/ops/topic-scoring.example.json").read_text())
+    config.policy = Path("analysis/topic_policy.synthetic.json")
+    config.enable_document_embedding = True
+    config.ai_origin = "http://synthetic.invalid"
+    directory = config.workspace / "embeddings/v1/real/cuda"
+    vector = directory / "aa" / f"{'a' * 64}.json"
+    attempts = []
+
+    def invoke(self, job, started):
+        self._record(started, attempt=True)
+        attempts.append(job.input_ref)
+        assert "--rights" not in job.command and "--enable-real-preview" not in job.command
+        assert not vector.exists()
+        write(vector, '{"status":"embedded"}')
+        return 0, "child_exit", {"queue_candidates": 1, "legacy_queue_count": 1, "embedded": 1,
+                                 "embedding_state_ref": embedding_state_ref(directory)}
+
+    monkeypatch.setattr(pipeline, "gpu_ready", lambda *_: True)
+    monkeypatch.setattr(pipeline, "spark_probe", lambda *_: None)
+    monkeypatch.setattr(Runner, "_invoke", invoke)
+    with Runner(config.workspace / "runs", "process", "real", emit=lambda _: None) as runner:
+        silver = verified_silver(config, bronze_inputs(config))["silver_ref"]
+        old_ref = digest(["silver-pending-and-legacy-v2", silver, ["old-policy", [], pipeline.checksum(config.space)], []])
+        runner._record({**runner._identity("embedding", old_ref), "status": "succeeded", "attempt": 1,
+                        "attempt_id": None,
+                        "receipt": {"queue_candidates": 1, "delivery_blocked_source_rights": 1}}, attempt=True)
+        legacy = runner.root / "embedding" / "inputs" / f"{old_ref}.json"
+        before = legacy.read_bytes()
+        assert process(config, runner, "embedding") == 0
+        assert len(attempts) == 1 and attempts[0] != old_ref and vector.is_file()
+        write(config.workspace / "rights.json", "an old unreadable policy file")
+        assert process(config, runner, "embedding") == 0 and len(attempts) == 1
+
+        vector.rename(config.workspace / "synthetic-lost-state.json")
+        assert process(config, runner, "embedding") == 0 and len(attempts) == 2
+        assert vector.is_file() and attempts[0] == attempts[1]
+        assert process(config, runner, "embedding") == 0 and len(attempts) == 2
+        assert legacy.read_bytes() == before
+
+
 @pytest.mark.parametrize("damage", (False, True))
 def test_last_interrupted_topic_input_attempt_reconciles_only_intact_output(silver_state, monkeypatch, damage):
     from datetime import UTC, datetime, timedelta
 
     from analysis.events import utc
-    from analysis.source_rights import RightsStore
     from jobs.operations_pipeline import model_inputs
     from jobs.silver_snapshot import select_silver
 
     config, _, _, _ = silver_state
     config.space = config.workspace / "space.json"
-    config.rights = config.workspace / "rights.json"
+    config.scoring = config.workspace / "scoring.json"
     config.policy = Path("analysis/topic_policy.synthetic.json")
     config.collections = config.bronze
     write(config.space, Path("infra/ops/space.example.json").read_text())
-    store = RightsStore(config.rights)
-    store.replace({"schema_version": 1, "policies": []})
+    write(config.scoring, Path("infra/ops/topic-scoring.example.json").read_text())
     inputs, _ = model_inputs(config)
     assert inputs.read_current() is None
     clock = datetime(2026, 12, 10, tzinfo=UTC)
@@ -173,7 +251,7 @@ def test_last_interrupted_topic_input_attempt_reconciles_only_intact_output(silv
         options = {}
         if "--operation-input-ref" in job.command:
             options["operation_input_ref"] = job.command[job.command.index("--operation-input-ref") + 1]
-        manifest = inputs.publish(snapshot, cutoff, store.load(), [], [], **options)
+        manifest = inputs.publish(snapshot, cutoff, inputs.scope, [], [], **options)
         if damage:
             (inputs.root / "generations" / manifest["generation"] / "vectors.jsonl").write_text("corrupt")
         # Interrupt after the child published, before there was any output/receipt in the journal.
@@ -206,14 +284,18 @@ def test_legacy_silver_attestation_replays_bronze_and_preserves_batches(tmp_path
 
     pyspark = pytest.importorskip("pyspark")
     from jobs.streaming import bronze_to_silver
-    from test_real_preview_pending import publish_fixture_bronze
+    from test_real_preview_pending import legacy_queue_format, publish_fixture_bronze
 
     bronze = publish_fixture_bronze(tmp_path, "fixture", [("article", "원본 제목", 0)])
     silver, checkpoint, verification = (tmp_path / name for name in ("silver", "checkpoint", "verification"))
     arguments = ["bronze_to_silver", "--bronze-root", str(bronze), "--silver-root", str(silver),
                  "--checkpoint-root", str(checkpoint), "--dataset", "real", "--available-now"]
     monkeypatch.setattr(sys, "argv", arguments)
-    bronze_to_silver.main()
+    with monkeypatch.context() as old_release:
+        contents = bronze_to_silver.SilverWriter._batch_contents
+        old_release.setattr(bronze_to_silver.SilverWriter, "_batch_contents",
+                            lambda self, *a, **kw: legacy_queue_format(contents, self, *a, **kw))
+        bronze_to_silver.main()
 
     batch, = (silver / "v1/real/batches").iterdir()
     (batch / ARTIFACTS).rename(tmp_path / "fixture-original-proof.json")

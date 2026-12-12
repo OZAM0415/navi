@@ -29,9 +29,10 @@ from jobs.operations_shutdown import (
 IDENTIFIER = re.compile(r"[a-z0-9][a-z0-9_-]{0,127}")
 PUBLICATION_ID = re.compile(r"[0-9a-f]{64}-(?:[0-9a-f]{32}|[a-z0-9_]{8})")
 COUNTS = {
-    "already_final", "batches", "blocked_source_rights", "deferred", "delivery_blocked_source_rights", "documents",
+    "already_embedded", "already_failed", "already_final", "batches", "deferred", "documents",
     "document_revision_count", "duplicate_count", "embedded", "embedding_queue_count", "input_count",
-    "members", "pending", "permanent_error", "quarantine_count", "retryable_error", "topics",
+    "invalid_silver_item", "legacy_queue_count", "members", "pending", "permanent_error",
+    "quarantine_count", "queue_candidates", "retryable_error", "topics",
 }
 RESULT_TAIL_BYTES = 65536
 EXIT_TEMPORARY = 75
@@ -271,6 +272,19 @@ class Runner:
                     "last_success_at": success["finished_at"] if success else None,
                 })
         return summary
+
+    def completed_receipt(self, name: str, input_ref: str) -> dict | None:
+        """Find the prior result for the exact input so a dependent job can verify its artifacts."""
+        identity = self._identity(name, input_ref)
+        try:
+            record = _json(self.root / name / "inputs" / (input_ref + ".json"))
+        except (OSError, ValueError):
+            return None
+        if (record and record.get("status") == "succeeded" and record.get("exit_code") == 0
+                and all(record.get(field) == value for field, value in identity.items())
+                and isinstance(record.get("receipt"), dict)):
+            return record["receipt"]
+        return None
 
     def skipped(self, name: str, input_ref: str, reason: str) -> dict:
         if self._lock is None or not IDENTIFIER.fullmatch(reason):

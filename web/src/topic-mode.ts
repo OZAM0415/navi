@@ -19,3 +19,8 @@ export function topicQueryEnabled(): boolean {
 export function realTopicOperations(): boolean {
   return topicRuntimeDataset() === 'real' && !realTopicPreview()
 }
+
+export function singletonTopicCatalog(): boolean {
+  return typeof document !== 'undefined' && !realTopicPreview()
+    && document.querySelector('meta[name="nabi-topic-catalog"][content="2"]') !== null
+}

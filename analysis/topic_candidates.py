@@ -3,8 +3,6 @@
 import fcntl
 import math
 import os
-from collections.abc import Iterator
-from contextlib import contextmanager
 from dataclasses import asdict
 from datetime import UTC, datetime
 from itertools import combinations
@@ -13,14 +11,12 @@ from pathlib import Path
 from analysis.event_catalog import stage_json
 from analysis.events import complete_link_groups, cosine, digest
 from analysis.search_contract import fsync_directory
-from analysis.source_rights import RightsSnapshot
+from analysis.source_scope import Eligibility, next_policy_boundary, permits
 from analysis.topic_inputs import TopicInput
-from analysis.topic_serving_inputs import display_allowed, document_key
-from analysis.topic_serving_store import hash_id, local, read_object
+from analysis.topic_serving_inputs import current_topic_input, display_allowed, document_key
+from analysis.topic_serving_store import hash_id, read_object
 from analysis.topics import TopicPolicy
-from jobs.batch.topic_gold_inputs import validate_silver_dataset
-from jobs.batch.topic_input import TopicInputs, decisions, valid_real_embedding_key
-from jobs.silver_snapshot import batch_directories, select_silver, verified_silver_content
+from jobs.batch.topic_input import TopicInputs, member_eligibility, valid_real_embedding_key
 
 ALGORITHM = "topic-candidate-complete-link-v1"
 DEFAULT_THRESHOLD = 0.60
@@ -39,8 +35,8 @@ def candidate_id(space: dict, documents: list[dict]) -> str:
     return digest([ALGORITHM, space, [{field: row[field] for field in REFERENCE_FIELDS} for row in documents]])
 
 
-def evidence_allowed(rights: RightsSnapshot, member: dict, now: datetime) -> bool:
-    return rights.decide(*document_key(member), "display_evidence", EVIDENCE_FIELDS, at=now).status == "allowed"
+def evidence_allowed(rights: Eligibility, member: dict, now: datetime) -> bool:
+    return permits(rights, *document_key(member), "display_evidence", EVIDENCE_FIELDS, at=now)
 
 
 def discover_candidates(view: TopicInput, threshold: float, policy: TopicPolicy) -> list[dict]:
@@ -63,37 +59,16 @@ def discover_candidates(view: TopicInput, threshold: float, policy: TopicPolicy)
 
 
 class TopicCandidateStore:
-    def __init__(self, root: Path, source: TopicInputs, silver: Path) -> None:
+    def __init__(self, root: Path, source: TopicInputs, silver: Path, *, verification_root: Path | None = None) -> None:
         self.space = asdict(source.space)
         self.root = root / "v1" / source.space.dataset / digest(self.space)
         self.source, self.silver = source, silver
-        self.silver_verification = root.parent / "silver-verification"
+        self.silver_verification = verification_root if verification_root is not None else root.parent / "silver-verification"
         self.pointer = self.root / "current.json"
         self.generations = self.root / "generations"
 
-    @contextmanager
-    def current(self) -> Iterator[tuple[dict, list[dict], list[Path], RightsSnapshot]]:
-        """Follow the Silver → Topic Input → rights order without taking a writer lock."""
-        with (
-            local(self.silver / ".writer.lock").open("rb") as silver_lock,
-            local(self.source.root / ".writer.lock").open("rb") as input_lock,
-        ):
-            for lock in (silver_lock, input_lock):
-                fcntl.flock(lock.fileno(), fcntl.LOCK_SH | fcntl.LOCK_NB)
-            with self.source.rights.locked(read_only=True, blocking=False):
-                validate_silver_dataset(self.silver, self.source.space.dataset)
-                generation = self.source._pointer().get("current")
-                manifest, members = self.source._read(generation)
-                identity = manifest["identity"]
-                cutoff = identity["silver_as_of"]
-                if datetime.fromisoformat(cutoff) > datetime.now(UTC):
-                    raise ValueError("Topic Candidate input uses a future Silver cutoff")
-                batches, reference = select_silver(self.silver, cutoff)
-                if reference != identity["silver_snapshot"] or batches != batch_directories(self.silver):
-                    raise ValueError("Topic Candidate input does not cover the current Silver head")
-                if self.source.space.dataset == "real":
-                    verified_silver_content(self.silver, batches, self.silver_verification)
-                yield manifest, members, batches, self.source.rights.load()
+    def current(self):
+        return current_topic_input(self.source, self.silver, self.silver_verification)
 
     def _active_generation(self) -> str:
         pointer = read_object(self.pointer)
@@ -112,7 +87,7 @@ class TopicCandidateStore:
             raise ValueError("Invalid Topic Candidate generation")
         return payload
 
-    def _validate(self, payload: dict, manifest: dict, members: list[dict], rights: RightsSnapshot,
+    def _validate(self, payload: dict, manifest: dict, members: list[dict], rights: Eligibility,
                   *, publishing: bool = False) -> list[dict]:
         if payload["topic_input_generation"] != manifest["generation"]:
             raise ValueError("Topic Candidate does not bind the current Topic Input")
@@ -121,15 +96,12 @@ class TopicCandidateStore:
         if not isinstance(groups, list):
             raise ValueError("Invalid Topic Candidate groups")
         now = datetime.now(UTC)
-        boundaries = (datetime.fromisoformat(rule[field]) for rule in rights.policies
-                      if rule["dataset"] == self.space["dataset"] and rule["source"] == self.source.source
-                      for field in ("effective_from", "expires_at") if rule[field] is not None)
-        next_boundary = min((instant for instant in boundaries if instant > now), default=None)
+        next_boundary = next_policy_boundary(rights, now, dataset=self.space["dataset"], source=self.source.source)
         expected = {}
         for member in members:
             if (member["dataset"] != self.space["dataset"] or member["source"] != self.source.source
                     or (self.space["dataset"] == "real" and not valid_real_embedding_key(member))
-                    or decisions(rights, member, now) is None):
+                    or member_eligibility(rights, member, now) is None):
                 raise PermissionError("Topic Candidate input is no longer eligible for analysis")
             if member["doc_id"] in expected:
                 raise ValueError("Duplicate current document in Topic input")
@@ -204,7 +176,7 @@ class TopicCandidateStore:
                     else:
                         os.replace(staged, target)
                     fsync_directory(self.generations)
-                    # Recheck rights at the completion boundary after synchronizing the artifact.
+                    # Verify the synchronized artifact against the pinned input before publication.
                     self._validate(payload, manifest, members, rights, publishing=True)
                     if previous != generation:
                         os.replace(staged_pointer, self.pointer)

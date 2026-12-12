@@ -1,4 +1,4 @@
-"""Read Topic input v1 with the upstream publication and rights locks."""
+"""Read Topic input v1 under its publication lock."""
 
 import fcntl
 import json
@@ -47,10 +47,10 @@ def read_view(source: TopicInputs, manifest: dict, members: list[dict]) -> Topic
 
 @contextmanager
 def locked_input(source: TopicInputs, expected: str | None = None) -> Iterator[TopicInput]:
-    # Same lock order as TopicInputs.publish. Keep both held during final publication.
+    # Match the writer's lock order when reading a historical policy profile.
     with (source.root / ".writer.lock").open("rb") as writer:
         fcntl.flock(writer.fileno(), fcntl.LOCK_SH)
-        with source.rights.locked():
+        with source.policy_lock():
             generation = source._pointer().get("current")
             if expected is not None and generation != expected:
                 raise InputSuperseded("Topic input notification has been superseded")

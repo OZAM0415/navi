@@ -10,9 +10,10 @@ from ai.tests.http_peer import TOKEN, peer
 
 
 def run_job(silver: Path, state: Path, dataset: str, endpoint: str) -> dict:
+    transport = ["--dry-run"] if dataset == "real" else ["--endpoint", endpoint]
     result = subprocess.run(
         [sys.executable, "-B", "-m", "jobs.embedding_pending", "--silver-root", str(silver),
-         "--state-root", str(state), "--dataset", dataset, "--endpoint", endpoint],
+         "--state-root", str(state), "--dataset", dataset, *transport],
         env={**os.environ, "NABI_AI_TOKEN": TOKEN}, capture_output=True, text=True,
     )
     if result.returncode:
@@ -31,7 +32,7 @@ def main() -> None:
 
     with peer() as (url, calls):
         real = run_job(args.real_silver, args.state, "real", url)
-        assert real["blocked_source_rights"] == 11 and len(calls) == 0
+        assert real["would_embed"] == real["queue_candidates"] == 11 and len(calls) == 0
         mock = run_job(args.mock_silver, args.state, "mock", url)
         assert mock["embedded"] == 5 and len(calls) == 1
         rerun = run_job(args.mock_silver, args.state, "mock", url)

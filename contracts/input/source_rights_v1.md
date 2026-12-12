@@ -1,5 +1,7 @@
 # 출처 이용 권한 v1
 
+이 문서는 기존 정책 기반 게시물의 읽기 호환과 운영 이력에 적용한다. 새 비공개 수집·분석은 운영자가 선정한 소스 범위를 쓴다. 아래 전송·저장 가드는 이전 처리 경계의 기록이다. [ADR 0016](../../docs/adr/0016-source-scoped-private-analysis.md)
+
 개발자가 확인한 승인 근거를 로컬 정책 스냅샷에 등록한다. JSON 봉투는 `schema_version: 1`과 `policies` 배열을 갖는다. 규칙은 `dataset`, `source`, `policy_id`, `evidence_ref`, `effective_from`, `expires_at`, `permissions`를 가진다. 시각은 offset이 필요하며 효력은 `[effective_from, expires_at)`이다. 종료 제한이 없다면 `null`을 명시한다.
 
 - `doc_id`, `revision_id`가 모두 있으면 해당 리비전의 예외다. 출처 규칙의 범위를 좁힐 수 있다. `revoked` 규칙은 발효 이후 우선 차단한다.

@@ -4,6 +4,8 @@
 
 ## 계층별 개정 범위
 
+R01b는 기사 한 건의 Topic 생성과 읽기 흐름을 v2 게시물로 연결한다. 다중 소속 정책, 관계, 랭킹과 시계열은 아래의 후속 계약으로 검토한다. [R01b Catalog·Gold·Serving 계약](topics/catalog_v2.md)
+
 | 현행 계약 | v0.0.3 판단 | 호환성과 검증 |
 |---|---|---|
 | [Bronze → Silver](silver/bronze_to_silver_v1.md), [AI 임베딩](ai/embedding_v1.md), [Topic Input](input/topic_input_v1.md) | 권리 내에서 문서·리비전·수집 계보 및 같은 임베딩 공간을 재사용한다. R01a는 이미 게시된 S01 문서 행을 사용한다. 기사별 추가 계보는 조회 확장에서 정확한 Silver 리비전에 연결한다. | 배치 ID·임베딩 키·벡터 해시 및 동일 모델 공간을 확인한다. 분석 정책 변경에 따른 일괄 재수집/재임베딩의 근거는 없다. |

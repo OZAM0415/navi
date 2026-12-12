@@ -12,7 +12,8 @@ from analysis.event_catalog import atomic_json
 from analysis.events import digest
 from analysis.real_preview import topic_source, validate_topic_space
 from analysis.search_contract import checksum, fsync_directory
-from analysis.source_rights import RightsSnapshot, RightsStore, unique_fields
+from analysis.source_rights import RightsStore, unique_fields
+from analysis.source_scope import Eligibility, captured_eligibility, permits
 from analysis.topic_catalog import TopicCatalog
 from analysis.topics import load_policy, load_space
 from jobs.batch import topic_gold_publication as gold
@@ -61,9 +62,9 @@ def verify_profile_record(record: dict, *, pit_at: datetime | None = None) -> No
         raise ValueError("PIT search profile was captured after input_as_of")
 
 
-def search_allowed(rights: RightsSnapshot, row: dict, at: datetime) -> bool:
-    return rights.decide(row["dataset"], row["source"], row["doc_id"], row["revision_id"],
-                         "index_search", ("vector",), at=at).status == "allowed"
+def search_allowed(rights: Eligibility, row: dict, at: datetime) -> bool:
+    return permits(rights, row["dataset"], row["source"], row["doc_id"], row["revision_id"],
+                   "index_search", ("vector",), at=at)
 
 
 def catalog_members(members: list[dict], catalog: dict) -> dict:
@@ -163,7 +164,7 @@ class Scope:
             current_catalog = catalog.pointers().get("current")
             check_local(catalog.path(current_catalog))
             catalog.read(current_catalog)
-            yield self.inputs.source.rights.load()
+            yield self.inputs.source.eligibility()
 
     def pinned(self, parent: dict):
         self.validate_parent(parent)
@@ -196,8 +197,9 @@ def read_local_object(path: Path) -> dict:
 
 
 def add_scope_arguments(parser) -> None:
-    for key in ("silver", "collections", "input", "catalog", "rights", "space", "policy", "topic-gold-profile"):
+    for key in ("silver", "collections", "input", "catalog", "space", "policy", "topic-gold-profile"):
         parser.add_argument(f"--{key}", required=True, type=Path)
+    parser.add_argument("--rights", type=Path, help="Read a legacy policy-bound profile")
     parser.add_argument("--topic-gold-generation", required=True)
     parser.add_argument("--mode", choices=("pit", "backfill"), required=True)
     parser.add_argument("--active", action="store_true")
@@ -205,7 +207,7 @@ def add_scope_arguments(parser) -> None:
 
 def scope_from_arguments(args) -> Scope:
     space = load_space(args.space)
-    inputs = Inputs(args.silver, args.collections, TopicInputs(args.input, RightsStore(args.rights), space),
+    inputs = Inputs(args.silver, args.collections, TopicInputs(args.input, RightsStore(args.rights) if args.rights else None, space),
                     TopicCatalog(args.catalog, space, load_policy(args.policy)))
     return Scope(inputs, args.topic_gold_profile, args.topic_gold_generation, args.mode, args.active)
 
@@ -282,7 +284,7 @@ def population_signatures(rows: dict) -> dict:
 
 
 def expected_population(scope: Scope, parent: dict, members: list[dict], catalog: dict) -> dict:
-    prior = RightsSnapshot.parse(parent["input_capture"]["rights"])
+    prior = captured_eligibility(parent["input_capture"])
     with scope.guard(parent, require_head=scope.active) as current:
         return population_signatures(projected_rows(*eligible_projection(
             members, catalog, prior, current, instant(parent["input_as_of"]), datetime.now(UTC))))

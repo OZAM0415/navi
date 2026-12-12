@@ -22,6 +22,7 @@ from api.topic_serving import ActiveTopicRepository
 
 TOPIC_PATH = "/api/v1/topics"
 TOPIC_SEARCH_PATH = f"{TOPIC_PATH}/search"
+TOPIC_V2_PATH = "/api/v2/topics"
 
 
 def topic_router(
@@ -112,7 +113,7 @@ def topic_router(
 
 
 def is_topic_path(path: str) -> bool:
-    return path == TOPIC_PATH or path.startswith(TOPIC_PATH + "/")
+    return any(path == prefix or path.startswith(prefix + "/") for prefix in (TOPIC_PATH, TOPIC_V2_PATH))
 
 
 class TopicNoStore:

@@ -20,6 +20,7 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from ai.consumer import EmbeddingClient
 from analysis.topic_serving_store import INVALID as TOPIC_PROFILE_ERRORS
+from analysis.topic_singletons import TopicSingletonStore
 from api import schemas as s
 from api import service
 from api.operations_status import PATH as OPERATIONS_STATUS_PATH, OperationsStatus, operations_status
@@ -27,6 +28,7 @@ from api.repository import ReadState, Repository
 from api.topic_profile import RealTopicRepository, TopicProfile
 from api.topic_routes import TOPIC_SEARCH_PATH, TopicNoStore, is_topic_path, topic_router
 from api.topic_serving import ActiveTopicRepository
+from api.topic_singleton_routes import singleton_router
 
 PREFIX = "/api/v1"
 MAX_SEARCH_BYTES = 32 * 1024
@@ -183,6 +185,15 @@ def create_app(settings: Settings | None = None, *, topic_repository: ActiveTopi
     app.include_router(topic_router(
         topic_repository, topic_client, search_slots, dataset=topic_dataset, open_candidates=open_candidates,
     ))
+    # Reuse the server-selected input paths. The v2 data itself lives in a separate publication.
+    if not topic_preview:
+        singleton_profile = settings.topic_real_root / "topic-profile.json" if settings.topic_real_root else settings.topic_profile
+
+        def open_singletons(reference):
+            store = TopicSingletonStore.from_profile(singleton_profile, topic_dataset, real_root=settings.topic_real_root)
+            return store.read_active(reference)
+
+        app.include_router(singleton_router(open_singletons if singleton_profile is not None else None))
 
     @app.exception_handler(RequestValidationError)
     async def invalid_request(_request, _error):

@@ -1,13 +1,14 @@
 const eventApi = /^\/api\/v1\/(?:status|events(?:\/[a-zA-Z0-9_%.-]+(?:\/(?:timeline|industries|documents))?)?|trends|industries|sources)$/
 const topicRoot = '/api/v1/topics'
 const topicDetail = /^\/api\/v1\/topics\/([^/]+)(?:\/(?:timeline|documents|events|industries))?$/
+const singletonApi = /^\/api\/v2\/topics(?:\/topic-v2-[a-f0-9]{64})?$/
 const maxSearchBytes = 32 * 1024
 
 function expectedMethod(path) {
   if (path === '/api/v1/search' || path === `${topicRoot}/search`) return 'POST'
   if (path === '/health' || path === '/ready' || path === '/api/v1/operations/status'
       || path === topicRoot || path === `${topicRoot}/candidates` || path === `${topicRoot}/documents`
-      || eventApi.test(path)) return 'GET'
+      || eventApi.test(path) || singletonApi.test(path)) return 'GET'
   const segment = topicDetail.exec(path)?.[1]
   if (!segment) return undefined
   try {

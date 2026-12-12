@@ -11,19 +11,19 @@ from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from threading import Thread
 
-from analysis.source_rights import RightsStore
 from api.app import Settings, create_app
 from api.real_preview import create_real_preview_app
 from api.tests.http_runtime import request, running
 from api.topic_profile import RealTopicRepository
 from jobs.batch.topic_search_inputs import parquet_proof_location, read_snapshot
+from jobs.operations_pipeline import analysis_root, load
 from jobs.operations_runner import EXIT_TEMPORARY
 
 
 def scenario(root, synthetic):
     for name in ("collections", "embeddings"):
         shutil.copytree(synthetic / name, root / name)
-    for name in ("policy.json", "rights.json", ".rights.json.lock", "space.json"):
+    for name in ("policy.json", "space.json"):
         shutil.copy2(synthetic / name, root / name)
     target = root / "real-topic"
     target.mkdir(mode=0o700)
@@ -43,19 +43,20 @@ def scenario(root, synthetic):
             config = {
                 "schema_version": 1, "data_root": str(root), "collections": str(root / "collections"),
                 "silver": str(root / "silver"), "checkpoint": str(root / "checkpoint"),
-                "state_root": str(root / "operations"), "workspace": str(target), "rights": str(root / "rights.json"),
+                "state_root": str(root / "operations"), "workspace": str(target),
                 "space": str(root / "space.json"), "policy": str(root / "policy.json"), "scoring": str(scoring),
                 "spark_status_url": f"http://127.0.0.1:{server.server_port}/json/",
                 "enable_document_embedding": True, "search": True,
             }
             config_path = root / "operations.json"
             config_path.write_text(json.dumps(config))
+            scoped = analysis_root(load(config_path))
             command = [sys.executable, "-B", "-m", "jobs.operations_runner", "--config", str(config_path)]
-            env = {k: v for k, v in os.environ.items() if k != "NABI_AI_REAL_PREVIEW_TOKEN"}
+            env = {k: v for k, v in os.environ.items() if k not in {"NABI_AI_REAL_DOCUMENT_TOKEN", "NABI_AI_REAL_PREVIEW_TOKEN"}}
             subprocess.run([*command, "process"], env=env, check=True)
             pending = json.loads((root / "operations/v1/real/process/embedding/latest.json").read_bytes())
             assert pending["reason"] == "document_gpu_unavailable"
-            handoff = json.loads((target / "search-handoff.json").read_bytes())
+            handoff = json.loads((scoped / "search-handoff.json").read_bytes())
             prior = (root / "topic-profile.json").read_bytes()
             assert "search_root" not in json.loads(prior)
 
@@ -63,7 +64,7 @@ def scenario(root, synthetic):
             subprocess.run([*command, "process"], env=env, check=True)
             profile = json.loads((root / "topic-profile.json").read_bytes())
             assert profile["search_snapshots"] == [handoff["snapshot"]]
-            assert (target / "search-handoff.json").is_file()
+            assert (scoped / "search-handoff.json").is_file()
             second = (root / "topic-profile.json").read_bytes()
             checked = subprocess.check_output([*command, "process"], text=True, env=env)
             assert (root / "topic-profile.json").read_bytes() == second
@@ -82,7 +83,7 @@ def scenario(root, synthetic):
             exchange = next((old_snapshot / "exchange/documents").glob("*.json"))
             exchange.write_text("synthetic damage\n")
             subprocess.run([*command, "process"], env=env, check=True)
-            repaired = json.loads((target / "search-handoff.json").read_bytes())
+            repaired = json.loads((scoped / "search-handoff.json").read_bytes())
             assert repaired["generation"] == handoff["generation"] and repaired["snapshot"] != handoff["snapshot"]
             assert exchange.read_text() == "synthetic damage\n"
             subprocess.run([*command, "index"], env=env, check=True)
@@ -115,7 +116,7 @@ def scenario(root, synthetic):
             subprocess.run([*command, "process", "--job", "serving"], env=env, check=True)
             assert "search_snapshots" not in json.loads((root / "topic-profile.json").read_bytes())
             subprocess.run([*command, "process", "--job", "search_export"], env=env, check=True)
-            reexported = json.loads((target / "search-handoff.json").read_bytes())
+            reexported = json.loads((scoped / "search-handoff.json").read_bytes())
             assert reexported["generation"] == repaired["generation"] and reexported["snapshot"] != repaired["snapshot"]
             assert not proof.exists() and (prior_snapshot / "snapshot.json").read_bytes() == prior_manifest
             subprocess.run([*command, "index"], env=env, check=True)
@@ -139,25 +140,9 @@ def scenario(root, synthetic):
                 assert 0.60 <= group["min_similarity"] <= group["max_similarity"] <= 1.0
                 assert candidates["similarity_threshold"] == 0.60 and candidates["dataset"] == "real"
                 assert len(group["documents"]) == 3
-                assert all(doc["title"] and doc["url"] is None and doc["document_id"] is None
+                assert all(doc["title"] and doc["url"].startswith("https://www.korea.kr/fixture-") and doc["document_id"]
                            for doc in group["documents"])
-
-                rights = RightsStore(root / "rights.json")
-                policy, = rights.load().policies
-                display = {**policy["permissions"], "display_evidence": ["source", "doc_id", "revision_id"]}
-                rights.replace({"schema_version": 1, "policies": [{**policy, "permissions": display}]})
-                try:
-                    code, refreshed, _ = request(base, candidates_path)
-                    assert code == 200 and refreshed["candidate_generation"] == candidates["candidate_generation"]
-                    redacted, = refreshed["data"]["items"]
-                    assert len(redacted["documents"]) == 3
-                    assert all(doc["title"] is None and doc["url"] is None for doc in redacted["documents"])
-                    rights.replace({"schema_version": 1, "policies": [{**policy, "permissions": {
-                        **display, "analyze": None,
-                    }}]})
-                    assert request(base, candidates_path)[0] == 503
-                finally:
-                    rights.replace({"schema_version": 1, "policies": [policy]})
+                assert request(base, candidates_path + "?candidate_generation=" + "f" * 64)[0] == 409
                 assert request(base, candidates_path)[1] == candidates
             with running(create_app(Settings(root / "event", topic_real_root=root, operations_config=config_path))) as base:
                 assert request(base, "/ready")[0] == 503
@@ -174,9 +159,10 @@ def scenario(root, synthetic):
                 assert components["catalog"]["counts"] == {"topics": 0, "pending": 3}
                 assert components["faiss"]["publication"] == exact["publication"]
                 assert components["gpu"]["state"] == "unknown"
+            assert not list(root.rglob("*rights*.json"))
             print(json.dumps({"event": "operations_synthetic_complete", "gpu_unavailable": True, "search_repaired": True,
                               "parquet_proof_recovered": True, "http": status, "gold": handoff["generation"],
-                              "candidate_groups": len(candidates["data"]["items"]), "candidate_rights_revocation": "blocked",
+                              "candidate_groups": len(candidates["data"]["items"]), "source_scope": "policy-news",
                               "reused_jobs": sum(item["status"] == "skipped" for item in stages)}))
         finally:
             server.shutdown()

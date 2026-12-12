@@ -19,8 +19,8 @@ NOTIFICATION = "input_generation STRING, catalog_generation STRING, policy_key S
 MAX_NOTIFICATIONS = 128
 
 
-def require_separate(*paths: Path) -> None:
-    resolved = [path.resolve() for path in paths]
+def require_separate(*paths: Path | None) -> None:
+    resolved = [path.resolve() for path in paths if path is not None]
     for index, left in enumerate(resolved):
         if any(left.is_relative_to(right) or right.is_relative_to(left) for right in resolved[index + 1:]):
             raise ValueError("Topic input, catalog, notification, evidence and checkpoint paths must be separate")
@@ -29,7 +29,7 @@ def require_separate(*paths: Path) -> None:
 def enqueue(source: TopicInputs, catalog: TopicCatalog, queue: Path) -> str:
     """Expose only a committed, current input snapshot to Spark's file source."""
     with locked_input(source) as view:
-        generation, _ = catalog.read_current(view, source.rights.load())
+        generation, _ = catalog.read_current(view, source.eligibility())
         notice = {"input_generation": view.generation, "catalog_generation": generation, "policy_key": catalog.policy.key}
         key = digest(notice)
         path = queue / f"{key}.json"
@@ -59,7 +59,7 @@ class AssignmentWriter:
                 topics = []
                 if catalog_generation is not None:
                     data = self.catalog.read(catalog_generation)
-                    if not self.catalog.visible(data, view, self.source.rights.load()):
+                    if not self.catalog.visible(data, view, self.source.eligibility()):
                         raise ValueError("Pinned Topic catalog is no longer eligible")
                     topics = data["topics"]
                 committed = {
@@ -74,7 +74,7 @@ class AssignmentWriter:
             with locked_input(self.source, notice["input_generation"]) as current:
                 if current.rights_generation != committed["rights_generation"]:
                     raise ValueError("Rights changed after preparing Topic assignments")
-                if catalog_generation is not None and not self.catalog.visible(data, current, self.source.rights.load()):
+                if catalog_generation is not None and not self.catalog.visible(data, current, self.source.eligibility()):
                     raise ValueError("Pinned Topic catalog is no longer eligible")
                 if path.exists():
                     if json.loads(path.read_bytes()) != committed:
@@ -111,7 +111,11 @@ def run(source: TopicInputs, catalog: TopicCatalog, queue: Path, evidence: Path,
             raise PermissionError("Topic stream storage must be private")
     binding = {"queue": str(queue.resolve()), "evidence": str(evidence.resolve()),
                "input": str(source.root.resolve()), "catalog": str(catalog.root.resolve()),
-               "rights": str(source.rights.path), "policy_key": catalog.policy.key}
+               "policy_key": catalog.policy.key}
+    if source.rights is None:
+        binding["source_scope"] = source.scope.generation
+    else:
+        binding["rights"] = str(source.rights.path)
     with ExitStack() as locks:
         for path in (checkpoint, evidence):
             lock = locks.enter_context((path / ".writer.lock").open("a"))
@@ -142,14 +146,15 @@ def run(source: TopicInputs, catalog: TopicCatalog, queue: Path, evidence: Path,
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("command", choices=("enqueue", "stream"))
-    for name in ("input-root", "rights", "space", "policy", "catalog", "queue"):
+    for name in ("input-root", "space", "policy", "catalog", "queue"):
         parser.add_argument(f"--{name}", type=Path, required=True)
+    parser.add_argument("--rights", type=Path, help=argparse.SUPPRESS)
     for name in ("evidence", "checkpoint"):
         parser.add_argument(f"--{name}", type=Path)
     parser.add_argument("--available-now", action="store_true")
     args = parser.parse_args()
     space = load_space(args.space)
-    source = TopicInputs(args.input_root, RightsStore(args.rights), space)
+    source = TopicInputs(args.input_root, RightsStore(args.rights) if args.rights else None, space)
     catalog = TopicCatalog(args.catalog, space, load_policy(args.policy))
     require_separate(args.input_root, args.catalog, args.queue, args.rights)
     if args.command == "enqueue":

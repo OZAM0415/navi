@@ -54,6 +54,19 @@ test('the static article route is GET-only and is not a Topic identifier', async
   assert.equal(fetch.mock.callCount(), 1)
 })
 
+test('the v2 list and detail are read-only and stay out of isolated v1 preview', async context => {
+  const route = '/api/v2/topics'
+  const topic = `${route}/topic-v2-${'a'.repeat(64)}`
+  const forward = context.mock.method(globalThis, 'fetch', async () => Response.json({ dataset: 'real' }))
+  assert.equal((await request(route)).status, 200)
+  assert.equal((await request(topic)).status, 200)
+  assert.equal((await request(topic, 'POST')).status, 405)
+  assert.equal((await request(`${topic}/industries`)).status, 404)
+  const preview = createApiProxy('http://127.0.0.1:18092', { topicOnly: true })
+  assert.equal((await request(route, 'GET', [], {}, preview)).status, 404)
+  assert.equal(forward.mock.callCount(), 2)
+})
+
 test('the shared Web proxy isolates unsupported Topic and API routes from upstream and SPA routing', async context => {
   const fetch = context.mock.method(globalThis, 'fetch', async () => assert.fail('Route must be rejected before upstream'))
   for (const [path, method, status, code] of [

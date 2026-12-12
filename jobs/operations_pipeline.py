@@ -13,11 +13,12 @@ from urllib.request import HTTPRedirectHandler, ProxyHandler, build_opener
 from uuid import uuid4
 
 from ai.contract import DIMENSION, model_for
+from ai.consumer import DeliveryError, EMBEDDING_RECONCILIATION, EmbeddingClient, document_embedding_token, embedding_state_ref
 from analysis.event_catalog import atomic_json
 from analysis.events import digest, utc
 from analysis.real_preview import validate_topic_space
 from analysis.search_contract import HASH, checksum, fsync_directory
-from analysis.source_rights import RightsStore, unique_fields
+from analysis.source_rights import unique_fields
 from analysis.topic_candidates import DEFAULT_THRESHOLD, TopicCandidateStore, checked_threshold
 from analysis.topic_catalog import TopicCatalog
 from analysis.topic_serving_store import check_files, pointer as serving_pointer, read_manifest
@@ -45,7 +46,6 @@ class Config:
     checkpoint: Path
     state_root: Path
     workspace: Path
-    rights: Path
     space: Path
     policy: Path
     scoring: Path
@@ -82,8 +82,9 @@ def load(path: Path) -> Config:
     raw = read(path)
     if type(raw.get("schema_version")) is not int or raw.pop("schema_version") != 1:
         raise ValueError("Unsupported operations configuration")
+    raw.pop("rights", None)  # Input compatibility with deployments that published policy-bound Topic v1.
     path_fields = (
-        "data_root", "collections", "silver", "checkpoint", "state_root", "workspace", "rights", "space", "policy",
+        "data_root", "collections", "silver", "checkpoint", "state_root", "workspace", "space", "policy",
         "scoring", "corroboration", "industry_workbook", "industry_profiles", "industry_settings",
         "industry_profile_source", "collection_approval",
     )
@@ -156,13 +157,20 @@ def spark_probe(config):
 
 
 def gpu_ready(config, token_name):
-    if not config.ai_origin or not os.getenv(token_name):
+    documents = token_name == "NABI_AI_REAL_DOCUMENT_TOKEN"
+    token = document_embedding_token() if documents else os.getenv(token_name)
+    if not config.ai_origin or not token:
         return False
     try:
-        expected = {**model_for("cuda").identity(), "status": "ready", "dimension": DIMENSION,
+        model = model_for("cuda")
+        expected = {**model.identity(), "status": "ready", "dimension": DIMENSION,
                     "inference_mode": "cuda"}
         status = local_status(config.ai_origin.rstrip("/") + "/ready")
         result = "ready" if all(status.get(key) == value for key, value in expected.items()) else "incompatible"
+        if result == "ready" and documents:
+            EmbeddingClient(config.ai_origin, token, timeout=3).verify_document_access(model)
+    except DeliveryError as error:
+        result = "unreachable" if error.retryable else "incompatible"
     except HTTPError as error:
         result = "not_ready"
         if error.fp is not None:
@@ -212,10 +220,26 @@ def result(row):
     return row.get("receipt") if row["status"] in ("succeeded", "skipped") else None
 
 
-def receipt_fields(*fields):
-    def verify(value):
-        return {key: value[key] for key in fields if key in value} if value else None
-    return verify
+EMBEDDING_OUTCOMES = (
+    "embedded", "already_final", "deferred", "retryable_error", "permanent_error",
+)
+
+
+def verify_embedding(directory: Path, result: dict | None) -> dict | None:
+    if not result or type(result.get("queue_candidates")) is not int or type(result.get("legacy_queue_count")) is not int:
+        return None
+    fields = (*EMBEDDING_OUTCOMES, "already_embedded", "already_failed", "invalid_silver_item")
+    counts = {field: result.get(field, 0) for field in fields}
+    if (any(type(value) is not int or value < 0 for value in counts.values())
+            or not 0 <= result["legacy_queue_count"] <= result["queue_candidates"]
+            or sum(counts[field] for field in EMBEDDING_OUTCOMES) != result["queue_candidates"]
+            or counts["already_embedded"] + counts["already_failed"] != counts["already_final"]):
+        return None
+    fingerprint = result.get("embedding_state_ref")
+    if not isinstance(fingerprint, str) or not HASH.fullmatch(fingerprint) or fingerprint != embedding_state_ref(directory):
+        return None
+    allowed = (*fields, "queue_candidates", "legacy_queue_count", "embedding_state_ref")
+    return {field: result[field] for field in allowed if field in result}
 
 
 def _last_checkpoint_log(directory):
@@ -310,13 +334,22 @@ def verified_silver(config, expected_bronze, previous=None):
         return None
 
 
+def analysis_root(config) -> Path:
+    directory = config.workspace / "source-scope-v1"
+    if directory.resolve() != directory:
+        raise ValueError("Expected a canonical source-scoped analysis directory")
+    return directory
+
+
 def model_inputs(config):
     space = load_space(config.space)
     validate_topic_space(space)
     if space.dataset != config.dataset:
         raise ValueError("Operations does not mix real and Mock inputs")
-    source = TopicInputs(config.workspace / "input", RightsStore(config.rights), space)
-    catalog = TopicCatalog(config.workspace / "catalog", space, load_policy(config.policy))
+    scoring_settings(read(config.scoring), space.dataset)
+    root = analysis_root(config)
+    source = TopicInputs(root / "input", None, space)
+    catalog = TopicCatalog(root / "catalog", space, load_policy(config.policy))
     return source, catalog
 
 
@@ -368,16 +401,16 @@ def prepare_industry(config, runner, common, *, build_profiles=True):
             job = run_job(
                 runner, "industry_profiles", [*evidence, *common], "jobs.batch.topic_industry_embeddings",
                 "--workbook", workbook, "--profiles", config.industry_profile_source, "--space", config.space,
-                "--rights", config.rights, "--endpoint", config.ai_origin, "--output", profiles,
+                "--endpoint", config.ai_origin, "--output", profiles,
                 verify=lambda _: {"sha256": checksum(profiles)} if profiles.is_file() else None,
             )
             if result(job) is None:
                 return None
     args = ("--workbook", workbook, "--profiles", profiles, "--settings", settings, "--space", config.space)
-    # Source validation and the model/profile rights checks run in the existing capture command.
-    captures = config.workspace / "industry-captures"
+    # Official table, model and profile evidence are checked by the capture command.
+    captures = analysis_root(config) / "industry-captures"
     receipt = run_job(runner, "industry_capture", [checksum(profiles), checksum(settings), *common],
-                      "jobs.batch.topic_industry_gold", "capture", *args, "--rights", config.rights,
+                      "jobs.batch.topic_industry_gold", "capture", *args,
                       "--capture-root", captures,
                       verify=lambda value: value if value and Path(value["capture"]).is_file() else None)
     info = result(receipt)
@@ -386,9 +419,9 @@ def prepare_industry(config, runner, common, *, build_profiles=True):
 
 def process(config: Config, runner: Runner, only: str | None) -> int:
     now = runner.clock()
-    root = config.workspace
+    root = analysis_root(config)
     bronze = files_ref(config.bronze.glob("source=policy-news/ingest_date=*/*.jsonl"))
-    verification_root = root / "silver-verification"
+    verification_root = config.workspace / "silver-verification"
     if bronze and (only is None or only == "silver"):
         row = run_job(
             runner, "silver", bronze, "jobs.streaming.bronze_to_silver", "--bronze-root", config.bronze,
@@ -408,31 +441,32 @@ def process(config: Config, runner: Runner, only: str | None) -> int:
             return row["exit_code"]
     elif only == "silver":
         return runner.skipped("silver", digest(bronze), "no_bronze")["exit_code"]
-    elif (silver_receipt := verified_silver(config, bronze)) is None:
-        return runner.blocked(only or "silver", digest(bronze), "silver_not_ready", retryable=True)["exit_code"]
+    else:
+        reference = digest(bronze)
+        silver_receipt = verified_silver(config, bronze, runner.completed_receipt("silver", reference))
+        if silver_receipt is None:
+            return runner.blocked(only or "silver", reference, "silver_not_ready", retryable=True)["exit_code"]
 
     src, catalog = model_inputs(config)
-    rights = src.rights.load()
-    eligibility = [rule["policy_id"] for rule in rights.policies if datetime.fromisoformat(rule["effective_from"]) <= now
-                   and (rule["expires_at"] is None or now < datetime.fromisoformat(rule["expires_at"]))]
-    common = [rights.generation, eligibility, checksum(config.space)]
+    source_scope = src.scope
+    common = [source_scope.generation, checksum(config.space)]
     silver = silver_receipt["silver_ref"]
-    state = root / "embeddings"
-    vector_paths = tuple((state / "v1/real/cuda").glob("*/*.json"))
+    state = config.workspace / "embeddings"
+    embedding_state = state / "v1/real/cuda"
+    vector_paths = tuple(embedding_state.glob("*/*.json"))
     retry_windows = []
     for path in vector_paths:
         row = read(path)
         if row["status"] in {"retryable_error", "in_progress"} and row.get("next_attempt_at_epoch", 0) <= now.timestamp():
             retry_windows.append([path.stem, row.get("attempt", 0)])
     if (only is None or only == "embedding") and config.enable_document_embedding:
-        embed_evidence = [silver, common, sorted(retry_windows)]
-        if gpu_ready(config, "NABI_AI_REAL_PREVIEW_TOKEN"):
+        embed_evidence = [EMBEDDING_RECONCILIATION, silver, common, sorted(retry_windows)]
+        if gpu_ready(config, "NABI_AI_REAL_DOCUMENT_TOKEN"):
             row = run_job(
-                runner, "embedding", embed_evidence, "jobs.embedding_pending", "--enable-real-preview",
+                runner, "embedding", embed_evidence, "jobs.embedding_pending",
                 "--silver-root", config.silver, "--state-root", state, "--dataset", "real",
-                "--inference-mode", "cuda", "--rights", config.rights, "--endpoint", config.ai_origin,
-                spark=config, verify=receipt_fields("embedded", "already_final", "blocked_source_rights",
-                                                    "delivery_blocked_source_rights", "retryable_error"),
+                "--inference-mode", "cuda", "--endpoint", config.ai_origin,
+                spark=config, verify=lambda value: verify_embedding(embedding_state, value),
             )
             if only:
                 return row["exit_code"]
@@ -448,16 +482,16 @@ def process(config: Config, runner: Runner, only: str | None) -> int:
         if value and current == value["generation"]:
             item = catalog.read(current)
             if item["input_generation"] == current_input and catalog.origins_current(
-                item, src.rights.load(), runner.clock(),
+                item, source_scope, runner.clock(),
             ):
                 return value
         return None
 
     scoped = ("--silver-root", config.silver, "--collection-root", config.collections, "--input-root", root / "input",
-              "--catalog", root / "catalog", "--rights", config.rights, "--space", config.space, "--policy", config.policy)
+              "--catalog", root / "catalog", "--space", config.space, "--policy", config.policy)
     as_of = max(utc(read(path / "metrics.json")["processed_at"]) for path in batch_directories(config.silver_real))
     if only is None or only == "topic_input":
-        evidence = operation_input_evidence(silver, rights, state, src.space, as_of, now)
+        evidence = operation_input_evidence(silver, source_scope, state, src.space, as_of, now)
         operation_ref = digest(evidence)
         _, snapshot_ref = select_silver(config.silver_real, as_of)
 
@@ -469,24 +503,28 @@ def process(config: Config, runner: Runner, only: str | None) -> int:
                 return None
             identity = current["identity"]
             if (identity.get("operation_input_ref") != operation_ref or identity["silver_snapshot"] != snapshot_ref
-                    or identity["rights_generation"] != rights.generation or identity["silver_as_of"] != as_of):
+                    or identity["rights_generation"] != source_scope.generation or identity["silver_as_of"] != as_of):
                 return None
             return {"generation": current["generation"]}
 
         row = run_job(
             runner, "topic_input", evidence,
             "jobs.batch.topic_input", "--silver-root", config.silver, "--embedding-state", state,
-            "--rights", config.rights, "--space", config.space, "--as-of", as_of, "--output", root / "input",
+            "--space", config.space, "--as-of", as_of, "--output", root / "input",
             "--operation-input-ref", operation_ref, "--silver-verification-root", verification_root,
             spark=config, verify=verify_input,
         )
         if only or not result(row):
             return row["exit_code"]
-    current_input = src.read_current()["generation"]
+    current = src.read_current()
+    if current is None:
+        return runner.blocked(only or "topic_input", digest([silver, common]), "topic_input_not_ready",
+                              retryable=True)["exit_code"]
+    current_input = current["generation"]
     if only in (None, "topic_candidates"):
         threshold = checked_threshold(config.candidate_similarity_threshold)
         candidate_root = root / "candidates"
-        candidates = TopicCandidateStore(candidate_root, src, config.silver_real)
+        candidates = TopicCandidateStore(candidate_root, src, config.silver_real, verification_root=verification_root)
 
         def verify_candidates(value):
             active = candidates.read_active()
@@ -499,13 +537,14 @@ def process(config: Config, runner: Runner, only: str | None) -> int:
         row = run_job(
             runner, "topic_candidates", [current_input, threshold, checksum(config.policy)],
             "jobs.batch.topic_candidates", "--silver", config.silver_real, "--input-root", root / "input",
-            "--rights", config.rights, "--space", config.space, "--policy", config.policy,
+            "--space", config.space, "--policy", config.policy, "--silver-verification-root", verification_root,
             "--input-generation", current_input, "--similarity-threshold", threshold, "--output", candidate_root,
             spark=config, verify=verify_candidates,
         )
         if result(row):
             publish(config.data_root / "topic-candidate-profile.json", {
-                "input": root / "input", "silver": config.silver_real, "rights": config.rights, "space": config.space,
+                "input": root / "input", "silver": config.silver_real, "space": config.space,
+                "silver_verification": verification_root,
             })
         if only:
             return row["exit_code"]
@@ -516,7 +555,7 @@ def process(config: Config, runner: Runner, only: str | None) -> int:
             runner, "catalog", [current_input, checksum(config.policy),
                                  checksum(config.corroboration) if config.corroboration else None],
             "jobs.batch.topic_catalog", "--input-root", root / "input", "--catalog", root / "catalog",
-            "--rights", config.rights, "--space", config.space, "--policy", config.policy, "--unit", current_input,
+            "--space", config.space, "--policy", config.policy, "--unit", current_input,
             *corroboration, spark=config, verify=verify_catalog,
         )
         if only or not result(row):
@@ -546,7 +585,7 @@ def process(config: Config, runner: Runner, only: str | None) -> int:
 
     def matches_capture(fixed):
         return (fixed["topic_input_generation"] == current_input and fixed["topic_catalog_generation"] == current_catalog
-                and fixed["rights_generation"] == rights.generation and digest(fixed["profile"]) == settings_id)
+                and fixed["rights_generation"] == source_scope.generation and digest(fixed["profile"]) == settings_id)
 
     def verify_capture(_):
         candidates = sorted(captures.glob("*.json"))
@@ -591,10 +630,11 @@ def process(config: Config, runner: Runner, only: str | None) -> int:
         if only or not result(row):
             return row["exit_code"]
     scope = ("--silver", config.silver_real, "--collections", config.collections, "--input", root / "input",
-             "--catalog", root / "catalog", "--rights", config.rights, "--space", config.space, "--policy", config.policy,
+             "--catalog", root / "catalog", "--space", config.space, "--policy", config.policy,
              "--topic-gold-profile", gold_profile, "--topic-gold-generation", generation, "--mode", "pit", "--active")
     profile = {"silver": config.silver_real, "collections": config.collections, "input": root / "input",
-               "catalog": root / "catalog", "rights": config.rights, "space": config.space, "policy": config.policy,
+               "catalog": root / "catalog", "space": config.space, "policy": config.policy,
+               "silver_verification": verification_root,
                "topic_gold_profile": gold_profile, "serving_root": root / "serving"}
     options = []
     if industry and only in (None, "industry", "serving"):
@@ -689,7 +729,7 @@ def index(config: Config, runner: Runner) -> int:
     from jobs.batch.topic_search import open_search
     from jobs.batch.topic_search_inputs import Scope
 
-    root = config.workspace
+    root = analysis_root(config)
     path = root / "search-handoff.json"
     if not config.search or not path.is_file():
         return runner.blocked("search_index", digest([config.search]), "search_export_not_ready", retryable=True)["exit_code"]
@@ -730,7 +770,7 @@ def index(config: Config, runner: Runner) -> int:
     row = run_job(
         runner, "search_index", evidence, "jobs.batch.topic_search", "build", "--silver", config.silver_real,
         "--collections", config.collections, "--input", root / "input", "--catalog", root / "catalog",
-        "--rights", config.rights, "--space", config.space, "--policy", config.policy, "--topic-gold-profile", gold_profile,
+        "--space", config.space, "--policy", config.policy, "--topic-gold-profile", gold_profile,
         "--topic-gold-generation", generation, "--mode", "pit", "--active", "--snapshot", snapshot, "--search-root", root / "search",
         verify=verify,
     )

@@ -1,6 +1,6 @@
 # NABI 독립 Job 실행 v1
 
-Cron, 수동 실행, 향후 실행 관리 도구는 같은 Job CLI를 사용한다. Spark·FAISS·Collector의 분석과 게시 규칙은 각 런타임의 기존 CLI가 적용한다. [실행기](../../jobs/operations_runner.py) · [권리 계약](../input/source_rights_v1.md) · [Serving 계약](../serving/topic_v1.md)
+Cron, 수동 실행, 향후 실행 관리 도구는 같은 Job CLI를 사용한다. Spark·FAISS·Collector의 분석과 게시 규칙은 각 런타임의 기존 CLI가 적용한다. [실행기](../../jobs/operations_runner.py) · [소스 범위](../../docs/adr/0016-source-scoped-private-analysis.md) · [Serving 계약](../serving/topic_v1.md)
 
 ## 실행 경계
 
@@ -20,7 +20,7 @@ Cron은 호스트 시계가 아니라 컨테이너의 UTC로 고정된 실행 �
 | 필드 | 의미 |
 | --- | --- |
 | `dataset`, `lane`, `job` | 실제·합성 데이터 분리와 기존 런타임 경계 |
-| `input_ref` | 작업이 선택한 불변 입력 참조 또는 세대·권리·논리 구간을 조합한 지문 |
+| `input_ref` | 작업이 선택한 불변 입력 참조 또는 세대·소스 범위·논리 구간을 조합한 지문 |
 | `run_id` | 데이터셋, 실행 경로, Job, 입력 참조의 안정적인 SHA-256 |
 | `attempt_id`, `attempt` | 실행을 실제 시작한 고유 시도와 횟수. 손상된 기존 산출물을 복구할 때 새 시도를 기록한다. |
 | `started_at`, `finished_at`, `elapsed_seconds` | UTC 실행 시각과 경과 시간 |
@@ -33,6 +33,8 @@ Cron은 호스트 시계가 아니라 컨테이너의 UTC로 고정된 실행 �
 Job별 `latest.json`, `last-success.json`, 논리 입력별 `inputs/*.json`, 시도별 `attempts/*.json`을 남긴다. `running` 기록을 동기화한 뒤 전경 프로세스를 시작한다. 최종 상태는 동기화한 JSON을 원자적으로 교체한다. 기존 상태가 성공이어도 동일 입력의 산출물을 검증할 수 있어야 재사용한다. 시도 도중 중단됐거나 게시 뒤 종료 코드 기록에 실패했으면 산출물을 먼저 확인한다. 기존 결과를 검증한 경우 새 실행 없이 완료를 복원한다. 외부 수집 시도의 결과가 모호하면 자동으로 같은 외부 요청을 재발행하지 않는다.
 
 Silver는 기존 Writer의 공유 잠금 아래 Spark 커밋·오프셋, 파일 소스 로그, 쿼리 ID와 Bronze·Silver 경로 연결을 확인한다. 커밋이 끝난 Silver 배치와 적격 Bronze 파일의 참조가 일치하면 첫 기동에서도 Spark를 제출하지 않고 완료를 등록한다. 배치가 만들어진 뒤 체크포인트 커밋이 남아 있으면 새 분석을 기다리며 Backend의 유효한 이전 게시물 조회는 계속된다.
+
+Embedding 실행 참조는 실행 버전, 검증된 Silver, 설정된 분석 소스 범위, 모델과 도래한 재시도를 포함한다. 완료 증표는 후보별 처리 결과가 집계와 일치하고 잠금 안에서 기록한 상태 파일 지문이 현재 파일과 일치할 때 재사용한다. 이전 증표나 유실된 파일을 발견하면 같은 대기열을 대조하며 정확한 리비전·모델의 기존 완료 벡터는 재사용한다. Topic Input 이후 새 파생물의 경로는 `workspace/source-scope-v1`이다. [대기열 재평가와 검증](../../docs/REAL_PIPELINE_OPERATIONS.md#실제-문서-대기열과-완료-증표)
 
 ## 결과와 중단
 

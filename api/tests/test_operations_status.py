@@ -3,6 +3,8 @@
 import json
 from dataclasses import replace
 
+import pytest
+
 from api.app import Settings, create_app
 from api.tests.http_runtime import request, running
 
@@ -32,6 +34,29 @@ def job(root, lane, name, *, file="latest", **record):
 
 def entries(result, key):
     return {row["name"]: row for row in result[key]}
+
+
+def test_document_access_probe_does_not_send_titles_or_run_inference():
+    from time import monotonic, sleep
+
+    from ai.consumer import DeliveryError, EmbeddingClient
+    from ai.contract import model_for
+    from ai.service import EmbeddingService, create_app as ai_app
+
+    model = model_for("cuda")
+    calls = []
+    service = EmbeddingService(model, "fixture-mock", loader=lambda _: calls.extend,
+                               real_document_token="fixture-document", real_query_token="fixture-query")
+    with running(ai_app(service)) as base:
+        deadline = monotonic() + 5
+        while request(base, "/ready")[0] != 200:
+            assert monotonic() < deadline
+            sleep(0.01)
+        EmbeddingClient(base, "fixture-document").verify_document_access(model)
+        for token, code in (("invalid-fixture", 401), ("fixture-mock", 403), ("fixture-query", 403)):
+            with pytest.raises(DeliveryError, match=f"^http_{code}$"):
+                EmbeddingClient(base, token).verify_document_access(model)
+    assert not calls
 
 
 def test_status_separates_last_result_success_counts_and_configuration(tmp_path, monkeypatch):
@@ -97,6 +122,31 @@ def test_corrupt_or_wrong_dataset_record_does_not_affect_other_jobs(tmp_path):
         assert components["gpu"]["state"] == "unknown"
         assert components["topic_input"]["counts"] == {"documents": 0}
         assert components["topic_candidates"]["counts"] == {}
+
+
+def test_embedding_counts_keep_job_outcomes_and_hide_legacy_rights_metrics(tmp_path):
+    root = tmp_path.resolve()
+    config_path = config(root, enable_document_embedding=True)
+    job(root, "process", "embedding", status="skipped", reason="verified_completion", finished_at=LATER)
+    cases = (
+        ({"blocked_source_rights": 3, "already_final": 3}, "healthy", "verified_completion"),
+        ({"queue_candidates": 3, "legacy_queue_count": 3, "already_embedded": 3,
+          "delivery_blocked_source_rights": 0}, "healthy", "verified_completion"),
+        ({"queue_candidates": 3, "deferred": 2, "retryable_error": 1}, "pending", "embedding_retry_pending"),
+        ({"queue_candidates": 3, "already_failed": 2, "permanent_error": 1}, "failed", "embedding_items_failed"),
+        ({"queue_candidates": 0, "embedded": 0}, "healthy", "verified_completion"),
+    )
+    with running(create_app(Settings(root / "event", topic_real_root=root, operations_config=config_path))) as base:
+        for metrics, state, reason in cases:
+            job(root, "process", "embedding", file="last-success", status="succeeded", finished_at=FINISH,
+                metrics=metrics, receipt={"embedding_state_ref": SECRET})
+            status, body, _ = request(base, STATUS)
+            assert status == 200 and SECRET not in json.dumps(body)
+            row = entries(body, "components")["embedding"]
+            public = {key: value for key, value in metrics.items()
+                      if key not in {"blocked_source_rights", "delivery_blocked_source_rights"}}
+            assert (row["state"], row["reason"], row["counts"]) == (state, reason, public)
+            assert entries(body, "jobs")["embedding"]["result"] == "skipped"
 
 
 def test_operations_route_is_inactive_in_mock_and_preview(tmp_path):

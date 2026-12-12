@@ -68,6 +68,13 @@ export type OperationsStatus = {
   jobs: Array<JobStatus>
 }
 
+export type Page_SingletonTopicOverview_ = {
+  items: Array<SingletonTopicOverview>
+  limit: number
+  offset: number
+  total: number
+}
+
 export type Page_TopicCandidateSummary_ = {
   items: Array<TopicCandidateSummary>
   limit: number
@@ -100,6 +107,27 @@ export type SearchReady = {
   state: "ready"
   generation: string
   publication: string
+}
+
+export type SingletonTopicDetail = {
+  topic_id: string
+  representative: DocumentReference
+  representative_title: string | null
+  document_count: number
+  sources: Array<string>
+  first_discovered_at: string
+  updated_at: string
+  documents: Array<TopicDocument>
+}
+
+export type SingletonTopicOverview = {
+  topic_id: string
+  representative: DocumentReference
+  representative_title: string | null
+  document_count: number
+  sources: Array<string>
+  first_discovered_at: string
+  updated_at: string
 }
 
 export type TopicCandidateDocument = {
@@ -160,6 +188,22 @@ export type TopicEnvelope_Annotated_Union_TopicSearchTopics__TopicSearchDocument
   data: TopicSearchTopics | TopicSearchDocuments
 }
 
+export type TopicEnvelope_Page_SingletonTopicOverview__ = {
+  dataset: "mock" | "real"
+  serving_generation: string
+  serving_publication: string | null
+  topic_gold_generation: string
+  topic_catalog_generation: string
+  topic_input_generation: string
+  silver_snapshot: string
+  analysis_as_of: string
+  input_as_of: string
+  published_at: string
+  stale: boolean
+  features: TopicFeatures
+  data: Page_SingletonTopicOverview_
+}
+
 export type TopicEnvelope_Page_TopicDocument__ = {
   dataset: "mock" | "real"
   serving_generation: string
@@ -206,6 +250,22 @@ export type TopicEnvelope_Page_TopicTimelineWindow__ = {
   stale: boolean
   features: TopicFeatures
   data: Page_TopicTimelineWindow_
+}
+
+export type TopicEnvelope_SingletonTopicDetail_ = {
+  dataset: "mock" | "real"
+  serving_generation: string
+  serving_publication: string | null
+  topic_gold_generation: string
+  topic_catalog_generation: string
+  topic_input_generation: string
+  silver_snapshot: string
+  analysis_as_of: string
+  input_as_of: string
+  published_at: string
+  stale: boolean
+  features: TopicFeatures
+  data: SingletonTopicDetail
 }
 
 export type TopicEnvelope_TopicDetail_ = {
@@ -482,6 +542,8 @@ export type TopicResponses = {
   '/api/v1/topics/{topic_id}/documents': TopicEnvelope_Page_TopicDocument__
   '/api/v1/topics/{topic_id}/events': TopicEnvelope_TopicEventPage_
   '/api/v1/topics/{topic_id}/industries': TopicEnvelope_TopicIndustryGraph_
+  '/api/v2/topics': TopicEnvelope_Page_SingletonTopicOverview__
+  '/api/v2/topics/{topic_id}': TopicEnvelope_SingletonTopicDetail_
   '/api/v1/operations/status': OperationsStatus
 }
 

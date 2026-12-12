@@ -1,4 +1,4 @@
-"""Durable, single-writer consumption of approved Silver embedding items."""
+"""Durable, single-writer consumption of selected Silver embedding items."""
 import fcntl
 import json
 import math
@@ -6,18 +6,15 @@ import os
 import tempfile
 import time
 from collections import Counter
-from collections.abc import Callable, Iterable
-from contextlib import AbstractContextManager, ExitStack, contextmanager
+from collections.abc import Iterable
 from datetime import UTC, datetime
 from email.utils import parsedate_to_datetime
-from functools import partial
 from hashlib import sha256
-from http.client import HTTPConnection, HTTPException, HTTPSConnection
+from http.client import HTTPException
 from pathlib import Path
-from typing import TYPE_CHECKING
 from urllib.error import HTTPError
 from urllib.parse import urlsplit
-from urllib.request import HTTPHandler, HTTPRedirectHandler, HTTPSHandler, ProxyHandler, Request, build_opener
+from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
 
 from ai.contract import (
     DIMENSION, MAX_BODY, MAX_ITEMS, REAL_PREVIEW_SOURCE, REAL_PROFILE_SOURCE, REAL_QUERY_SOURCE,
@@ -25,12 +22,27 @@ from ai.contract import (
     load_json, make_item, model_for, utc_now, validate_silver_ids, vector_norm,
 )
 
-if TYPE_CHECKING:
-    from analysis.source_rights import RightsSnapshot, RightsStore
-
 MAX_RESPONSE = 2 * 1024 * 1024
 MAX_ATTEMPTS = 5
-SendGuard = Callable[[], AbstractContextManager[None]]
+RETRYABLE_HTTP_STATUS = {408, 429, 500, 502, 503, 504}
+EMBEDDING_RECONCILIATION = "silver-source-scope-v3"
+TERMINAL = {"embedded": "already_embedded", "permanent_error": "already_failed"}
+LEGACY_BLOCKED_STATUS = "blocked_source_rights"
+
+
+def document_embedding_token() -> str | None:
+    return os.getenv("NABI_AI_REAL_DOCUMENT_TOKEN") or os.getenv("NABI_AI_REAL_PREVIEW_TOKEN")
+
+
+def embedding_state_ref(directory: Path) -> str:
+    """Bind a successful reconciliation to the actual durable state files."""
+    files = {}
+    for path in sorted(directory.glob("*/*.json")):
+        if path.resolve() != path or not path.is_file():
+            raise ValueError("invalid_embedding_state_path")
+        with path.open("rb") as stream:
+            files[path.relative_to(directory).as_posix()] = sha256(stream.read()).hexdigest()
+    return sha256(json.dumps(files, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
 
 class DeliveryError(Exception):
@@ -43,52 +55,6 @@ class DeliveryError(Exception):
 class RejectRedirects(HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         return None
-
-
-class HandoffRejected(Exception):
-    """Keep authorization errors distinct from socket errors urllib wraps as URLError."""
-
-    def __init__(self, error: OSError) -> None:
-        super().__init__(str(error))
-        self.error = error
-
-
-class _GuardedConnection:
-    def __init__(self, *args, before_send: SendGuard, **kwargs) -> None:
-        self.before_send = before_send
-        super().__init__(*args, **kwargs)
-
-    def send(self, data) -> None:
-        if self.sock is None:
-            self.connect()
-        # The HTTP client can write headers and body separately. Check both writes,
-        # after connection setup and under the same lock used by policy replacement.
-        with ExitStack() as stack:
-            try:
-                stack.enter_context(self.before_send())
-            except OSError as error:
-                raise HandoffRejected(error) from error
-            super().send(data)
-
-
-class _GuardedHTTPConnection(_GuardedConnection, HTTPConnection):
-    pass
-
-
-class _GuardedHTTPSConnection(_GuardedConnection, HTTPSConnection):
-    pass
-
-
-def guarded_opener(before_send: SendGuard):
-    class GuardedHTTPHandler(HTTPHandler):
-        def http_open(self, request):
-            return self.do_open(partial(_GuardedHTTPConnection, before_send=before_send), request)
-
-    class GuardedHTTPSHandler(HTTPSHandler):
-        def https_open(self, request):
-            return self.do_open(partial(_GuardedHTTPSConnection, before_send=before_send), request)
-
-    return build_opener(ProxyHandler({}), RejectRedirects(), GuardedHTTPHandler(), GuardedHTTPSHandler())
 
 
 def retry_seconds(header: str | None) -> float:
@@ -110,45 +76,57 @@ class EmbeddingClient:
             raise ValueError("Expected an HTTP service origin without credentials, query, or path")
         if not token:
             raise ValueError("NABI_AI_TOKEN is required")
+        if not math.isfinite(timeout) or timeout <= 0:
+            raise ValueError("Embedding HTTP timeout must be finite and positive")
         self.url = base_url.rstrip("/") + "/internal/v1/embeddings"
         self.token, self.timeout = token, timeout
         self.opener = build_opener(ProxyHandler({}), RejectRedirects())
 
-    def send(
-        self, model: Model, dataset: str, items: list[Item], *, before_send: SendGuard | None = None,
-    ) -> dict[str, dict]:
-        if dataset == "real" and before_send is None:
-            raise ValueError("Real document delivery requires a rights guard")
-        return self._send(model, dataset, items, REAL_PREVIEW_SOURCE, before_send=before_send)[0]
+    def send(self, model: Model, dataset: str, items: list[Item]) -> dict[str, dict]:
+        return self._send(model, dataset, items, REAL_PREVIEW_SOURCE)[0]
 
     def send_query(self, model: Model, items: list[Item]) -> dict[str, dict]:
         return self._send(model, "real", items, REAL_QUERY_SOURCE)[0]
 
-    def send_profiles(
-        self, model: Model, items: list[Item], *, before_send: SendGuard,
-    ) -> tuple[dict[str, dict], str, str]:
-        return self._send(model, "real", items, REAL_PROFILE_SOURCE, before_send=before_send)
+    def send_profiles(self, model: Model, items: list[Item]) -> tuple[dict[str, dict], str, str]:
+        return self._send(model, "real", items, REAL_PROFILE_SOURCE)
+
+    def _request(self, body: bytes) -> Request:
+        return Request(self.url, data=body, method="POST", headers={
+            "Authorization": f"Bearer {self.token}", "Content-Type": "application/json",
+        })
+
+    def verify_document_access(self, model: Model) -> None:
+        """Prove the real document capability without sending a title or running inference."""
+        request = self._request(encode_request(model, "real", []))
+        try:
+            with self.opener.open(request, timeout=self.timeout):
+                pass
+        except HTTPError as error:
+            with error:
+                if error.code != 422:
+                    raise DeliveryError(f"http_{error.code}", error.code in RETRYABLE_HTTP_STATUS) from None
+                try:
+                    if load_json(error.read(1025)) == {"error_code": "invalid_batch_size"}:
+                        return
+                except (ValueError, OSError, HTTPException):
+                    pass
+        except (OSError, HTTPException):
+            raise DeliveryError("http_transport_error", True) from None
+        raise DeliveryError("document_capability_unverified", False)
 
     def _send(
-        self, model: Model, dataset: str, items: list[Item], source: str, *, before_send: SendGuard | None = None,
+        self, model: Model, dataset: str, items: list[Item], source: str,
     ) -> tuple[dict[str, dict], str, str]:
         request_body = encode_request(model, dataset, items, real_source=source)
-        request = Request(
-            self.url, data=request_body, method="POST",
-            headers={"Authorization": f"Bearer {self.token}", "Content-Type": "application/json"},
-        )
-        if before_send is not None and (not math.isfinite(self.timeout) or self.timeout <= 0):
-            raise ValueError("Guarded HTTP writes require a finite positive timeout")
-        opener = guarded_opener(before_send) if before_send is not None else self.opener
+        request = self._request(request_body)
         try:
-            with opener.open(request, timeout=self.timeout) as response:
+            with self.opener.open(request, timeout=self.timeout) as response:
                 body = response.read(MAX_RESPONSE + 1)
-        except HandoffRejected as error:
-            raise error.error from None
         except HTTPError as error:
             with error:
                 status = error.code
-                retry = status in {408, 429, 500, 502, 503, 504}
+                retry = status in RETRYABLE_HTTP_STATUS
                 raise DeliveryError(f"http_{status}", retry, retry_seconds(error.headers.get("Retry-After"))) from error
         except (OSError, HTTPException) as error:
             raise DeliveryError("http_transport_error", True) from error
@@ -198,32 +176,24 @@ def validate_response(model: Model, dataset: str, items: list[Item], data: dict)
     return validated
 
 
-class _RevokedDelivery(PermissionError):
-    def __init__(self, keys: set[str]) -> None:
-        super().__init__("embedding_rights_unavailable")
-        self.keys = keys
-
-
 class PendingConsumer:
     def __init__(
-        self, root: Path, model: Model, client: EmbeddingClient, *, dataset: str = "mock",
-        rights: "RightsStore | None" = None,
+        self, root: Path, model: Model, client: EmbeddingClient | None, *, dataset: str = "mock",
     ) -> None:
         if dataset == "real":
-            if model != model_for("cuda") or rights is None:
-                raise ValueError("Real preview requires the pinned CUDA model and explicit rights")
-        elif dataset != "mock" or rights is not None:
+            if model != model_for("cuda"):
+                raise ValueError("Real document embedding requires the pinned CUDA model")
+        elif dataset != "mock":
             raise ValueError("Invalid embedding delivery dataset configuration")
         self.root = root / "v1" / dataset / model.inference_mode
         self.model, self.client = model, client
-        self.dataset, self.rights = dataset, rights
+        self.dataset = dataset
 
     def path(self, item: Item) -> Path:
         return self.root / item.embedding_key[:2] / f"{item.embedding_key}.json"
 
-    def _write(
-        self, item: Item, attempt: int, result: dict, *, check_before_replace: Callable[[], None] | None = None,
-    ) -> None:
+    def write(self, item: Item, attempt: int, result: dict) -> None:
+        self._check_item(item)
         path = self.path(item)
         path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         record = {
@@ -239,103 +209,21 @@ class PendingConsumer:
                 json.dump(record, temp, ensure_ascii=False, allow_nan=False)
                 temp.flush()
                 os.fsync(temp.fileno())
-            if check_before_replace is not None:
-                check_before_replace()
             os.replace(temporary, path)
         finally:
             temporary.unlink(missing_ok=True)
 
-    def _allowed(self, snapshot: "RightsSnapshot", item: Item, purpose: str, field: str, at: datetime) -> bool:
-        return snapshot.decide(
-            self.dataset, REAL_PREVIEW_SOURCE, item.doc_id, item.revision_id, purpose, (field,), at=at,
-        ).status == "allowed"
-
-    def _can_send(self, snapshot: "RightsSnapshot", item: Item) -> bool:
-        at = datetime.now(UTC)
-        return (self._allowed(snapshot, item, "embed", "title", at)
-                and self._allowed(snapshot, item, "persist_vector", "vector", at))
-
-    def write(self, item: Item, attempt: int, result: dict) -> bool:
-        if self.rights is not None:
-            self._check_item(item)
-            if "vector" in result:
-                with self.rights.locked(read_only=True, blocking=False):
-                    rights = self.rights.load()
-
-                    def permitted() -> None:
-                        if not self._allowed(rights, item, "persist_vector", "vector", datetime.now(UTC)):
-                            raise _RevokedDelivery({item.embedding_key})
-
-                    try:
-                        permitted()
-                        self._write(item, attempt, result, check_before_replace=permitted)
-                    except _RevokedDelivery:
-                        self._write(item, max(0, attempt - 1), {"status": "blocked_source_rights"})
-                        return False
-                    return True
-        self._write(item, attempt, result)
-        return True
-
-    def _prepare(self, items: list[tuple[Item, int]], counts: Counter) -> list[tuple[Item, int]]:
-        if self.rights is None:
-            for item, attempt in items:
-                self.write(item, attempt, {"status": "in_progress"})
-            return items
-
-        with self.rights.locked(read_only=True, blocking=False):
-            snapshot = self.rights.load()
-            prepared = []
-            for item, attempt in items:
-                if self._can_send(snapshot, item):
-                    self.write(item, attempt, {"status": "in_progress"})
-                    prepared.append((item, attempt))
-                else:
-                    counts["blocked_source_rights"] += 1
-            ready = []
-            for item, attempt in prepared:
-                # A grant can expire while the attempt records are being synced.
-                if self._can_send(snapshot, item):
-                    ready.append((item, attempt))
-                else:
-                    self.write(item, attempt - 1, {"status": "blocked_source_rights"})
-                    counts["blocked_source_rights"] += 1
-        return ready
-
-    @contextmanager
-    def _send_guard(self, batch: list[Item]):
-        with self.rights.locked(read_only=True, blocking=False):
-            rights = self.rights.load()
-            denied = {item.embedding_key for item in batch if not self._can_send(rights, item)}
-            if denied:
-                raise _RevokedDelivery(denied)
-            yield
-
     def process_batch(self, items: list[tuple[Item, int]], counts: Counter) -> None:
-        items = self._prepare(items, counts)
-        while items:
-            batch = [item for item, _ in items]
-            options = {"before_send": partial(self._send_guard, batch)} if self.rights is not None else {}
-            try:
-                outcomes = self.client.send(self.model, self.dataset, batch, **options)
-                retry_after = 0
-                break
-            except _RevokedDelivery as error:
-                for item, attempt in items:
-                    if item.embedding_key in error.keys:
-                        self._write(item, attempt - 1, {"status": "blocked_source_rights"})
-                        counts["blocked_source_rights"] += 1
-                items = [(item, attempt) for item, attempt in items if item.embedding_key not in error.keys]
-            except BlockingIOError:
-                for item, attempt in items:
-                    self._write(item, attempt - 1, {"status": "in_progress"})
-                raise
-            except DeliveryError as error:
-                status = "retryable_error" if error.retryable else "permanent_error"
-                outcomes = {item.embedding_key: {"status": status, "error_code": str(error)} for item in batch}
-                retry_after = error.retry_after
-                break
-        else:
-            return
+        for item, attempt in items:
+            self.write(item, attempt, {"status": "in_progress"})
+        batch = [item for item, _ in items]
+        try:
+            outcomes = self.client.send(self.model, self.dataset, batch)
+            retry_after = 0
+        except DeliveryError as error:
+            status = "retryable_error" if error.retryable else "permanent_error"
+            outcomes = {item.embedding_key: {"status": status, "error_code": str(error)} for item in batch}
+            retry_after = error.retry_after
 
         for item, attempt in items:
             outcome = outcomes[item.embedding_key]
@@ -345,8 +233,8 @@ class PendingConsumer:
                     outcome["retry_exhausted"] = True
                 else:
                     outcome["next_attempt_at_epoch"] = time.time() + max(retry_after, min(300, 2 ** attempt))
-            persisted = self.write(item, attempt, outcome)
-            counts[outcome["status"] if persisted else "blocked_source_rights"] += 1
+            self.write(item, attempt, outcome)
+            counts[outcome["status"]] += 1
 
     def _check_item(self, item: Item) -> None:
         if self.dataset == "real":
@@ -355,7 +243,60 @@ class PendingConsumer:
         if item != make_item(self.model, self.dataset, item.doc_id, item.revision_id, item.text):
             raise ContractError(422, "invalid_embedding_item")
 
-    def run(self, items: Iterable[Item]) -> dict:
+    def _saved(self, item: Item) -> dict:
+        path = self.path(item)
+        if path.is_symlink():
+            raise ValueError("invalid_embedding_state_path")
+        try:
+            state = load_json(path.read_bytes())
+        except FileNotFoundError:
+            return {}
+        identity = {**item.link(), "dataset": self.dataset, "dimension": DIMENSION,
+                    "inference_mode": self.model.inference_mode, "model_id": self.model.model_id,
+                    "model_revision": self.model.model_revision, "preprocessing_version": self.model.identity()["preprocessing_version"]}
+        if self.dataset == "real":
+            identity["source"] = REAL_PREVIEW_SOURCE
+        if any(type(state.get(key)) is not type(value) or state[key] != value for key, value in identity.items()):
+            raise ValueError("embedding_state_identity_mismatch")
+        if state.get("status") == "embedded":
+            try:
+                normalized = math.isclose(vector_norm(state.get("vector")), 1, abs_tol=1e-5)
+            except ValueError as error:
+                raise ValueError("embedding_state_vector_invalid") from error
+            if not normalized:
+                raise ValueError("embedding_state_vector_invalid")
+        if type(state.get("attempt", 0)) is not int or state.get("attempt", 0) < 0:
+            raise ValueError("invalid_embedding_attempt")
+        return state
+
+    def inspect(self, items: Iterable[Item]) -> dict:
+        """Observe the current plan without creating a writer directory or delivering titles."""
+        now = time.time()
+        counts: Counter = Counter()
+        seen = set()
+        for item in items:
+            self._check_item(item)
+            if item.embedding_key in seen:
+                continue
+            seen.add(item.embedding_key)
+            saved = self._saved(item)
+            status = saved.get("status")
+            if status in TERMINAL:
+                counts["already_final"] += 1
+                counts[TERMINAL[status]] += 1
+            elif saved.get("next_attempt_at_epoch", 0) > now:
+                counts["deferred"] += 1
+            elif saved.get("attempt", 0) >= MAX_ATTEMPTS:
+                counts["permanent_error"] += 1
+            else:
+                counts["would_embed"] += 1
+                if status == LEGACY_BLOCKED_STATUS:
+                    counts["recoverable_blocked_state"] += 1
+        return dict(counts)
+
+    def run(self, items: Iterable[Item], *, with_receipt: bool = False) -> dict:
+        if self.client is None:
+            raise ValueError("Embedding delivery requires a client")
         self.root.mkdir(mode=0o700, parents=True, exist_ok=True)
         counts: Counter = Counter()
         batch: dict[str, tuple[Item, int]] = {}
@@ -363,10 +304,12 @@ class PendingConsumer:
             fcntl.flock(lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
             for item in items:
                 self._check_item(item)
-                path = self.path(item)
-                existing = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
-                if existing.get("status") in {"embedded", "permanent_error"}:
+                existing = self._saved(item)
+                status = existing.get("status")
+                if status in TERMINAL:
                     counts["already_final"] += 1
+                    if with_receipt:
+                        counts[TERMINAL[status]] += 1
                     continue
                 if existing.get("next_attempt_at_epoch", 0) > time.time():
                     counts["deferred"] += 1
@@ -385,4 +328,4 @@ class PendingConsumer:
                 batch[item.embedding_key] = (item, attempt + 1)
             if batch:
                 self.process_batch(list(batch.values()), counts)
-        return dict(counts)
+            return dict(counts) | ({"embedding_state_ref": embedding_state_ref(self.root)} if with_receipt else {})

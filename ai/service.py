@@ -48,7 +48,7 @@ def safe_traceback(error: BaseException) -> list[dict[str, object]]:
 class EmbeddingService:
     def __init__(
         self, model: Model, token: str, timeout: float = 20, loader: Callable[[Model], Encode] = load_encoder,
-        *, real_preview_token: str | None = None, real_query_token: str | None = None,
+        *, real_document_token: str | None = None, real_query_token: str | None = None,
         real_profile_token: str | None = None,
     ) -> None:
         if not token or not token.isascii() or any(character.isspace() for character in token):
@@ -56,7 +56,7 @@ class EmbeddingService:
         if not 0 < timeout <= 300:
             raise ValueError("NABI_AI_TIMEOUT_SECONDS must be greater than 0 and at most 300")
         self.real_tokens = {source: value for source, value in (
-            (REAL_PREVIEW_SOURCE, real_preview_token), (REAL_QUERY_SOURCE, real_query_token),
+            (REAL_PREVIEW_SOURCE, real_document_token), (REAL_QUERY_SOURCE, real_query_token),
             (REAL_PROFILE_SOURCE, real_profile_token),
         ) if value is not None}
         if self.real_tokens and (model != model_for("cuda")
@@ -166,9 +166,10 @@ def create_app(service: EmbeddingService | None = None):
             if not token:
                 raise ValueError(f"NABI_AI_REAL_{name}_TOKEN is required for this capability")
             return token
+        document_token = os.getenv("NABI_AI_REAL_DOCUMENT_TOKEN") or capability("PREVIEW")
         service = EmbeddingService(
             model_for(os.getenv("NABI_AI_MODE", "mock")), os.environ.get("NABI_AI_TOKEN", ""),
-            float(os.getenv("NABI_AI_TIMEOUT_SECONDS", "20")), real_preview_token=capability("PREVIEW"),
+            float(os.getenv("NABI_AI_TIMEOUT_SECONDS", "20")), real_document_token=document_token,
             real_query_token=capability("QUERY"), real_profile_token=capability("PROFILE"),
         )
 

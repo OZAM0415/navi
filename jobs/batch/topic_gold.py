@@ -10,6 +10,7 @@ from analysis.events import digest
 from analysis.real_preview import topic_source
 from analysis.search_contract import checksum
 from analysis.source_rights import RightsSnapshot, RightsStore
+from analysis.source_scope import captured_eligibility, permits
 from analysis.topic_catalog import TopicCatalog
 from analysis.topics import load_policy, load_space
 from jobs.batch import topic_gold_publication as publication
@@ -66,7 +67,7 @@ def article_inputs(spark, inputs, snapshot, batches, members, catalog):
         latest = (latest.join(first, DOC_KEY, "left").drop("collected_at")
                   .withColumnRenamed("first_observed", "collected_at"))
 
-    rights = RightsSnapshot.parse(snapshot["rights"])
+    rights = captured_eligibility(snapshot)
     at = instant(snapshot["input_as_of"])
     authorized = [
         (dataset, row["source"], row["doc_id"], row["revision_id"], permitted(rights, row, "publisher", at, dataset))
@@ -159,19 +160,20 @@ def processed_coverage(spark, inputs, snapshot, batches, latest, lineage, eligib
     # A matching Bronze hash is a per-row proof. A source-level count alone cannot prove processing.
     expected = seen.join(links.select("file_key", "window_epoch"), "file_key").select(*SOURCE_KEY, "doc_id").distinct()
     eligible_keys = eligible.select(*REVISION_KEY).withColumn("eligible", F.lit(True))
-    rights = RightsSnapshot.parse(snapshot["rights"])
+    rights = captured_eligibility(snapshot)
     at = instant(snapshot["input_as_of"])
 
     def allowed(source, doc_id=None, revision_id=None):
         fields = (("persist_vector", "vector"), ("analyze", "vector"), ("analyze", settings.time_basis))
-        return all(rights.decide(dataset, source, doc_id, revision_id, purpose, (field,), at=at).status == "allowed"
+        return all(permits(rights, dataset, source, doc_id, revision_id, purpose, (field,), at=at)
                    for purpose, field in fields)
 
     defaults = spark.createDataFrame(
         [(source, allowed(source)) for source in settings.sources], "source string, default_allowed boolean",
     )
     exception_keys = sorted({
-        (row["source"], row["doc_id"], row["revision_id"]) for row in rights.policies
+        (row["source"], row["doc_id"], row["revision_id"]) for row in (
+            rights.policies if isinstance(rights, RightsSnapshot) else ())
         if row["dataset"] == dataset and row["source"] in settings.sources and "doc_id" in row
     })
     exceptions = spark.createDataFrame(
@@ -286,8 +288,9 @@ def run(spark, inputs: Inputs, snapshot: dict, root: Path, *, mode: str, active:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("command", choices=("capture", "run", "read"))
-    for name in ("silver-root", "collection-root", "input-root", "catalog", "rights", "space", "policy"):
+    for name in ("silver-root", "collection-root", "input-root", "catalog", "space", "policy"):
         parser.add_argument(f"--{name}", type=Path, required=True)
+    parser.add_argument("--rights", type=Path, help=argparse.SUPPRESS)
     for name in ("profile", "capture-root", "capture", "gold-root"):
         parser.add_argument(f"--{name}", type=Path)
     parser.add_argument("--analysis-as-of", help="A past horizon for a backfill capture")
@@ -297,7 +300,7 @@ def main() -> None:
     args = parser.parse_args()
     space = load_space(args.space)
     inputs = Inputs(args.silver_root.resolve() / "v1" / space.dataset, args.collection_root.resolve(),
-                    TopicInputs(args.input_root, RightsStore(args.rights), space),
+                    TopicInputs(args.input_root, RightsStore(args.rights) if args.rights else None, space),
                     TopicCatalog(args.catalog, space, load_policy(args.policy)))
     root = args.capture_root if args.command == "capture" else args.gold_root
     if root is None:

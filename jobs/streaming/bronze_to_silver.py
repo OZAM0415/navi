@@ -169,9 +169,9 @@ class SilverWriter:
             pending = accepted.select("doc_id", "revision_id", "source", "is_mock", "processed_at").withColumn(
                 "pending_id", hash_struct("doc_id", "revision_id")
             ).withColumn(
-                "status", F.lit("pending" if self.dataset == "mock" else "blocked_source_rights")
+                "status", F.lit("pending")
             ).withColumn(
-                "reason", F.lit("ai_endpoint_unconfigured" if self.dataset == "mock" else "embedding_permission_unverified")
+                "reason", F.lit("ai_endpoint_unconfigured" if self.dataset == "mock" else "awaiting_embedding")
             )
             lineage = classified.select(*LINEAGE_FIELDS, "is_duplicate")
 
@@ -251,9 +251,17 @@ class SilverWriter:
                     raise ValueError("Legacy Silver metrics differ from committed Bronze")
                 for name, expected in tables:
                     actual = session.read.parquet(str(batch / name))
-                    if (actual.schema.simpleString() != expected.schema.simpleString()
-                            or expected.exceptAll(actual).union(actual.exceptAll(expected)).limit(1).count()):
+                    if actual.schema.simpleString() != expected.schema.simpleString():
                         raise ValueError(f"Legacy Silver {name} differs from committed Bronze")
+                    if not expected.exceptAll(actual).union(actual.exceptAll(expected)).limit(1).count():
+                        continue
+                    if name == "embedding_pending" and self.dataset == "real":
+                        legacy = expected.withColumn("status", F.lit("blocked_source_rights")).withColumn(
+                            "reason", F.lit("embedding_permission_unverified"),
+                        )
+                        if not legacy.exceptAll(actual).union(actual.exceptAll(legacy)).limit(1).count():
+                            continue
+                    raise ValueError(f"Legacy Silver {name} differs from committed Bronze")
             if batch_inventory(batch) != before:
                 raise ValueError("Legacy Silver changed during verification")
             atomic_json(proof, batch_proof(binding, batch_id, before))

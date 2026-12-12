@@ -168,7 +168,7 @@ def test_catalog_counts_require_current_rights_even_without_time_field():
     inputs = SimpleNamespace(
         stable_heads=stable, current_input=lambda _: ({"generation":"new"}, [], []),
         source=SimpleNamespace(_read=lambda _: ({}, [row(vector_sha256="fixture-vector-hash")]),
-                               rights=SimpleNamespace(load=lambda: RightsSnapshot.parse(policy(rule(revoked=True))))),
+                               eligibility=lambda: RightsSnapshot.parse(policy(rule(revoked=True)))),
     )
     with pytest.raises(PermissionError, match="catalog contribution"):
         with current_rights(inputs, {"input_capture": snapshot}):

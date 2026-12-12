@@ -38,15 +38,15 @@ def test_snapshot_without_matching_spark_readback_is_not_reused(scenario, damage
 def index_lane(scenario, monkeypatch):
     scope, original, _, bindings, _ = scenario
     root = original.parent
-    workspace = root / "workspace"
+    config = SimpleNamespace(workspace=root / "workspace", search=True, silver_real=root / "silver",
+                             collections=root / "collections", space=root / "space", policy=root / "policy")
+    workspace = operations_pipeline.analysis_root(config)
     generation = bindings["topic_gold_generation"]
     snapshots = workspace / "search-snapshots" / generation
     snapshots.mkdir(parents=True)
     snapshot = original.rename(snapshots / original.name)
     (root / ".topic-search-snapshots").rename(snapshots / ".topic-search-snapshots")
     gold_profile = workspace / "gold"
-    config = SimpleNamespace(workspace=workspace, search=True, silver_real=root / "silver", collections=root / "collections",
-                             rights=root / "rights", space=root / "space", policy=root / "policy")
     operations_pipeline.publish(workspace / "search-handoff.json", {
         "generation": generation, "gold_profile": gold_profile, "snapshot": snapshot,
     })

@@ -1,20 +1,15 @@
 import asyncio
-import http.client
-import io
 import json
-from contextlib import nullcontext
-from datetime import UTC, datetime, timedelta
 
 import pytest
 
 from ai import consumer as pending_delivery
 from ai import service as ai_service
-from ai.consumer import PendingConsumer
+from ai.consumer import DeliveryError, PendingConsumer
 from ai.contract import ContractError, encode_request, make_item, model_for
 from ai.model import mock_encode
 from ai.service import EmbeddingService
 from ai.tests.http_peer import TOKEN
-from analysis.source_rights import RightsStore
 
 MODEL = model_for("cuda")
 PREVIEW_TOKEN = "synthetic-preview-token"
@@ -30,7 +25,7 @@ def request_body():
 
 def test_real_service_requires_the_dedicated_credential_and_document_title():
     async def exercise():
-        service = EmbeddingService(MODEL, TOKEN, loader=lambda _: mock_encode, real_preview_token=PREVIEW_TOKEN)
+        service = EmbeddingService(MODEL, TOKEN, loader=lambda _: mock_encode, real_document_token=PREVIEW_TOKEN)
         await service.start()
         real_access = service.authorize(f"Bearer {PREVIEW_TOKEN}")
         mock_access = service.authorize(f"Bearer {TOKEN}")
@@ -58,14 +53,16 @@ def test_real_service_requires_the_dedicated_credential_and_document_title():
 @pytest.mark.parametrize("model,token", [(model_for("cpu"), PREVIEW_TOKEN), (MODEL, TOKEN)])
 def test_real_service_refuses_cpu_and_shared_token(model, token):
     with pytest.raises(ValueError):
-        EmbeddingService(model, TOKEN, real_preview_token=token)
+        EmbeddingService(model, TOKEN, real_document_token=token)
 
 
-def test_http_preview_requires_explicit_server_mode_and_a_separate_token(monkeypatch):
+@pytest.mark.parametrize("legacy", [False, True])
+def test_http_documents_use_a_separate_token(monkeypatch, legacy):
     pytest.importorskip("fastapi")
     monkeypatch.setenv("NABI_AI_MODE", "cuda")
     monkeypatch.setenv("NABI_AI_TOKEN", TOKEN)
-    monkeypatch.setenv("NABI_AI_REAL_PREVIEW_TOKEN", PREVIEW_TOKEN)
+    monkeypatch.delenv("NABI_AI_REAL_DOCUMENT_TOKEN", raising=False)
+    monkeypatch.delenv("NABI_AI_REAL_PREVIEW_TOKEN", raising=False)
     monkeypatch.delenv("NABI_AI_ENABLE_REAL_PREVIEW", raising=False)
 
     async def mock_start(service):
@@ -96,192 +93,99 @@ def test_http_preview_requires_explicit_server_mode_and_a_separate_token(monkeyp
         assert await status(default_app, PREVIEW_TOKEN, real_body) == 401
         assert await status(default_app, TOKEN, real_body) == 403
 
-        monkeypatch.setenv("NABI_AI_ENABLE_REAL_PREVIEW", "1")
-        preview_app = ai_service.create_app()
-        async with preview_app.router.lifespan_context(preview_app):
+        if legacy:
+            monkeypatch.setenv("NABI_AI_REAL_PREVIEW_TOKEN", PREVIEW_TOKEN)
+            monkeypatch.setenv("NABI_AI_ENABLE_REAL_PREVIEW", "1")
+        else:
+            monkeypatch.setenv("NABI_AI_REAL_DOCUMENT_TOKEN", PREVIEW_TOKEN)
+        document_app = ai_service.create_app()
+        async with document_app.router.lifespan_context(document_app):
             await asyncio.sleep(0)
             mock_body = encode_request(MODEL, "mock", [make_item(MODEL, "mock", "query", "query", TITLE)])
-            assert await status(preview_app, TOKEN, real_body) == 403
-            assert await status(preview_app, PREVIEW_TOKEN, mock_body) == 403
-            assert await status(preview_app, PREVIEW_TOKEN, real_body) == 200
-            assert await status(preview_app, TOKEN, mock_body) == 200
+            assert await status(document_app, TOKEN, real_body) == 403
+            assert await status(document_app, PREVIEW_TOKEN, mock_body) == 403
+            assert await status(document_app, PREVIEW_TOKEN, real_body) == 200
+            assert await status(document_app, TOKEN, mock_body) == 200
 
     asyncio.run(exercise())
 
 
-def grants(permissions=None, **exception):
-    source = {
-        "policy_id": "fixture-base", "dataset": "real", "source": "policy-news",
-        "evidence_ref": "fixture/approval", "effective_from": "2020-01-01T00:00:00Z", "expires_at": None,
-        "permissions": {"embed": ["title"], "persist_vector": ["vector"]} if permissions is None else permissions,
-    }
-    rows = [source]
-    if exception:
-        rows.append({**source, "policy_id": "fixture-exception", "doc_id": DOC, "revision_id": REVISION, **exception})
-    return {"schema_version": 1, "policies": rows}
-
-
 class FixtureTransport:
-    def __init__(self, during_send=lambda: None):
+    def __init__(self):
         self.deliveries = []
-        self.during_send = during_send
 
-    def send(self, model, dataset, items, *, before_send=None):
-        with before_send() if before_send is not None else nullcontext():
-            self.deliveries.append(json.loads(encode_request(model, dataset, items)))
-        self.during_send()
+    def verify_document_access(self, model):
+        assert model == MODEL
+
+    def send(self, model, dataset, items):
+        self.deliveries.append(json.loads(encode_request(model, dataset, items)))
         return {item.embedding_key: {
             "status": "embedded", "vector": [1.0] + [0.0] * 1023, "embedded_at": "2026-12-09T00:00:00Z",
         } for item in items}
 
 
-@pytest.mark.parametrize("policy", [
-    grants({"embed": ["title"]}), grants({"embed": ["body"], "persist_vector": ["vector"]}),
-    grants(revoked=True), grants(expires_at=(datetime.now(UTC) - timedelta(days=1)).isoformat()),
-])
-def test_real_consumer_checks_both_current_grants_before_transport(tmp_path, policy):
-    rights = RightsStore(tmp_path / "rights.json")
-    rights.replace(policy)
-    client = FixtureTransport()
-    consumer = PendingConsumer(tmp_path / "state", MODEL, client, dataset="real", rights=rights)
-    item = make_item(MODEL, "real", DOC, REVISION, TITLE)
-
-    assert consumer.run([item]) == {"blocked_source_rights": 1}
-    assert not consumer.path(item).exists()
-    assert client.deliveries == []
-
-
-def test_real_consumer_blocks_expiry_between_recording_attempt_and_transport(tmp_path, monkeypatch):
-    access_ends = datetime(2026, 12, 9, tzinfo=UTC)
-
-    class Clock:
-        current = access_ends - timedelta(seconds=1)
-
-        @classmethod
-        def now(cls, tz):
-            return cls.current.astimezone(tz)
-
-    rights = RightsStore(tmp_path / "rights.json")
-    rights.replace(grants(expires_at=access_ends.isoformat()))
+def test_dry_run_recovers_legacy_blocks_and_reuses_existing_vectors(tmp_path):
     transport = FixtureTransport()
-    consumer = PendingConsumer(tmp_path / "state", MODEL, transport, dataset="real", rights=rights)
-    item = make_item(MODEL, "real", DOC, REVISION, TITLE)
-    store = consumer._write
-
-    def record_attempt(item, attempt, result):
-        store(item, attempt, result)
-        if result["status"] == "in_progress":
-            Clock.current = access_ends
-
-    monkeypatch.setattr(pending_delivery, "datetime", Clock)
-    monkeypatch.setattr(consumer, "_write", record_attempt)
-    assert consumer.run([item]) == {"blocked_source_rights": 1}
-    assert transport.deliveries == []
-    state = json.loads(consumer.path(item).read_bytes())
-    assert state["status"] == "blocked_source_rights" and state["attempt"] == 0
-
-
-def test_real_consumer_discards_vector_when_storage_grant_changes_before_response(tmp_path):
-    rights = RightsStore(tmp_path / "rights.json")
-    rights.replace(grants())
-
-    def revoke_storage():
-        rights.replace(grants(permissions={"embed": ["title"], "persist_vector": None}))
-
-    client = FixtureTransport(revoke_storage)
-    consumer = PendingConsumer(tmp_path / "state", MODEL, client, dataset="real", rights=rights)
-    item = make_item(MODEL, "real", DOC, REVISION, TITLE)
-    assert consumer.run([item]) == {"blocked_source_rights": 1}
-    state = json.loads(consumer.path(item).read_bytes())
-    assert state["status"] == "blocked_source_rights"
-    assert "vector" not in state and TITLE not in str(state)
-    assert len(client.deliveries) == 1
-
-    rights.replace(grants())
-    client.during_send = lambda: None
-    assert consumer.run([item]) == {"embedded": 1}
-    assert consumer.run([item]) == {"already_final": 1}
-    assert consumer.path(item).is_relative_to(tmp_path / "state" / "v1" / "real" / "cuda")
+    consumer = PendingConsumer(tmp_path / "state", MODEL, transport, dataset="real")
+    complete = make_item(MODEL, "real", DOC, REVISION, TITLE)
+    recover = make_item(MODEL, "real", "e" * 64, REVISION, TITLE)
+    assert consumer.run([complete]) == {"embedded": 1}
+    consumer.write(recover, 0, {"status": "blocked_source_rights"})
+    before = {item: consumer.path(item).read_bytes() for item in (complete, recover)}
+    assert consumer.inspect([complete, recover]) == {
+        "already_final": 1, "already_embedded": 1, "would_embed": 1, "recoverable_blocked_state": 1,
+    }
+    assert len(transport.deliveries) == 1
+    assert all(consumer.path(item).read_bytes() == data for item, data in before.items())
+    assert consumer.run([complete, recover]) == {"embedded": 1, "already_final": 1}
+    assert len(transport.deliveries) == 2
+    assert consumer.inspect([complete, recover]) == {"already_final": 2, "already_embedded": 2}
+    record = json.loads(consumer.path(recover).read_bytes())
+    assert record["attempt"] == 1 and record["source"] == "policy-news" and "title" not in record
+    assert consumer.path(complete).read_bytes() == before[complete]
     assert not (tmp_path / "state" / "v1" / "mock").exists()
-    state = json.loads(consumer.path(item).read_bytes())
-    assert (state["source"], state["dataset"], state["inference_mode"]) == ("policy-news", "real", "cuda")
-    assert state["vector"][:2] == [1.0, 0.0]
-    assert TITLE not in str(state)
 
 
-def revoke_before_request_write(monkeypatch, revoke):
-    """Substitute the wire only. urllib still builds and sends the real request."""
-    writes = []
-
-    class Socket:
-        def sendall(self, data):
-            writes.append(data)
-            raise ConnectionResetError("synthetic transport stopped")
-
-        def close(self):
-            pass
-
-    def connect(connection):
-        revoke()
-        connection.sock = Socket()
-
-    monkeypatch.setattr(http.client.HTTPConnection, "connect", connect)
-    return writes
-
-
-def test_real_consumer_blocks_revocation_committed_during_connect(tmp_path, monkeypatch):
-    rights = RightsStore(tmp_path / "rights.json")
-    rights.replace(grants())
-    writes = revoke_before_request_write(monkeypatch, lambda: rights.replace(grants(revoked=True)))
-    client = pending_delivery.EmbeddingClient("http://synthetic.invalid", TOKEN)
-    consumer = PendingConsumer(tmp_path / "state", MODEL, client, dataset="real", rights=rights)
+@pytest.mark.parametrize(("field", "invalid"), [
+    ("vector", [0.0] * 1024), ("dimension", 1023), ("inference_mode", "cpu"),
+    ("source", "mock"), ("revision_id", "b" * 64),
+])
+def test_real_consumer_rejects_mismatched_or_invalid_existing_state(tmp_path, field, invalid):
+    client = FixtureTransport()
+    consumer = PendingConsumer(tmp_path, MODEL, client, dataset="real")
     item = make_item(MODEL, "real", DOC, REVISION, TITLE)
+    assert consumer.run([item]) == {"embedded": 1}
+    saved = consumer.path(item)
+    forged = json.loads(saved.read_bytes())
+    forged[field] = invalid
+    saved.write_text(json.dumps(forged))
+    before = saved.read_bytes()
 
-    counts = consumer.run([item])
+    with pytest.raises(ValueError, match="embedding_state_"):
+        consumer.inspect([item])
+    with pytest.raises(ValueError, match="embedding_state_"):
+        consumer.run([item])
+    assert len(client.deliveries) == 1 and saved.read_bytes() == before
 
-    assert writes == []
-    assert counts == {"blocked_source_rights": 1}
-    state = json.loads(consumer.path(item).read_bytes())
-    assert state["status"] == "blocked_source_rights" and state["attempt"] == 0
 
-
-def test_real_socket_write_holds_rights_and_response_allows_revocation(tmp_path, monkeypatch):
-    rights = RightsStore(tmp_path / "rights.json")
-    rights.replace(grants())
+def test_real_retry_preserves_identity_and_backoff_without_a_policy_file(tmp_path, monkeypatch):
+    client = FixtureTransport()
+    consumer = PendingConsumer(tmp_path, MODEL, client, dataset="real")
     item = make_item(MODEL, "real", DOC, REVISION, TITLE)
-    written = bytearray()
+    now = [100.0]
+    monkeypatch.setattr(pending_delivery.time, "time", lambda: now[0])
 
-    class Socket:
-        def sendall(self, data):
-            with pytest.raises(BlockingIOError):
-                with rights.locked(exclusive=True, blocking=False):
-                    pytest.fail("policy replacement acquired the write lock during transmission")
-            written.extend(data)
+    def temporarily_unavailable(model, dataset, items):
+        assert model == MODEL and dataset == "real" and items == [item]
+        raise DeliveryError("http_503", True, retry_after=20)
 
-        def makefile(self, *_):
-            with rights.locked(exclusive=True, blocking=False):
-                pass
-            rights.replace(grants(permissions={"embed": ["title"], "persist_vector": None}))
-            body = json.dumps({
-                **MODEL.identity(), "dataset": "real", "dimension": 1024, "inference_mode": "cuda",
-                "inference_ms": 0, "results": [{
-                    **item.link(), "status": "embedded", "vector": [1.0] + [0.0] * 1023,
-                    "embedded_at": "2026-12-09T00:00:00Z",
-                }],
-            }).encode()
-            return io.BytesIO(f"HTTP/1.1 200 OK\r\nContent-Length: {len(body)}\r\n\r\n".encode() + body)
-
-        def close(self):
-            pass
-
-    def connect(connection):
-        connection.sock = Socket()
-
-    monkeypatch.setattr(http.client.HTTPConnection, "connect", connect)
-    client = pending_delivery.EmbeddingClient("http://synthetic.invalid", TOKEN)
-    consumer = PendingConsumer(tmp_path / "state", MODEL, client, dataset="real", rights=rights)
-
-    assert consumer.run([item]) == {"blocked_source_rights": 1}
-    assert TITLE.encode() in written
+    with monkeypatch.context() as outage:
+        outage.setattr(client, "send", temporarily_unavailable)
+        assert consumer.run([item]) == {"retryable_error": 1}
     state = json.loads(consumer.path(item).read_bytes())
-    assert state["status"] == "blocked_source_rights" and "vector" not in state
+    assert state["next_attempt_at_epoch"] == 120.0 and state["attempt"] == 1
+    assert consumer.run([item]) == {"deferred": 1} and client.deliveries == []
+    now[0] = 121.0
+    assert consumer.run([item]) == {"embedded": 1}
+    assert client.deliveries[0]["items"][0]["embedding_key"] == item.embedding_key
+    assert json.loads(consumer.path(item).read_bytes())["attempt"] == 2

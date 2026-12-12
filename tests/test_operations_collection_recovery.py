@@ -2,19 +2,16 @@
 
 import json
 import sys
-from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from hashlib import sha256
 from pathlib import Path
-from threading import Event
 from types import SimpleNamespace
 
 import pytest
 
 from analysis import event_catalog
 from analysis.events import digest
-from analysis.source_rights import RightsStore
 from collectors.nabi_collector.storage import CollectionStorage
 from jobs import operations_runner
 from jobs import operations_collection as collection
@@ -33,35 +30,28 @@ def forward(tmp_path, monkeypatch):
     clock = Clock
     now = clock.current
     slot = now.strftime("%Y%m%d-%H%M")
-    store = RightsStore(tmp_path / "rights.json")
-    policy = {
-        "dataset": "real", "source": "policy-news", "policy_id": "fixture", "evidence_ref": "synthetic:policy",
-        "effective_from": (now - timedelta(days=1)).isoformat(), "expires_at": None,
-        "permissions": {"collect": list(collection.METADATA), "persist_metadata": list(collection.METADATA)},
-    }
-
-    def grant(**changes):
-        store.replace({"schema_version": 1, "policies": [{**policy, **changes}]})
-
-    grant()
     approval = tmp_path / "approval.json"
-    approval.write_text(json.dumps({
+    source = {
         "schema_version": 1, "source": "policy-news", "forward_only": True,
         "evidence_ref": "synthetic:approval", "provider_conditions_ref": "synthetic:provider",
         "effective_from": (now - timedelta(days=1)).isoformat(),
         "expires_at": (now + timedelta(days=1)).isoformat(), "daily_calls": 2,
         "other_account_calls_reserved": 0, "quota_timezone": "UTC",
-    }))
-    config = SimpleNamespace(collection_approval=approval, rights=store.path, collections=tmp_path / "data",
-                             state_root=tmp_path / "state")
+    }
+
+    def configure(**changes):
+        event_catalog.atomic_json(approval, {**source, **changes})
+
+    configure()
+    config = SimpleNamespace(collection_approval=approval, collections=tmp_path / "data", state_root=tmp_path / "state")
     receipt = config.state_root / "collection-receipts" / f"{slot}.json"
     storage = CollectionStorage(config.collections, "policy-news", f"policy-news-forward-{slot}")
     calls = []
-    case = SimpleNamespace(clock=clock, grant=grant, storage=storage, receipt=receipt, calls=calls, license_code="1",
+    case = SimpleNamespace(clock=clock, configure=configure, storage=storage, receipt=receipt, calls=calls, license_code="1",
                            state_root=config.state_root,
                            source_empty=False)
 
-    def receive(_, day, audit, opener):
+    def receive(_, day, audit):
         calls.append(day)
         items = "" if case.source_empty else (
             "<NewsItem><NewsItemId>fixture</NewsItemId><Title>Synthetic title</Title>"
@@ -110,7 +100,7 @@ def interrupt_completion(monkeypatch):
 def test_collection_recovers_completion_after_expiry_and_repeated_interruption(forward, monkeypatch):
     publish_records = CollectionStorage.publish_records
     expires = forward.clock.current + timedelta(seconds=1)
-    forward.grant(expires_at=expires.isoformat())
+    forward.configure(expires_at=expires.isoformat())
 
     def publish_then_expire(*args, **kwargs):
         result = publish_records(*args, **kwargs)
@@ -126,10 +116,10 @@ def test_collection_recovers_completion_after_expiry_and_repeated_interruption(f
     bronze = next(forward.storage.bronze_dir.glob("*/*.jsonl"))
     original = bronze.read_bytes()
     code, row = forward.run()
-    assert code == 78 and row["reason"] == "collection_rights_unavailable"
+    assert code == 78 and row["reason"] == "collection_approval_unavailable"
     assert forward.storage.read_completion() is None
 
-    forward.grant()
+    forward.configure()
     with monkeypatch.context() as faults:
         interrupt_completion(faults)
         for _ in range(2):
@@ -260,12 +250,12 @@ def test_collection_does_not_reserve_new_attempt_when_slot_has_state_without_att
     assert existing.read_text() == "{}" and not forward.calls
 
 
-def test_collection_checks_current_rights_at_completion_rename_during_recovery(forward, monkeypatch):
+def test_collection_checks_collection_approval_at_completion_rename_during_recovery(forward, monkeypatch):
     with monkeypatch.context() as faults:
         interrupt_completion(faults)
         assert forward.run()[0] == 1
     expires = forward.clock.current + timedelta(seconds=1)
-    forward.grant(expires_at=expires.isoformat())
+    forward.configure(expires_at=expires.isoformat())
     sync = collection.fsync_directory
 
     def expire_during_verification(path):
@@ -276,9 +266,9 @@ def test_collection_checks_current_rights_at_completion_rename_during_recovery(f
     with monkeypatch.context() as faults:
         faults.setattr(collection, "fsync_directory", expire_during_verification)
         code, row = forward.run()
-        assert code == 78 and row["reason"] == "collection_recovery_rights_unavailable"
+        assert code == 78 and row["reason"] == "collection_approval_unavailable"
     assert forward.storage.read_completion() is None
-    forward.grant()
+    forward.configure()
     assert forward.run()[0] == 0
     assert forward.storage.read_completion().record_count == 1
     assert len(forward.calls) == 1
@@ -294,13 +284,13 @@ def interrupt_after_completion(monkeypatch):
     monkeypatch.setattr(CollectionStorage, "write_completion", write_then_interrupt)
 
 
-def test_collection_rechecks_rights_after_syncing_an_existing_marker(forward, monkeypatch):
+def test_collection_rechecks_collection_approval_after_syncing_an_existing_marker(forward, monkeypatch):
     with monkeypatch.context() as faults:
         interrupt_after_completion(faults)
         assert forward.run()[0] == 1
     marker = forward.storage.completion_path.read_bytes()
     expires = forward.clock.current + timedelta(seconds=1)
-    forward.grant(expires_at=expires.isoformat())
+    forward.configure(expires_at=expires.isoformat())
     sync = collection.fsync_directory
 
     def expire_while_syncing(path):
@@ -311,9 +301,9 @@ def test_collection_rechecks_rights_after_syncing_an_existing_marker(forward, mo
     with monkeypatch.context() as faults:
         faults.setattr(collection, "fsync_directory", expire_while_syncing)
         code, row = forward.run()
-    assert (code, row["status"], row["reason"]) == (78, "blocked", "collection_recovery_rights_unavailable")
+    assert (code, row["status"], row["reason"]) == (78, "blocked", "collection_approval_unavailable")
     assert forward.storage.completion_path.read_bytes() == marker
-    forward.grant()
+    forward.configure()
     assert forward.run()[1]["reason"] == "recovered_artifact"
     assert len(forward.calls) == 1
 
@@ -341,7 +331,7 @@ def observe_ledger_stage(monkeypatch, observe):
     ("existing_success", "verified_completion"),
     ("empty", "recovered_artifact"),
 ])
-def test_collection_rechecks_rights_at_the_staged_success_commit(forward, monkeypatch, prior, restored):
+def test_collection_rechecks_collection_approval_at_the_staged_success_commit(forward, monkeypatch, prior, restored):
     history = {}
     with monkeypatch.context() as faults:
         if prior == "missing_marker":
@@ -377,7 +367,7 @@ def test_collection_rechecks_rights_at_the_staged_success_commit(forward, monkey
         elif prior == "empty":
             forward.source_empty = True
     expires = forward.clock.current + timedelta(seconds=1)
-    forward.grant(expires_at=expires.isoformat())
+    forward.configure(expires_at=expires.isoformat())
     last_success = forward.state_root / "v1/real/collect/collect/last-success.json"
     historical = last_success.read_bytes() if last_success.exists() else None
 
@@ -387,47 +377,28 @@ def test_collection_rechecks_rights_at_the_staged_success_commit(forward, monkey
     with monkeypatch.context() as faults:
         observe_ledger_stage(faults, expire_at_commit)
         code, row = forward.run()
-    assert (code, row["status"], row["reason"]) == (78, "blocked", "collection_recovery_rights_unavailable")
+    assert (code, row["status"], row["reason"]) == (78, "blocked", "collection_approval_unavailable")
     assert all(path.read_bytes() == record for path, record in history.items())
     assert (last_success.read_bytes() if last_success.exists() else None) == historical
     if prior != "empty":
         assert forward.storage.read_completion().record_count == 1
-    forward.grant()
+    forward.configure()
     assert forward.run()[1]["reason"] == restored
     assert len(forward.calls) == 1
 
 
-def test_collection_holds_source_and_rights_locks_until_success_is_durable(forward, monkeypatch):
-    store = RightsStore(forward.state_root.parent / "rights.json")
-    tried = Event()
-    locked = []
+def test_collection_holds_source_lock_until_success_is_durable(forward, monkeypatch):
+    checked = []
 
-    def replace_policy():
-        try:
-            with store.locked(exclusive=True, blocking=False):
-                locked.append(False)
-        except BlockingIOError:
-            locked.append(True)
-        tried.set()
-        forward.grant(permissions={"collect": None, "persist_metadata": None})
+    def attempt_second_writer():
+        with pytest.raises(BlockingIOError):
+            with forward.storage.lock_source():
+                pass
+        checked.append(True)
 
-    with ThreadPoolExecutor(max_workers=1) as pool, monkeypatch.context() as faults:
-        pending = []
-
-        def attempt_replacement():
-            if not pending:
-                with pytest.raises(BlockingIOError):
-                    with forward.storage.lock_source():
-                        pass
-                pending.append(pool.submit(replace_policy))
-                assert tried.wait(timeout=5)
-                assert locked == [True]
-
-        observe_ledger_stage(faults, attempt_replacement)
-        assert forward.run()[1]["status"] == "succeeded"
-        pending[0].result(timeout=5)
-    assert forward.run()[1]["reason"] == "collection_rights_unavailable"
-    assert len(forward.calls) == 1
+    observe_ledger_stage(monkeypatch, attempt_second_writer)
+    assert forward.run()[1]["status"] == "succeeded"
+    assert checked and len(forward.calls) == 1
 
 
 @pytest.mark.parametrize("state", ["published", "source_empty", "filtered_empty"])

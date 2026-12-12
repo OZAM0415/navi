@@ -22,15 +22,17 @@ class TopicCandidateProfile(BaseModel):
 
     input: Path
     silver: Path
-    rights: Path
+    rights: Path | None = None
     space: Path
+    silver_verification: Path | None = None
 
     def open_candidates(self, *, real_root: Path | None = None) -> dict:
         from analysis.topic_candidates import TopicCandidateStore
 
         dataset = "real" if real_root is not None else "mock"
         root = self.input.parent / "candidates"
-        paths = (self.input, self.silver, self.rights, self.space, root)
+        paths = tuple(path for path in (self.input, self.silver, self.rights, self.space, self.silver_verification, root)
+                      if path is not None)
         if any(not path.is_absolute() for path in paths):
             raise ValueError("Candidate profile requires absolute paths")
         if real_root is not None and any(real_root not in path.parents or path.resolve() != path for path in paths):
@@ -39,8 +41,10 @@ class TopicCandidateProfile(BaseModel):
         if space.dataset != dataset or self.silver.parts[-2:] != ("v1", dataset):
             raise ValueError("Candidates require the server-selected dataset")
         validate_topic_space(space)
-        source = TopicInputs(self.input, RightsStore(self.rights), space)
-        return TopicCandidateStore(root=root, source=source, silver=self.silver).read_active()
+        source = TopicInputs(self.input, RightsStore(self.rights) if self.rights is not None else None, space)
+        store = TopicCandidateStore(root=root, source=source, silver=self.silver,
+                                    verification_root=self.silver_verification)
+        return store.read_active()
 
 
 class TopicProfile(BaseModel):
@@ -52,9 +56,10 @@ class TopicProfile(BaseModel):
     collections: Path
     input: Path
     catalog: Path
-    rights: Path
+    rights: Path | None = None
     space: Path
     policy: Path
+    silver_verification: Path | None = None
     industry_profile: Path | None = None
     industry_captures: Path | None = None
     search_root: Path | None = None
@@ -89,7 +94,7 @@ class TopicProfile(BaseModel):
             raise ValueError("Topic HTTP requires the server-selected active dataset profile")
         validate_topic_space(space)
         inputs = Inputs(self.silver, self.collections,
-                        TopicInputs(self.input, RightsStore(self.rights), space),
+                        TopicInputs(self.input, RightsStore(self.rights) if self.rights is not None else None, space),
                         TopicCatalog(self.catalog, space, load_policy(self.policy)))
         industry = IndustryLocation(self.industry_profile, self.industry_captures) if self.industry_profile else None
         search = SearchLocation(self.search_root, self.search_snapshots) if self.search_root else None
@@ -98,8 +103,8 @@ class TopicProfile(BaseModel):
         ))
 
     def open_candidates(self) -> dict:
-        return TopicCandidateProfile(input=self.input, silver=self.silver, rights=self.rights,
-                                     space=self.space).open_candidates()
+        return TopicCandidateProfile(input=self.input, silver=self.silver, rights=self.rights, space=self.space,
+                                     silver_verification=self.silver_verification).open_candidates()
 
 
 def profile_bytes(root: Path, name: str) -> bytes:

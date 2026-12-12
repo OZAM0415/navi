@@ -11,7 +11,7 @@ from pathlib import Path
 import numpy as np
 
 from analysis.events import EmbeddingSpace, digest
-from analysis.source_rights import RightsSnapshot
+from analysis.source_scope import captured_eligibility
 from analysis.topic_search_store import Guard, INVALID, Selection, publish, select
 from analysis.vector_search import unit_float32
 from jobs.batch.build_topic_faiss import load_indexes
@@ -39,7 +39,7 @@ def candidate_guard(
     scope: Scope, parent: dict, *, require_head: bool, inputs: tuple[list[dict], dict] | None = None,
 ) -> Guard:
     members, catalog = inputs if inputs is not None else scope.pinned(parent)[1:]
-    prior = RightsSnapshot.parse(parent["input_capture"]["rights"])
+    prior = captured_eligibility(parent["input_capture"])
     at = instant(parent["input_as_of"])
     pinned = {tuple(row[key] for key in REVISION_KEY): row for row in members}
     contributors = catalog_members(members, catalog)
@@ -96,7 +96,7 @@ def projected_rows_to_sets(projection) -> tuple[set, set, set]:
 def isolated_root(root: Path, scope: Scope, snapshot: Path, dataset: str | None) -> Path:
     for protected in (scope.parent_dir, scope.inputs.silver, scope.inputs.source.root,
                       scope.inputs.catalog.root, *collection_paths(scope.inputs.collections, dataset),
-                      scope.inputs.source.rights.path, snapshot):
+                      *scope.inputs.source.legacy_policy_paths, snapshot):
         if root.resolve().is_relative_to(protected.resolve()) or protected.resolve().is_relative_to(root.resolve()):
             raise ValueError("Use an independent Topic search output root")
     return root

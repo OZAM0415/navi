@@ -9,16 +9,14 @@ from collections.abc import Callable, Iterator
 from contextlib import ExitStack, contextmanager
 from dataclasses import asdict
 from datetime import UTC, date, datetime
-from functools import partial
 from hashlib import sha256
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-from ai.consumer import HandoffRejected, guarded_opener
 from analysis.event_catalog import atomic_json
 from analysis.events import digest, utc
 from analysis.search_contract import HASH, checksum, fsync_directory
-from analysis.source_rights import RightsStore, nonempty
+from analysis.source_rights import nonempty
 from collectors.nabi_collector.config import policy_news_settings
 from collectors.nabi_collector.policy_news import PolicyNewsError, ResponseAudit, _download
 from collectors.nabi_collector.policy_news_history import SnapshotCollector, inspect_response
@@ -28,7 +26,6 @@ from jobs.operations_pipeline import EXPECTED, read
 from jobs.operations_runner import BeforeCommit, Job
 
 SOURCE = "policy-news"
-METADATA = ("source_record_id", "title", "canonical_url", "publisher", "license_code", "approve_date_raw", "ministry_code")
 EMPTY_STATUSES = ("source_empty", "filtered_empty")
 RESPONSE_COUNTS = ("declared_count", "returned_count", "eligible_count", "rights_filtered_count", "deduplicated_count")
 
@@ -37,8 +34,8 @@ class CollectionUnverified(ValueError):
     """A reserved slot lacks enough local evidence to declare it complete."""
 
 
-class CollectionRightsUnavailable(PermissionError):
-    """The current collection policy does not authorize the operation."""
+class CollectionApprovalUnavailable(PermissionError):
+    """The configured source or forward collection window is unavailable."""
 
 
 def approved(path, at):
@@ -60,31 +57,23 @@ def approved(path, at):
     return approval, ZoneInfo(approval["quota_timezone"])
 
 
-def require_rights(rights, at):
-    if any(rights.decide("real", SOURCE, None, None, purpose, METADATA, at=at).status != "allowed"
-           for purpose in ("collect", "persist_metadata")):
-        raise CollectionRightsUnavailable("policy_news_collection_rights_unavailable")
-    # The API response is fetched in whole-day batches. Pause on item exceptions for review.
-    if any(rule["dataset"] == "real" and rule["source"] == SOURCE and "doc_id" in rule
-           and datetime.fromisoformat(rule["effective_from"]) <= at for rule in rights.policies):
-        raise CollectionRightsUnavailable("policy_news_collection_has_document_exceptions")
-
-
-def permit(store, at):
-    with store.locked(read_only=True, blocking=False):
-        require_rights(store.load(), at)
+def check_approval(path: Path, reference: str, *, day: date | None = None) -> None:
+    now = datetime.now(UTC)
+    try:
+        current, zone = approved(path, now)
+    except EXPECTED as error:
+        raise CollectionApprovalUnavailable("collection_approval_unavailable") from error
+    if digest(current) != reference or (day is not None and now.astimezone(zone).date() != day):
+        raise CollectionApprovalUnavailable("collection_approval_unavailable")
 
 
 @contextmanager
-def rights_guard(store):
-    with store.locked(read_only=True, blocking=False):
-        rights = store.load()
+def approval_guard(path: Path, reference: str, *, day: date):
+    def check():
+        check_approval(path, reference, day=day)
 
-        def check():
-            require_rights(rights, datetime.now(UTC))
-
-        check()
-        yield check
+    check()
+    yield check
 
 
 def is_checksum(value: object) -> bool:
@@ -192,7 +181,7 @@ def _verify_receipt(storage: CollectionStorage, evidence: dict, check: Callable[
             storage.write_completion(bronze, check_before_commit=check)
         fsync_directory(storage.completion_path.parent)
         fsync_directory(storage.completion_path.parent.parent)
-    except CollectionRightsUnavailable:
+    except CollectionApprovalUnavailable:
         raise
     except OSError:
         raise CollectionUnverified("collection_completion_unavailable") from None
@@ -203,13 +192,17 @@ def _verify_receipt(storage: CollectionStorage, evidence: dict, check: Callable[
 
 @contextmanager
 def collection_receipt(
-    storage: CollectionStorage, evidence_path: Path, slot: str, store: RightsStore, reservation: Path,
+    storage: CollectionStorage, evidence_path: Path, slot: str, approval_path: Path,
+    approval_ref: str, reservation: Path,
     *, expected_attempt: str | None = None,
 ) -> Iterator[tuple[dict | None, BeforeCommit | None, str | None]]:
     with ExitStack() as locks:
         try:
             locks.enter_context(storage.lock_source())
-            check = locks.enter_context(rights_guard(store))
+            def check():
+                check_approval(approval_path, approval_ref)
+
+            check()
             reserved = checked_reservation(reservation, digest([SOURCE, slot]))
             if expected_attempt is not None and reserved["attempt_id"] != expected_attempt:
                 raise CollectionUnverified("collection_reservation_unverified")
@@ -218,16 +211,16 @@ def collection_receipt(
             check()
         except CollectionUnverified as error:
             reason = str(error)
-        except CollectionRightsUnavailable:
-            reason = "collection_recovery_rights_unavailable"
+        except CollectionApprovalUnavailable:
+            reason = "collection_approval_unavailable"
         except EXPECTED:
             reason = "collection_recovery_unavailable"
         else:
             def check_before_commit() -> str | None:
                 try:
                     check()
-                except CollectionRightsUnavailable:
-                    return "collection_recovery_rights_unavailable"
+                except CollectionApprovalUnavailable:
+                    return "collection_approval_unavailable"
                 return None
 
             yield receipt, check_before_commit, None
@@ -239,15 +232,11 @@ def collect(config, runner):
     now = runner.clock()
     if config.collection_approval is None:
         return runner.blocked("collect", digest(["collect", "disabled"]), "collection_disabled")["exit_code"]
-    store = RightsStore(config.rights)
     try:
         approval, zone = approved(config.collection_approval, now)
     except EXPECTED:
         return runner.blocked("collect", digest(["collect", "approval"]), "collection_approval_unavailable")["exit_code"]
-    try:
-        permit(store, now)
-    except EXPECTED:
-        return runner.blocked("collect", digest(["collect", "rights"]), "collection_rights_unavailable")["exit_code"]
+    approval_ref = digest(approval)
     minutes = approval.get("slot_minutes", 30)
     window = now.replace(minute=(now.minute // minutes) * minutes, second=0, microsecond=0)
     day = now.astimezone(zone).date()
@@ -270,7 +259,8 @@ def collect(config, runner):
         if matching:
             previous_store = CollectionStorage(config.collections, SOURCE, f"policy-news-forward-{matching.stem}")
             reservation = job_dir / "inputs" / f"{entry['input_ref']}.json"
-            with collection_receipt(previous_store, matching, matching.stem, store, reservation,
+            with collection_receipt(previous_store, matching, matching.stem, config.collection_approval,
+                                    approval_ref, reservation,
                                     expected_attempt=entry["attempt_id"]) as (receipt, _, reason):
                 if receipt is not None:
                     continue
@@ -288,14 +278,15 @@ def collect(config, runner):
     elif calls >= approval["daily_calls"]:
         return runner.blocked("collect", ref, "collection_budget_reached")["exit_code"]
     command = (sys.executable, "-B", "-m", "jobs.operations_collection", str(config.collection_approval),
-               str(config.rights), str(config.collections), slot, day.isoformat(), str(evidence_path),
-               str(reservation))
+               str(config.collections), slot, day.isoformat(), str(evidence_path),
+               str(reservation), approval_ref)
     verification_reason = None
 
     @contextmanager
     def verify_locked(_):
         nonlocal verification_reason
-        with collection_receipt(storage, evidence_path, slot, store, reservation) as (receipt, check, reason):
+        with collection_receipt(storage, evidence_path, slot, config.collection_approval,
+                                approval_ref, reservation) as (receipt, check, reason):
             verification_reason = reason
             yield receipt, check
 
@@ -306,17 +297,18 @@ def collect(config, runner):
     return execution["exit_code"]
 
 
-def one_slot(approval_path, rights, collection, slot, day, evidence_path, receive=None, *, attempt_id=None):
+def one_slot(approval_path, collection, slot, day, evidence_path, receive=None, *,
+             attempt_id=None, expected_approval=None):
     now = datetime.now(UTC)
     approval, zone = approved(approval_path, now)
     if now.astimezone(zone).date() != day:
         raise ValueError("A new collection must target the current approved provider day")
-    store = RightsStore(rights)
-    permit(store, now)
     audit = ResponseAudit()
     collection_id = f"policy-news-forward-{slot}"
     storage = CollectionStorage(collection, SOURCE, collection_id)
     approval_id = digest(approval)
+    if expected_approval is not None and approval_id != expected_approval:
+        raise CollectionApprovalUnavailable("collection_approval_unavailable")
     evidence = {"approval_id": approval_id, "slot": slot, "source_day": day.isoformat(), "collection_id": collection_id,
                 "input_ref": digest([SOURCE, slot]), "attempt_id": attempt_id, "status": "request_reserved"}
     evidence["request_ref"] = request_ref(evidence)
@@ -328,22 +320,17 @@ def one_slot(approval_path, rights, collection, slot, day, evidence_path, receiv
         os.fsync(file.fileno())
     fsync_directory(evidence_path.parent)
     fsync_directory(evidence_path.parent.parent)
-    guarded_rights = partial(rights_guard, store)
-    if receive is None:
-        receive = partial(_download, opener=guarded_opener(guarded_rights))
     try:
         if storage.read_completion() is not None or storage.recover_completion() is not None:
             raise PolicyNewsError("collection_slot_requires_reconciliation")
-        try:
-            body = receive(policy_news_settings(os.environ), day, audit=audit)
-        except HandoffRejected as error:
-            raise error.error from None
+        check_approval(approval_path, approval_id, day=day)
+        body = (receive or _download)(policy_news_settings(os.environ), day, audit=audit)
         summary, records, issue = inspect_response(body, day, day, audit)
         if issue:
             raise PolicyNewsError(issue)
         if audit.http_status != 200 or audit.response_sha256 != sha256(body).hexdigest():
             raise PolicyNewsError("collection_response_unverified")
-        permit(store, datetime.now(UTC))
+        check_approval(approval_path, approval_id, day=day)
         evidence.update(**asdict(audit), eligible_count=len(records), status=(
             "prepared" if records else "filtered_empty" if summary["raw_count"] else "source_empty"
         ))
@@ -362,7 +349,8 @@ def one_slot(approval_path, rights, collection, slot, day, evidence_path, receiv
 
             run_collection(
                 SnapshotCollector(records), collection, collection_id,
-                publication_guard=guarded_rights, prepare_publication=prepare_publication,
+                publication_guard=lambda: approval_guard(approval_path, approval_id, day=day),
+                prepare_publication=prepare_publication,
             )
     except Exception as error:
         evidence.update(status="failed", reason=str(error) if isinstance(error, PolicyNewsError) else type(error).__name__,
@@ -375,12 +363,12 @@ def one_slot(approval_path, rights, collection, slot, day, evidence_path, receiv
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("approval", type=Path)
-    parser.add_argument("rights", type=Path)
     parser.add_argument("collections", type=Path)
     parser.add_argument("slot")
     parser.add_argument("day", type=date.fromisoformat)
     parser.add_argument("receipt", type=Path)
     parser.add_argument("reservation", type=Path)
+    parser.add_argument("approval_ref")
     args = parser.parse_args()
     # This implementation entrypoint is only used by the reservation-holding lane.
     try:
@@ -390,8 +378,8 @@ def main():
         reserved = checked_reservation(reservation, digest([SOURCE, args.slot]))
         if reserved["status"] != "running" or args.receipt.resolve() != expected_receipt.resolve():
             raise ValueError("An active collection reservation is required")
-        one_slot(args.approval, args.rights, args.collections, args.slot, args.day, args.receipt,
-                 attempt_id=reserved["attempt_id"])
+        one_slot(args.approval, args.collections, args.slot, args.day, args.receipt,
+                 attempt_id=reserved["attempt_id"], expected_approval=args.approval_ref)
     except Exception as error:
         parser.exit(1, json.dumps({"event": "collection_failed", "reason": type(error).__name__}) + "\n")
 

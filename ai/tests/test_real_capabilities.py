@@ -11,7 +11,7 @@ def test_cuda_real_capabilities_are_separated_by_source():
     model = model_for("cuda")
     service = EmbeddingService(
         model, "fixture-default", loader=lambda _: lambda texts: [[1.0] + [0.0] * (DIMENSION - 1) for _ in texts],
-        real_preview_token="fixture-news", real_query_token="fixture-query", real_profile_token="fixture-profile",
+        real_document_token="fixture-news", real_query_token="fixture-query", real_profile_token="fixture-profile",
     )
     item = make_item(model, "real", "a" * 64, "b" * 64, "Fixture")
     sources = (

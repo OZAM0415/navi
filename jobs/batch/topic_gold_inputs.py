@@ -11,14 +11,15 @@ from analysis.event_catalog import atomic_json
 from analysis.events import EmbeddingSpace, digest, utc
 from analysis.real_preview import topic_source, validate_topic_space
 from analysis.search_contract import HASH, checksum, fsync_directory
-from analysis.source_rights import RightsSnapshot, nonempty
+from analysis.source_rights import nonempty
+from analysis.source_scope import Eligibility, SourceScope, capture_eligibility, captured_eligibility, next_policy_boundary, permits
 from analysis.topic_catalog import TopicCatalog
 from collectors.nabi_collector.collection_runs import Window
 from collectors.nabi_collector.storage import CollectionStorage
 from jobs.batch.collection_coverage import COMPLETE, classify
 from jobs.batch.scoring import COMPONENTS, SCORING_VERSION, Settings
 from jobs.batch.topic_gold_publication import private_directory
-from jobs.batch.topic_input import TopicInputs, decisions
+from jobs.batch.topic_input import TopicInputs, matches_eligibility, member_eligibility
 from jobs.silver_snapshot import batch_directories, select_silver
 
 
@@ -171,7 +172,7 @@ class Inputs:
                          self.source.root / ".writer.lock"):
                 handle = locks.enter_context(path.open("rb"))
                 fcntl.flock(handle.fileno(), fcntl.LOCK_SH | fcntl.LOCK_NB)
-            locks.enter_context(self.source.rights.locked(read_only=True) if read_only else self.source.rights.locked())
+            locks.enter_context(self.source.policy_lock(read_only=read_only))
             yield
 
     def current_input(self, now: datetime, *, verify_policy_generation: bool = True) -> tuple[dict, list[dict], list[Path]]:
@@ -184,7 +185,7 @@ class Inputs:
         batches, reference = select_silver(self.silver, identity["silver_as_of"])
         if reference != identity["silver_snapshot"] or batches != batch_directories(self.silver):
             raise ValueError("Current Topic Input does not cover the fixed Silver head")
-        if verify_policy_generation:
+        if verify_policy_generation or self.source.rights is None:
             self.source._check_rights(identity["rights_generation"], members)
         return manifest, members, batches
 
@@ -237,7 +238,7 @@ def capture_inputs(inputs: Inputs, profile: dict, root: Path, analysis_as_of: st
         manifest, _, batches = inputs.current_input(start)
         catalog_generation = inputs.catalog.pointers().get("current")
         catalog = inputs.catalog.read(catalog_generation)
-        rights = inputs.source.rights.load()
+        rights = inputs.source.eligibility()
         if (catalog["input_generation"] != manifest["generation"]
                 or catalog["rights_generation"] != rights.generation
                 or catalog["silver_as_of"] != manifest["identity"]["silver_as_of"]):
@@ -259,7 +260,7 @@ def capture_inputs(inputs: Inputs, profile: dict, root: Path, analysis_as_of: st
     with inputs.stable_heads():
         verified, _, latest_batches = inputs.current_input(datetime.now(UTC))
         if (verified != manifest or latest_batches != batches or inputs.catalog.pointers().get("current") != catalog_generation
-                or inputs.source.rights.load().generation != rights.generation):
+                or inputs.source.eligibility().generation != rights.generation):
             raise ValueError("Topic Gold inputs changed during capture")
         known = datetime.now(UTC)
         if dataset == "real" and not inputs.catalog.origins_current(catalog, rights, known):
@@ -273,7 +274,7 @@ def capture_inputs(inputs: Inputs, profile: dict, root: Path, analysis_as_of: st
         "silver_snapshot": manifest["identity"]["silver_snapshot"], "silver_batches": [p.name for p in batches],
         "silver_files": files, "topic_input_generation": manifest["generation"],
         "topic_catalog_generation": catalog_generation,
-        "rights_generation": rights.generation, "rights": {"schema_version": 1, "policies": rights.policies},
+        "rights_generation": rights.generation, **capture_eligibility(rights),
         "coverage": collected, "coverage_snapshot": digest(collected), "scope_collections": scope_collections,
         "embedding_space": asdict(inputs.source.space), "topic_policy_key": inputs.catalog.policy.key,
     }
@@ -293,7 +294,7 @@ def read_capture(path: Path) -> dict:
     value = json_file(path)
     if (path.is_symlink() or digest(value) != path.stem or value.get("schema_version") != 1
             or value.get("dataset") not in {"mock", "real"} or digest(value["coverage"]) != value["coverage_snapshot"]
-            or RightsSnapshot.parse(value["rights"]).generation != value["rights_generation"]):
+            or captured_eligibility(value).generation != value["rights_generation"]):
         raise ValueError("Invalid Topic Gold input capture")
     return value
 
@@ -315,6 +316,12 @@ def pinned_inputs(inputs: Inputs, snapshot: dict) -> tuple[list[Path], list[dict
             or asdict(inputs.source.space) != snapshot["embedding_space"]
             or inputs.catalog.policy.key != snapshot["topic_policy_key"]):
         raise ValueError("Topic Gold input generations do not agree")
+    if "source_scope" in snapshot:
+        scope = captured_eligibility(snapshot)
+        if scope.generation != snapshot["rights_generation"] or any(
+            not matches_eligibility(scope, row, instant(snapshot["input_as_of"])) for row in members
+        ):
+            raise ValueError("Pinned Topic Input differs from the G01 source scope")
     if not all(HASH.fullmatch(row["coverage_generation"]) and
                digest({k: v for k, v in row.items() if k != "coverage_generation"}) == row["coverage_generation"]
                for row in snapshot["coverage"]):
@@ -322,9 +329,8 @@ def pinned_inputs(inputs: Inputs, snapshot: dict) -> tuple[list[Path], list[dict
     return batches, members, catalog
 
 
-def permitted(rights: RightsSnapshot, row: dict, field: str, at: datetime, dataset: str = "mock") -> bool:
-    return rights.decide(dataset, row["source"], row["doc_id"], row["revision_id"],
-                         "analyze", (field,), at=at).status == "allowed"
+def permitted(rights: Eligibility, row: dict, field: str, at: datetime, dataset: str = "mock") -> bool:
+    return permits(rights, dataset, row["source"], row["doc_id"], row["revision_id"], "analyze", (field,), at=at)
 
 
 def member_ref(row: dict) -> tuple[str, ...]:
@@ -334,24 +340,31 @@ def member_ref(row: dict) -> tuple[str, ...]:
 @contextmanager
 def _locked_current_rights(
     inputs: Inputs, identity: dict, *, exact_head: bool = False, serving_read: bool = False,
-) -> Iterator[tuple[bool, RightsSnapshot, Callable[[], None]]]:
+) -> Iterator[tuple[bool, Eligibility, Callable[[], None]]]:
     snapshot = identity["input_capture"]
     with inputs.stable_heads(read_only=True) if serving_read else inputs.stable_heads():
         now = datetime.now(UTC)
         manifest, current, _ = (inputs.current_input(now, verify_policy_generation=False)
                                  if serving_read else inputs.current_input(now))
-        rights = inputs.source.rights.load()
+        rights = inputs.source.eligibility()
         _, pinned = inputs.source._read(snapshot["topic_input_generation"])
         if serving_read:
             now = datetime.now(UTC)
-        historical = RightsSnapshot.parse(snapshot["rights"])
+        historical = captured_eligibility(snapshot)
+        if isinstance(historical, SourceScope) or isinstance(rights, SourceScope):
+            if historical != rights:
+                raise ValueError("Topic Gold source scope differs from the current dataset")
         dataset = snapshot.get("dataset", "mock")
         scope = scoring_settings(snapshot["profile"], dataset).time_basis
         refs = {member_ref(row) for row in current}
         captured = instant(snapshot["input_as_of"])
         for row in pinned:
+            if isinstance(rights, SourceScope):
+                if member_ref(row) not in refs or not matches_eligibility(rights, row, now):
+                    raise ValueError("Topic Gold contribution differs from the scoped current revision")
+                continue
             # Catalog counts also include members without permission for the selected time field.
-            if member_ref(row) not in refs or (serving_read and decisions(rights, row, now) is None):
+            if member_ref(row) not in refs or (serving_read and member_eligibility(rights, row, now) is None):
                 raise PermissionError("Topic Gold catalog contribution no longer meets current rights or revision")
             if permitted(historical, row, scope, captured, dataset) and (
                 not permitted(rights, row, scope, now, dataset) or (permitted(historical, row, "publisher", captured, dataset)
@@ -367,11 +380,7 @@ def _locked_current_rights(
         if exact_head and stale:
             raise ValueError("Topic Gold active inputs changed before publication")
 
-        boundary = None
-        if serving_read:
-            times = (instant(policy[key]) for policy in rights.policies
-                     for key in ("effective_from", "expires_at") if policy[key] is not None)
-            boundary = min((value for value in times if value > now), default=None)
+        boundary = next_policy_boundary(rights, now) if serving_read else None
 
         def check_time() -> None:
             if boundary is not None and datetime.now(UTC) >= boundary:
@@ -393,7 +402,7 @@ def current_rights(
 
 @contextmanager
 def serving_rights(inputs: Inputs, identity: dict, *, exact_head: bool) -> Iterator[
-    tuple[RightsSnapshot, Callable[[], None]]
+    tuple[Eligibility, Callable[[], None]]
 ]:
     """Keep the Serving snapshot locked while the caller checks its time boundary."""
     with _locked_current_rights(inputs, identity, exact_head=exact_head, serving_read=True) as checked:

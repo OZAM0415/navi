@@ -66,17 +66,18 @@ def test_real_serving_marks_missing_industry_profiles_unavailable(tmp_path):
     assert result is None
 
 
-def profile_fixture():
+def profile_fixture(table=None):
     from analysis.events import digest
     from analysis.industry import Product, TradeTable
     from analysis.industry_mapping import CLASSIFICATION
 
-    products = tuple(Product(f"P{i}", f"Synthetic product {i}") for i in range(33))
-    table = TradeTable("c" * 64, products, ())
+    if table is None:
+        products = tuple(Product(f"P{i}", f"Synthetic product {i}") for i in range(33))
+        table = TradeTable("c" * 64, products, ())
     vector = [1.0] + [0.0] * (DIMENSION - 1)
     timestamp = "2026-01-03T00:00:00+00:00"
     profiles = []
-    for product in products:
+    for product in table.products:
         definition = "Synthetic definition for testing."
         scope = "Synthetic scope for testing."
         examples = ["Synthetic item A", "Synthetic item B"]
@@ -124,7 +125,7 @@ def test_real_industry_profile_gate_rejects_mixed_vector_evidence():
         load_profile_set(canonical(bundle), table, SPACE)
 
 
-def test_real_industry_capture_requires_scope_and_current_approval(tmp_path):
+def test_real_industry_capture_uses_profile_evidence_and_reads_legacy_policy(tmp_path):
     from analysis.events import canonical
     from analysis.source_rights import RightsStore
     from analysis.topic_industry_mapping import IndustrySettings, load_profile_set
@@ -137,8 +138,7 @@ def test_real_industry_capture_requires_scope_and_current_approval(tmp_path):
     profiles = load_profile_set(canonical(bundle), table, SPACE)
     assets = Assets(table, profiles, IndustrySettings(0.8, 0.8, 3, 2))
     target = tmp_path / "industry-capture"
-    with pytest.raises(PermissionError, match="rights store"):
-        capture_assets(target, assets, SPACE)
+    assert capture_assets(tmp_path / "source-scope-capture", assets, SPACE).is_file()
     rights = RightsStore(tmp_path / "rights.json")
     policy = {
         "dataset": "real", "source": PROFILE_SOURCE, "policy_id": "fixture-source", "evidence_ref": "fixture:approval",
@@ -165,11 +165,8 @@ def test_real_industry_capture_requires_scope_and_current_approval(tmp_path):
         require_profile_rights(assets.reference(), changed, now.isoformat(), now)
 
 
-def test_profile_bundle_is_pinned_to_reviewed_text_and_current_rights(tmp_path):
-    from datetime import timedelta
-
-    from analysis.source_rights import RightsStore
-    from analysis.topic_industry_rights import APPROVED_BOK_SHA256, PROFILE_FIELDS, PROFILE_SOURCE, profile_revision
+def test_profile_bundle_is_pinned_to_reviewed_text_and_reused_without_policy(tmp_path):
+    from analysis.topic_industry_rights import APPROVED_BOK_SHA256, profile_revision
     from jobs.batch.topic_industry_embeddings import build
 
     table, bundle = profile_fixture()
@@ -178,67 +175,35 @@ def test_profile_bundle_is_pinned_to_reviewed_text_and_current_rights(tmp_path):
     for row in bundle["profiles"]:
         row.pop("vector")
         row.pop("inference")
-    rights = RightsStore(tmp_path / "rights.json")
     output = tmp_path / "profiles.json"
-    now = datetime.now(UTC)
-    source_policy = {
-        "dataset": "real", "source": PROFILE_SOURCE, "policy_id": "fixture-profiles", "evidence_ref": "fixture:review",
-        "effective_from": (now - timedelta(days=1)).isoformat(), "expires_at": None,
-        "permissions": {
-            "embed": ["description"], "persist_vector": ["vector"],
-            "persist_metadata": [*PROFILE_FIELDS, "description_ref"],
-        },
-    }
-
-    def update(*policies):
-        return rights.replace({"schema_version": 1, "policies": list(policies)})
 
     class Encoder:
         calls = 0
-        revoke = False
 
-        def send_profiles(self, model, items, *, before_send):
-            with before_send():
-                self.calls += 1
+        def send_profiles(self, model, items):
             item, = items
-            row = bundle["profiles"][self.calls - 1]
+            row = bundle["profiles"][self.calls]
+            self.calls += 1
             revision = profile_revision(bundle["profile_version"], APPROVED_BOK_SHA256, row)
             assert item.revision_id == revision and item.text == row["description"]
-            if self.revoke:
-                update()
             return {item.embedding_key: {
                 "status": "embedded", "embedded_at": datetime.now(UTC).isoformat(),
                 "vector": [1.0] + [0.0] * (DIMENSION - 1),
             }}, "e" * 64, "f" * 64
 
     client = Encoder()
-    update()
-    with pytest.raises(PermissionError):
-        build(bundle, table, SPACE, rights, client, output)
-    assert client.calls == 0 and not output.exists()
-
-    update(source_policy)
-    client.revoke = True
-    with pytest.raises(PermissionError):
-        build(bundle, table, SPACE, rights, client, output)
-    assert client.calls == 1 and not output.exists()
-
-    update(source_policy)
-    client.calls = 0
-    client.revoke = False
-    assert build(bundle, table, SPACE, rights, client, output)["profile_count"] == 33
+    assert build(bundle, table, SPACE, client, output)["profile_count"] == 33
     before = output.read_bytes()
-    assert build(bundle, table, SPACE, rights, client, output)["status"] == "reused"
+    assert build(bundle, table, SPACE, client, output)["status"] == "reused"
+    bundle["profiles"][0]["review_ref"] = "different-reviewed-input"
+    with pytest.raises(ValueError, match="different immutable input"):
+        build(bundle, table, SPACE, client, output)
     assert client.calls == 33 and output.read_bytes() == before
 
 
-def test_profile_transmission_blocks_revocation_committed_during_connect(tmp_path, monkeypatch):
-    from datetime import timedelta
-
-    from ai.consumer import EmbeddingClient
-    from ai.tests.test_real_preview import TOKEN, revoke_before_request_write
-    from analysis.source_rights import RightsStore
-    from analysis.topic_industry_rights import APPROVED_BOK_SHA256, PROFILE_FIELDS, PROFILE_SOURCE
+def test_profile_build_preserves_output_boundary_after_inference_failure(tmp_path):
+    from ai.consumer import DeliveryError
+    from analysis.topic_industry_rights import APPROVED_BOK_SHA256
     from jobs.batch.topic_industry_embeddings import build
 
     table, bundle = profile_fixture()
@@ -247,24 +212,12 @@ def test_profile_transmission_blocks_revocation_committed_during_connect(tmp_pat
     for row in bundle["profiles"]:
         row.pop("vector")
         row.pop("inference")
-    rights = RightsStore(tmp_path / "rights.json")
-    policy = {
-        "dataset": "real", "source": PROFILE_SOURCE, "policy_id": "fixture-profiles", "evidence_ref": "fixture:review",
-        "effective_from": (datetime.now(UTC) - timedelta(days=1)).isoformat(), "expires_at": None,
-        "permissions": {
-            "embed": ["description"], "persist_vector": ["vector"],
-            "persist_metadata": [*PROFILE_FIELDS, "description_ref"],
-        },
-    }
-    rights.replace({"schema_version": 1, "policies": [policy]})
-    writes = revoke_before_request_write(
-        monkeypatch, lambda: rights.replace({"schema_version": 1, "policies": [{**policy, "revoked": True}]}),
-    )
+
+    class FailingEncoder:
+        def send_profiles(self, model, items):
+            raise DeliveryError("http_503", True)
 
     output = tmp_path / "profiles.json"
-    try:
-        with pytest.raises(PermissionError, match="profile_rights_unavailable"):
-            build(bundle, table, SPACE, rights, EmbeddingClient("http://synthetic.invalid", TOKEN), output)
-    finally:
-        assert writes == []
-        assert not output.exists()
+    with pytest.raises(DeliveryError, match="http_503"):
+        build(bundle, table, SPACE, FailingEncoder(), output)
+    assert not output.exists()

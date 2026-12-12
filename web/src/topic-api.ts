@@ -126,6 +126,7 @@ export async function topicCall<R extends TopicRoute>(route: R, options: {
   if (!validReference(envelope)) throw new ApiError('invalid_response', 200)
   if (expected && !sameTopicSnapshot(envelope, expected)) throw new ApiError('topic_snapshot_changed', 409)
   if (route === '/api/v1/topics/{topic_id}' && (envelope as TopicResponses['/api/v1/topics/{topic_id}']).data.topic_id !== topicId
+      || route === '/api/v2/topics/{topic_id}' && (envelope as TopicResponses['/api/v2/topics/{topic_id}']).data.topic_id !== topicId
       || route === '/api/v1/topics/{topic_id}/timeline'
         && (envelope as TopicResponses['/api/v1/topics/{topic_id}/timeline']).data.items.some(row => row.topic_id !== topicId)
       || route === '/api/v1/topics/search'
