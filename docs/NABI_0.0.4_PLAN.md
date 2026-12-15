@@ -6,18 +6,18 @@
 |---|---|---|
 | DF01 · GDELT GAL 원천 데이터 프로파일링 | Completed | 원천 프로파일링 범위. [하루 관측과 한계](DF01_GAL_PROFILING.md) |
 | DF02 · 공통 문서 데이터 계약 설계 | Completed | [계약](../contracts/silver/document_v2.md) 설계·문서화·검토·승인 완료. [ADR 0017](adr/0017-document-contract.md) Accepted. 구현과 운영 적용은 후속 단계 |
-| DF03 · 정책 뉴스 Collector 확장 | Planned | 정책뉴스(P) 계약에 따라 부제목·결측·기존 ID 검증 |
-| DF04 · GDELT GAL Collector 구현 | Planned | GAL(G) 계약에 따라 격리된 필터 검증. 운영 요청은 이용 조건 확인 후 |
-| DF05 · Spark Silver v2 다중 소스 지원 | Planned | DF03·04의 합성 Bronze와 계약으로 진행, 소스별 최신 리비전 대조 |
-| DF06 · 산업연관표 독립 조회 | Planned | 기존 한국은행 계약과 독립 조회 경계 확인. DF03~05와 병행 가능 |
-| DF07 · 분석 파이프라인 호환성 및 성능 검증 | Planned | DF05 이후 기존 P와 다중 소스 입력·처리량·벡터·게시 결과 대조 |
-| DF08 · 통합 검증 및 운영 배포 | Planned | DF06·07 결과와 운영 승인 후 전환·복구 확인 |
+| DF03 · 정책 뉴스 Collector 확장 | In Review | [#3](https://github.com/OZAM0415/navi/issues/3) · 로컬 구현·검토·합성 회귀 통과. 실제 표본·저장 및 분석 범위·운영 검증과 병합은 대기 |
+| DF04 · GDELT GAL Collector 구현 | Planned | [#4](https://github.com/OZAM0415/navi/issues/4) · GAL(G) 계약에 따라 격리된 필터 검증. 운영 요청은 이용 조건 확인 후 |
+| DF05 · Spark Silver v2 다중 소스 지원 | Planned | [#5](https://github.com/OZAM0415/navi/issues/5) · DF03·04의 합성 Bronze와 계약으로 진행, 소스별 최신 리비전 대조 |
+| DF06 · 산업연관표 독립 조회 | Planned | [#6](https://github.com/OZAM0415/navi/issues/6) · 기존 한국은행 계약과 독립 조회 경계 확인. DF03~05와 병행 가능 |
+| DF07 · 분석 파이프라인 호환성 및 성능 검증 | Planned | [#7](https://github.com/OZAM0415/navi/issues/7) · DF05 이후 기존 P와 다중 소스 입력·처리량·벡터·게시 결과 대조 |
+| DF08 · 통합 검증 및 운영 배포 | Planned | [#8](https://github.com/OZAM0415/navi/issues/8) · DF06·07 결과와 운영 승인 후 전환·복구 확인 |
 
 DF03과 DF04는 동일 계약을 소비하는 별도 작업이다. 미확인 GAL 운영 권한 때문에 정책뉴스나 산업표 검증을 막지 않는다. [기존 18/24 및 후속 수용 기록](06_ROADMAP.md#v003-마일스톤)을 유지한다. DF 번호는 구현·검증 진행 단위다. 기존 P0와 알고리즘 품질 평가 결과를 대체하지 않는다.
 
 ## 단계별 실행 계획
 
-각 단계에서 변경 후보는 실제 구현 전에 좁힌다. 내부 작업은 허용된 입력의 ID·리비전·건수·사유를 저장 결과와 직접 대조하고 후속 화면까지 추적할 키를 남긴다. 화면이 있는 작업은 해당 단계에서 API와 Vue를 함께 검증한다. 합성 통과, 실제 자료 대조, 개발자의 웹 확인과 운영 수용은 따로 기록한다. 아직 실행하지 않은 T01~T20는 [DF02 검증 표](DF02_DOCUMENT_CONTRACT.md#회귀-검증-계획)를 따른다.
+각 단계에서 변경 후보는 실제 구현 전에 좁힌다. 내부 작업은 허용된 입력의 ID·리비전·건수·사유를 저장 결과와 직접 대조하고 후속 화면까지 추적할 키를 남긴다. 화면이 있는 작업은 해당 단계에서 API와 Vue를 함께 검증한다. 합성 통과, 실제 자료 대조, 개발자의 웹 확인과 운영 수용은 따로 기록한다. T01~T20의 범위는 [DF02 검증 표](DF02_DOCUMENT_CONTRACT.md#회귀-검증-계획)를 따른다.
 
 ### DF01 · 원천 프로파일링
 
@@ -35,13 +35,13 @@ DF03과 DF04는 동일 계약을 소비하는 별도 작업이다. 미확인 GAL
 
 ### DF03 · 정책 뉴스 Collector 확장
 
-**목표와 경계** — 기존 단건·감사·운영 수집에서 [정책뉴스 허용 필드](SOURCE_REGISTRY.md#policy-news)만 확장한다. 부제목이 없어도 적격 기사를 보존한다. 스키마 적용, 과거 API 재호출, 본문·이미지 수집, 임베딩 입력 변경은 제외한다. 아래 내용은 착수 계획이며 구현 전이다.
+**목표와 경계** — 기존 단건·감사·운영 수집에서 [정책뉴스 허용 필드](SOURCE_REGISTRY.md#policy-news)만 확장한다. 부제목이 없어도 적격 기사를 보존한다. 스키마 적용, 과거 API 재호출, 본문·이미지 수집, 임베딩 입력 변경은 제외한다. [구현 및 검증 내역](DEVELOPMENT_STATUS.md#df03-정책뉴스-부제목)은 로컬 커밋 범위다. 실제 원천 수용과 운영 배포는 별도로 확인한다.
 
 #### 변경 순서와 책임
 
-1. **경로와 표본 고정** — [`policy_news.py`](../collectors/nabi_collector/policy_news.py#L133-L175)의 `_records`와 `audited_records`, [`one_slot`](../jobs/operations_collection.py#L321-L353) → [`inspect_response`](../collectors/nabi_collector/policy_news_history.py#L49-L94)가 공통으로 쓰는 `_eligible_records`가 변경 중심이다. 기존 승인 자료에서 필드 형태·저장 범위를 대조하고 합성 XML로 먼저 회귀를 고정한다. 응답 건수·금지 XML·`KoglType=1`·기사 ID·필수 제목·허용 URL·날짜 범위 및 중복 ID 검사를 유지한다.
-2. **선택 필드 처리** — `_eligible_records`의 필수 메타데이터와 분리하여 `SubTitle1`부터 `SubTitle3`까지 번호순으로 읽는다. [정제 책임](../contracts/silver/document_v2.md#정제와-품질)에 따라 Collector에서 XML 해석 후 슬롯별로 HTML과 엔티티를 한 번 정제한다. 태그 속성·이미지·script/style 내용은 남기지 않는다. 중첩 XML은 `findtext`만으로 뒷부분을 잃을 수 있어 실제 허용 형태와 평문·CDATA를 구분해 시험한다. 해석 실패를 부제목 제거로 기록하지 않는다. DF05가 비지 않은 평문만 LF로 결합하며 모두 없으면 NULL이다.
-3. **변경 근거와 호환성** — `ModifyId`·`ModifyDate`·`ContentsStatus`는 각 필드의 공식 의미와 저장 허용 범위가 모두 확인되기 전까지 기존 제외 계약을 유지한다. 이 값들에 정렬·삭제 의미를 부여하지 않는다. [`BronzeRecord.from_source`](../collectors/nabi_collector/models.py)의 봉투·출처·`NewsItemId`·문자열 payload와 기존 필수 키는 유지한다. 구 수집기의 미수집과 신 수집기의 부제목 제거가 같은 payload가 될 수 있다. 구별안으로 확장 수집기는 세 슬롯 키를 항상 남기고 빈 값에는 JSON null을 쓴다. 키가 전혀 없는 이전 행은 미수집이다. 규칙 버전을 슬롯 증거에 남기는 대안과 비교한 뒤 선택한다.
+1. **경로와 표본 고정** — [`policy_news.py`](../collectors/nabi_collector/policy_news.py#L134-L184)의 `_records`와 `audited_records`, [`one_slot`](../jobs/operations_collection.py#L321-L353) → [`inspect_response`](../collectors/nabi_collector/policy_news_history.py#L49-L94)가 공통으로 쓰는 `_eligible_records`가 변경 중심이다. 합성 XML로 세 경로를 비교했다. 기존 로컬 정책뉴스 XML 표본이 없어 실제 필드 형태·저장 범위 대조는 남아 있다. 응답 건수·금지 XML·`KoglType=1`·기사 ID·필수 제목·허용 URL·날짜 범위 및 중복 ID 검사를 유지한다.
+2. **선택 필드 처리** — [슬롯 정제기](../collectors/nabi_collector/policy_subtitles.py)가 중첩 XML의 요소 본문과 자식 뒤 텍스트를 읽고 HTML을 한 번 해석한다. [Collector 동작과 실패 처리](../collectors/README.md#df03-부제목-관측)를 따른다. DF05에서만 비지 않은 슬롯을 LF로 결합한다.
+3. **변경 근거와 호환성** — `ModifyId`·`ModifyDate`·`ContentsStatus`는 각 필드의 공식 의미와 저장 허용 범위가 모두 확인되기 전까지 기존 제외 계약을 유지한다. 이 값들에 정렬·삭제 의미를 부여하지 않는다. [`BronzeRecord.from_source`](../collectors/nabi_collector/models.py)의 봉투·출처·`NewsItemId`·문자열 payload와 기존 필수 키는 유지한다. [키 존재 규칙](../contracts/silver/document_v2.md#정제와-품질)을 채택했다. 세 필드가 이미 관측 근거를 제공하므로 별도 수집 버전·완료 파일을 추가하지 않는다. 이후 동일 키로 정제 의미가 바뀌면 명시적 버전이 필요하다.
 4. **게시와 복구 대조** — `inspect_response`의 `eligible_revision_digest`는 전체 적격 payload를 사용한다. 선택 필드가 달라지면 수집 지문은 바뀔 수 있다. 이 지문은 Silver 내용 해시나 [운영 완료 참조](../jobs/operations_collection.py#L100-L112)와 용도가 다르다. 운영에서는 요청·응답 지문과 건수, 양수일 때 Bronze 파일 지문을 대조한다. 과거 증거를 새 규칙으로 덮어쓰지 않는다. [`run_collection`](../collectors/nabi_collector/runner.py)·[`CollectionStorage`](../collectors/nabi_collector/storage.py)와 `one_slot`의 실행 승인·요청 예산·게시 직전 `approval_guard`·`_verify_receipt`를 대조한다. 원장·저장기 변경은 실제 호환 결함이 확인된 경우로 한정한다.
 
 #### 합성 Fixture 및 수용 기준
@@ -51,7 +51,7 @@ DF03과 DF04는 동일 계약을 소비하는 별도 작업이다. 미확인 GAL
 | 필드와 정제 | 3개, 2번 누락, 전체 누락, 공백·태그뿐인 슬롯, 엔티티·CDATA·중첩 요소를 비교한다. 예시의 `가`와 `나 & 다`는 1·3번에 남고 Silver 예상값은 `가\n나 & 다`다. 전부 비어도 기사 유지 | [정책뉴스 단위 시험](../collectors/tests/test_policy_news.py) |
 | 허용 범위 | 비허용 유형, 금지 URL, 잘못된 건수·날짜, 중복 ID를 주입한다. 본문·이미지·편집자 필드에 고유 합성 표식을 심어 payload·임시 파일·오류·로그·격리에 없는지 검사한다 | [응답 감사](../collectors/tests/test_policy_news_history.py) · [CLI](../collectors/tests/test_runner_and_cli.py) |
 | 완료 복구 | 승인 없음·만료, 원천 0·필터 후 0, 양수 게시 후 중단, 이전 완료 슬롯 재시작을 분리한다. 검증된 완료 슬롯은 추가 호출 없이 재사용하고 불완전 증거는 차단한다 | [운영 수집 복구](../tests/test_operations_collection_recovery.py) · [저장기](../collectors/tests/test_storage.py) |
-| 기존 리더 호환 | 기존·확장 Bronze를 [`policy_news_metadata`](../jobs/streaming/bronze_decode.py#L72)로 비교한다. v1은 기존 투영·ID를 유지해야 한다. DF05에 새 슬롯 추가·변경·제거와 과거 재생의 기대 리비전을 인계한다 | [봉투](../collectors/tests/test_config_and_models.py) · [Spark](../collectors/tests/test_spark_bronze.py) · [Silver](../tests/silver_scenario.py) |
+| 기존 리더 호환 | 기존·확장 Bronze를 [`policy_news_metadata`](../jobs/streaming/bronze_decode.py#L72)로 비교한다. v1은 기존 투영·ID를 유지해야 한다. DF05에 새 슬롯 추가·변경·제거와 과거 재생의 기대 리비전을 인계한다 | [봉투](../collectors/tests/test_config_and_models.py) · [Spark](../collectors/tests/test_spark_bronze.py) · [Silver v1과 DF05 인계 검산](../tests/test_policy_news_silver.py) |
 
 **완료·복귀** — T01~T03·T16~T17의 Collector 구간과 기존 회귀를 통과하고, 허용된 표본의 원천 순서와 Bronze 평문·슬롯 증거가 대조되어야 한다. 표본 미확인 시 합성 결과만 기록한다. v2 최신 선택은 DF05·DF07에서 별도 검증한다. 필드 손실·민감값 포함·구 리더 불일치·재호출 위험이 있으면 공유 경로 적용을 보류한다. 이전 수집기와 원장으로 복귀하며 게시된 Bronze와 체크포인트를 다시 쓰지 않는다.
 

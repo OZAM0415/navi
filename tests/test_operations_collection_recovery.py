@@ -3,6 +3,7 @@
 import json
 import sys
 from contextlib import contextmanager
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from hashlib import sha256
 from pathlib import Path
@@ -12,6 +13,7 @@ import pytest
 
 from analysis import event_catalog
 from analysis.events import digest
+from collectors.nabi_collector import policy_news, policy_news_history
 from collectors.nabi_collector.storage import CollectionStorage
 from jobs import operations_runner
 from jobs import operations_collection as collection
@@ -48,6 +50,7 @@ def forward(tmp_path, monkeypatch):
     storage = CollectionStorage(config.collections, "policy-news", f"policy-news-forward-{slot}")
     calls = []
     case = SimpleNamespace(clock=clock, configure=configure, storage=storage, receipt=receipt, calls=calls, license_code="1",
+                           extra_xml="",
                            state_root=config.state_root,
                            source_empty=False)
 
@@ -56,7 +59,8 @@ def forward(tmp_path, monkeypatch):
         items = "" if case.source_empty else (
             "<NewsItem><NewsItemId>fixture</NewsItemId><Title>Synthetic title</Title>"
             "<OriginalUrl>https://www.korea.kr/article</OriginalUrl>"
-            f"<ApproveDate>{day.isoformat()}</ApproveDate><KoglType>{case.license_code}</KoglType></NewsItem>"
+            f"<ApproveDate>{day.isoformat()}</ApproveDate><KoglType>{case.license_code}</KoglType>"
+            f"{case.extra_xml}</NewsItem>"
         )
         body = (
             "<response><header><resultCode>00</resultCode></header><body>"
@@ -97,7 +101,68 @@ def interrupt_completion(monkeypatch):
     monkeypatch.setattr(CollectionStorage, "write_completion", fail)
 
 
+@pytest.mark.parametrize("legacy", [True, False])
+def test_forward_reuses_old_and_extended_payload_without_fetch(forward, monkeypatch, legacy):
+    forward.extra_xml = "<SubTitle1>가</SubTitle1><SubTitle3>나 &amp; 다</SubTitle3>"
+
+    def legacy_records(items):
+        for record in policy_news._eligible_records(items):
+            yield replace(record, payload={k: v for k, v in record.payload.items() if not k.startswith("SubTitle")})
+
+    with monkeypatch.context() as writer:
+        if legacy:
+            writer.setattr(policy_news_history, "_eligible_records", legacy_records)
+        assert forward.run()[0] == 0
+    bronze = next(forward.storage.bronze_dir.glob("*/*.jsonl"))
+    row = json.loads(bronze.read_bytes())
+    payload = json.loads(row["payload"])
+    slots = {k: v for k, v in payload.items() if k.startswith("SubTitle")}
+    assert slots == ({} if legacy else {"SubTitle1": "가", "SubTitle2": None, "SubTitle3": "나 & 다"})
+    saved = {p: p.read_bytes() for p in (bronze, forward.receipt, forward.storage.completion_path)}
+    assert forward.run()[1]["reason"] == "verified_completion"
+    assert len(forward.calls) == 1
+    assert all(p.read_bytes() == data for p, data in saved.items())
+
+
+def test_forward_budget_applies_to_another_slot(forward):
+    forward.configure(daily_calls=1)
+    assert forward.run()[0] == 0
+    forward.clock.current += timedelta(minutes=30)
+    code, row = forward.run()
+    assert code == 78 and row["reason"] == "collection_budget_reached"
+    assert len(forward.calls) == 1
+
+
+def test_interrupted_after_response_before_bronze_does_not_repeat_request(forward, monkeypatch):
+    def stop_before_publish(*args, **kwargs):
+        raise OSError("synthetic interruption")
+
+    with monkeypatch.context() as stop:
+        stop.setattr(CollectionStorage, "publish_records", stop_before_publish)
+        assert forward.run()[0] == 1
+    evidence = json.loads(forward.receipt.read_bytes())
+    assert evidence["eligible_count"] == 1 and evidence["response_ref"]
+    assert forward.run()[0] == 78
+    assert forward.storage.recover_completion() is None and forward.storage.read_completion() is None
+    assert len(forward.calls) == 1
+
+
+def test_failed_subtitle_is_not_stored_as_empty(forward, tmp_path, capsys):
+    forward.extra_xml = (
+        "<DataContents>omit-body</DataContents><ModifyId>omit-editor</ModifyId>"
+        "<SubTitle1><![CDATA[<img src='omit-image'><script>omit-script]]></SubTitle1>"
+    )
+    assert forward.run()[0] == 1
+    assert json.loads(forward.receipt.read_bytes())["reason"] == "invalid_subtitle"
+    assert forward.storage.recover_completion() is None and forward.storage.read_completion() is None
+    captured = capsys.readouterr()
+    for marker in ("omit-", "synthetic-token"):
+        assert marker not in captured.out + captured.err
+        assert all(marker.encode() not in f.read_bytes() for f in tmp_path.rglob("*") if f.is_file())
+
+
 def test_collection_recovers_completion_after_expiry_and_repeated_interruption(forward, monkeypatch):
+    forward.extra_xml = "<SubTitle1><b>복구</b></SubTitle1>"
     publish_records = CollectionStorage.publish_records
     expires = forward.clock.current + timedelta(seconds=1)
     forward.configure(expires_at=expires.isoformat())
@@ -115,6 +180,7 @@ def test_collection_recovers_completion_after_expiry_and_repeated_interruption(f
     assert forward.storage.recover_completion() is not None
     bronze = next(forward.storage.bronze_dir.glob("*/*.jsonl"))
     original = bronze.read_bytes()
+    assert json.loads(json.loads(original)["payload"])["SubTitle1"] == "복구"
     code, row = forward.run()
     assert code == 78 and row["reason"] == "collection_approval_unavailable"
     assert forward.storage.read_completion() is None

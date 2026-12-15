@@ -1,0 +1,30 @@
+{
+  "doc_id": "06a9a5ed34dc964e3d420d8547b4e34591c4b3530c8a08f94d7a55f0e3fca3d3",
+  "hashes": {
+    "C": {
+      "subtitle": null,
+      "content_hash": "547ef38bde20afcdc6ec8bdb41a0df1896dbc4f995596dcdb5fa2fba281e4ccb",
+      "revision_id": "fd0e8d8e05068436ce10972f488462de1541316ead44fd912f44241a4509c261"
+    },
+    "X1": {
+      "subtitle": "가\n나 & 다",
+      "content_hash": "5acda4d31db4d4ac920df537676af3df4fb14bb8af6a73b752cda3b94046e077",
+      "revision_id": "799ff6c85645fef546086f0a7b2c8312cb11db06176ef848fe62ed1e98fdcad5"
+    },
+    "X2": {
+      "subtitle": "가\n나 & 라",
+      "content_hash": "2308d44ebecc63dbaf98b59deaf49b846f136b063c92261efc313c3bd3c03e75",
+      "revision_id": "537b4fed98e4bc005606d448e933593a27edae94751569fe53bbc359ddfe1549"
+    }
+  },
+  "observations": [
+    {"case": "legacy", "slots": {}, "projection": "C", "current": "C"},
+    {"case": "empty", "slots": {"SubTitle1": null, "SubTitle2": null, "SubTitle3": null}, "projection": "C", "current": "C"},
+    {"case": "add", "slots": {"SubTitle1": "가", "SubTitle2": null, "SubTitle3": "나 & 다"}, "projection": "X1", "current": "X1"},
+    {"case": "change", "slots": {"SubTitle1": "가", "SubTitle2": null, "SubTitle3": "나 & 라"}, "projection": "X2", "current": "X2"},
+    {"case": "remove", "slots": {"SubTitle1": null, "SubTitle2": null, "SubTitle3": null}, "projection": "C", "current": "C"},
+    {"case": "restore", "slots": {"SubTitle1": "가", "SubTitle2": null, "SubTitle3": "나 & 다"}, "projection": "X1", "current": "X1"},
+    {"case": "replay-legacy", "slots": {}, "projection": "C", "current": "X1"},
+    {"case": "partial-unknown", "slots": {"SubTitle1": null}, "projection": null, "current": "X1"}
+  ]
+}

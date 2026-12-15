@@ -14,7 +14,7 @@
 
 **봉투**에서 필수 값은 정수 `schema_version`, 문자열 `source`, `record_type`, `source_record_id`, `collection_id`, offset 있는 `collected_at`, 문자열 `payload`다. `SourceRecord`에서 선택인 원천 ID도 이번 두 뉴스 소스에서는 필수다. `target_region`, `language`, `event_region`, `event_time`, `published_at`은 근거가 없으면 null이다. 수집 ID는 기존 식별자 형식을 지키고 재시도에도 유지한다. 외부 JSON과 내부 payload에서 중복 키·비정상 숫자·잘못된 타입을 거부한다.
 
-- **정책뉴스(P)**는 기존 `NewsItemId, Title, OriginalUrl, ApproveDate, MinisterCode, KoglType, provider`와 제공된 `SubTitle1~3`을 사용한다. [원천 변경 정보](../../docs/SOURCE_REGISTRY.md#policy-news)는 공식 의미와 저장 허용 범위가 모두 확인될 때까지 기존처럼 제외한다. 과거 payload는 수정하지 않는다. 기존 제목의 해시 정제는 그대로 둔다.
+- **정책뉴스(P)**는 기존 `NewsItemId, Title, OriginalUrl, ApproveDate, MinisterCode, KoglType, provider`와 DF03에서 추가한 `SubTitle1~3`을 사용한다. [원천 변경 정보](../../docs/SOURCE_REGISTRY.md#policy-news)는 공식 의미와 저장 허용 범위가 모두 확인될 때까지 기존처럼 제외한다. 과거 payload는 수정하지 않는다. 기존 제목의 해시 정제는 그대로 둔다.
 - **GAL(G)**은 별도 수집 루트에서 입구 필터를 통과한 `title, desc, url, lang`과 가능한 `domain, outletName, date`만 취한다. UTC 파일명 시각과 URL 규칙 버전은 수집 메타데이터로 payload에 함께 넣는다. Collector와 Silver가 같은 버전으로 원천 ID와 적격성을 대조한다. 혼합 언어 원본을 Bronze로 쓰지 않는다.
 - 두 소스의 기사 본문, `DataContents`, 이미지 및 링크 대상 페이지는 계약에서 제외한다. 추가 본문 열은 없다.
 
@@ -55,8 +55,19 @@
 
 ## 정제와 품질
 
-- P 부제목은 제공 순서(1→2→3)로 정제하고 빈 슬롯을 건너뛰어 LF 하나로 연결한다. 모두 없으면 `subtitle=null`이다. 예를 들어 XML 해제 후 `["<b>가</b>", null, "나 &amp; 다"]`는 `"가\n나 & 다"`가 된다. 이 결측 처리는 부제목을 수집한 관측에 적용한다. 과거 미수집과 실제 제거는 DF03에서 수집 규칙의 증거로 구별한다.
+- P 부제목은 DF03에서 세 키를 모두 기록한다. DF05는 슬롯 번호(1→2→3) 순으로 비지 않은 평문을 LF 하나로 연결한다. XML 해제 후 `["<b>가</b>", null, "나 &amp; 다"]`는 Bronze에서 `["가", null, "나 & 다"]`에 해당하고 Silver v2 기대값은 `"가\n나 & 다"`다.
 - **정제 책임** — DF03 Collector가 XML 구조를 먼저 해석하고 각 부제목의 HTML 태그·비표시 내용을 제거한다. 엔티티는 HTML 단계에서 한 번만 해석하고 블록 경계·연속 공백을 한 칸으로 정리해 trim한다. 허용된 평문을 슬롯별로 Bronze에 담는다. DF05 Silver는 슬롯 타입을 확인하고 LF 결합과 NULL 투영만 담당한다. 평문에 HTML 해석을 반복하지 않는다. 재생 시 원래 정제 규칙을 수집 증거로 구분한다. 기존 제목에는 새 부제목 규칙을 적용하지 않는다.
+
+**DF05 인계 규칙** — `policy-news`의 내부 JSON 객체에서 키 존재 여부를 먼저 검사한다. `get()`의 반환값만 보면 아래 첫 두 경우가 합쳐진다.
+
+| 슬롯 키와 값 | 관측 의미 | DF05 처리 기준 |
+|---|---|---|
+| 세 키 모두 없음 | 구 수집기 미수집 | 예전 C 재현 가능. 알려진 부제목의 제거 증거로 쓰지 않는다 |
+| 세 키 모두 있고 전부 null | 신규 관측에서 부제목 없음 | C 사용. 더 최신인 완전한 관측으로 판별될 때만 제거 후보 |
+| 세 키 모두 있고 하나 이상 유효한 평문, 나머지는 null | 부제목 관측 | 슬롯 순서를 지켜 LF로 결합하고 X 사용 |
+| 키가 1~2개뿐이거나 값의 타입·정제 상태·수집 근거 불명 | 불완전 | 제거 또는 새 최신 리비전으로 확정하지 않는다 |
+
+JSON 키 순서나 다른 필드의 변경은 이 판별에 쓰지 않는다. 수집 실패 시에는 해당 응답을 게시하지 않는다. 관측 선후와 Backfill의 최종 판정은 DF05에서 다룬다.
 - Collector의 G 필터와 Silver 재검증에는 동일한 버전의 HTML·공백 정제 규칙을 사용한다. 허용된 입력 문자열에서 각각 정제해 이중 디코딩을 피한다. 누락·공백·정제 후 빈 설명, 비한국어, 제목 결함, URL 결함은 Collector에서 제외한다. 이후 손상된 Bronze에서 발견된 위반은 이유 코드로 격리한다.
 - 제안 코드는 `short_description`, `title_equals_description`, `non_article_candidate`, `language_mismatch_suspected`, `similar_document_suspected`다. 앞의 네 가지는 정제 문구·URL 등 관측에서, 유사 문서 의심은 비교 근거가 생길 때만 별도 파생 결과로 붙인다. 이들 표식만으로 기사 탈락·문서 병합·기존 리비전 재작성은 하지 않는다. 판정 규칙과 표본 검증은 별도 관리한다.
 
@@ -89,7 +100,7 @@ R = H(doc_id, content_hash)
 
 **해시 계약 버전** — `schema_version`은 저장 형식, `processing_version`은 변환 규칙 묶음이다. v2 배치 증거에 해시 계약과 분기 규칙을 고정하고 각 리비전에서 적용한 `content_hash_version`을 재현할 수 있게 한다. 예를 들어 C는 `content-v1`, X는 `content-v2`다. P의 부제목 유무에 따라 한 배치에서도 두 버전이 나올 수 있다. 기존 v1은 C로 해석한다. 버전 표식 자체는 D·C·X·R의 입력에 추가하지 않는다. 알려지지 않은 규칙이나 재계산 불일치는 채택하지 않는다. 물리 열로 둘지 고정 규칙에서 도출할지는 DF05에서 확정한다.
 
-완전한 신규 관측에서 부제목이 사라지면 다시 C를 쓴다. 기존 C가 있으면 계보만 추가하고 없으면 새 리비전이다. 과거 수집기가 슬롯을 수집하지 않은 관측은 부제목의 삭제 증거가 아니다. [DF03의 수집 규칙 식별안](../../docs/NABI_0.0.4_PLAN.md#변경-순서와-책임)으로 완전성을 판별할 수 없다면 제거로 처리하지 않는다. `ModifyId`·`ModifyDate`·`ContentsStatus`, 수집 진단, 품질 표식만 달라지면 기존 R을 유지한다. 변경 및 표시 제한 근거는 개정과 별도로 평가한다.
+완전한 신규 관측에서 부제목이 사라지면 다시 C를 쓴다. 기존 C가 있으면 계보만 추가하고 없으면 새 리비전이다. 과거 수집기가 슬롯을 수집하지 않은 관측은 부제목의 삭제 증거가 아니다. [DF03의 슬롯 규칙](../../docs/NABI_0.0.4_PLAN.md#변경-순서와-책임)으로 완전성을 판별할 수 없다면 제거로 처리하지 않는다. `ModifyId`·`ModifyDate`·`ContentsStatus`, 수집 진단, 품질 표식만 달라지면 기존 R을 유지한다. 변경 및 표시 제한 근거는 개정과 별도로 평가한다.
 
 ### 합성 호환 예시
 
@@ -125,6 +136,8 @@ R = H(doc_id, content_hash)
 | 추가 | `가\n나 & 다` | X | `799ff6c85645fef546086f0a7b2c8312cb11db06176ef848fe62ed1e98fdcad5` |
 | 변경 | `가\n나 & 라` | X | `537b4fed98e4bc005606d448e933593a27edae94751569fe53bbc359ddfe1549` |
 | 제거 | null | C | `fd0e8d8e05068436ce10972f488462de1541316ead44fd912f44241a4509c261` |
+
+[DF05 합성 입력과 기대값](../../tests/fixtures/policy_news_subtitles.json)은 위 예시의 고정 필드에 `slots`를 덧붙인다. `projection`은 그 행의 해시 검산 분기, `current`는 나열된 관측 순서에서 기대하는 최신 분기다. C에서 X1을 추가하고 X2로 변경한 뒤 제거하면 C, 기존 부제목을 복원하면 X1을 재사용한다. 과거 미수집을 재생하거나 부분 키가 도착해도 X1을 지킨다. [회귀 시험](../../tests/test_policy_news_silver.py)은 예시 계산과 실제 v1 처리를 검증한다. v2 최신 선택은 미구현이다.
 
 다음은 합성 GAL 입력 객체다. 입구 조건을 통과하고 짧은 설명문 표식 후보가 된다. UTC 파일명 `20261214010100.gal.json.gz`에서 `source_file_time`을 얻는다. 이 예시의 `date`가 정확히 무엇을 뜻하는지는 미확인이다.
 

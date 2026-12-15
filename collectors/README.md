@@ -37,6 +37,27 @@ API의 XML 응답에서 공공누리 제1유형으로 표시된 기사의 ID, �
 
 승인된 과거 표본 조사는 `python -m nabi_collector.policy_news_history`를 사용합니다. `--data-dir`과 `--end-day`로 범위를 고정합니다. `--stage 1`은 단일 이틀과 범위·반복을 최대 4회 비교합니다. `--stage 2`는 같은 조사 원장의 검증 결과와 `--account-limit`·`--other-known-attempts`를 사용합니다. 각 요청 전에 호출을 기록하고, 불완전 응답·범위 불일치에서는 종료합니다. `source_reported_zero`는 원천 응답 상태로만 기록합니다. 기존 조사 결과와 중단 지점은 [출처 등록부](../docs/SOURCE_REGISTRY.md#2026-12-05-utc--승인된-정책뉴스-과거-조회)에 있습니다.
 
+### DF03 부제목 관측
+
+v0.0.4 개발본의 [공통 필드 선택](nabi_collector/policy_news.py)에서 단건·감사·운영 수집에 같은 [슬롯 정제기](nabi_collector/policy_subtitles.py)를 적용합니다. 기존 제목과 메타데이터를 유지하며 Bronze v1의 JSON 문자열 `payload` 안에만 세 키를 추가합니다.
+
+```xml
+<SubTitle1> <b>가</b> </SubTitle1>
+<SubTitle3><![CDATA[<p>나 &amp; 다</p><img alt="제외">]]></SubTitle3>
+```
+
+합성 예시에서 추가되는 내부 객체의 일부입니다.
+
+```json
+{"SubTitle1": "가", "SubTitle2": null, "SubTitle3": "나 & 다"}
+```
+
+- XML 파서가 CDATA와 엔티티를 처리한 뒤 각 요소의 본문과 자식 뒤 텍스트를 순서대로 읽습니다. `HTMLParser`가 XML 본문과 각 자식 뒤 텍스트의 문자 참조를 각각 한 번 해석합니다. 예를 들어 `앞&amp;<b>copy</b>;뒤`는 `앞&copy;뒤`로 보존합니다. 인라인 텍스트는 이어 붙이고 단락·줄바꿈과 연속 공백은 한 칸으로 정리합니다. 스크립트, 스타일, 숨김 요소, 이미지와 태그 속성은 남기지 않습니다. HTML 문자열의 `<script/>`처럼 닫는 태그가 필요한 비표시 요소는 `/`만으로 숨김을 끝내지 않습니다. 실제 빈 XML 요소 `<script/>`는 뒤 텍스트를 보존합니다. 브라우저의 CSS 렌더링을 재현하지 않습니다.
+- 누락·빈 슬롯은 null입니다. [미수집과 결측 판별](../contracts/silver/document_v2.md#정제와-품질)은 세 키의 존재를 사용합니다. 부제목을 제목에 붙이지 않습니다. 본문·편집자·이미지 및 `ModifyId`, `ModifyDate`, `ContentsStatus`는 제외합니다.
+- 중복 슬롯, 잘린 태그 또는 비표시 영역 종료 누락 등 감지한 정제 오류는 `invalid_subtitle`로 중단합니다. 원문을 오류에 넣거나 결측으로 바꾸지 않습니다. 기존 단건 CLI의 적격 0건은 `no_eligible_articles`이고 운영 수집은 원천 0건과 적격 0건의 응답 증거를 구분합니다.
+- 감사용 `eligible_revision_digest`는 세 키까지 포함해 바뀔 수 있습니다. 운영 복구는 기존 응답·Bronze 지문과 원장을 대조합니다. 완료 슬롯은 재호출하지 않습니다. 게시 전 중단으로 증거가 불완전하면 자동 재요청을 중지하고 요청 원장과 게시 상태를 대조합니다. 게시 후 완료 기록만 빠진 경우 승인과 증거가 유효해야 복구합니다.
+- 실제 XML 형식, 부제목 정제 결과와 저장·분석 허용 범위는 운영 전 확인합니다. 이상이 있으면 신규 수집을 중지하고 이전 Collector와 기존 원장으로 복귀합니다. 기존·확장 Bronze, 완료 증거와 Spark 체크포인트를 보존합니다. [검증 결과](../docs/DEVELOPMENT_STATUS.md#df03-정책뉴스-부제목)
+
 ## 검증
 
 `collectors/`에서 실행합니다. 로컬 검증 기준은 Python 3.14이며, 개발 의존성 설치에는 pip 25.1 이상이 필요합니다.

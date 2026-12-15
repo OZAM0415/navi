@@ -10,7 +10,7 @@
 
 | 단계와 근거 | v0.0.3 동작 | v0.0.4 개발 기준과 구현 검토안 |
 |---|---|---|
-| [models.py](../collectors/nabi_collector/models.py) `SourceRecord`, `BronzeRecord.from_source`, [policy_news.py](../collectors/nabi_collector/policy_news.py#L133-L157) | 선택 메타데이터와 dict를 받아 UTC 텍스트와 JSON 문자열 payload를 만든다. 정책뉴스는 제목과 허용 메타데이터만 선택해 부제목이 남지 않는다 | 봉투를 유지하고 허용한 payload 키만 확대한다. GAL은 혼합 언어 파일을 저장하기 전에 필터링한다 |
+| [models.py](../collectors/nabi_collector/models.py) `SourceRecord`, `BronzeRecord.from_source`, [policy_news.py](../collectors/nabi_collector/policy_news.py#L134-L163) | 선택 메타데이터와 dict를 받아 UTC 텍스트와 JSON 문자열 payload를 만든다. 정책뉴스는 제목과 허용 메타데이터만 선택해 부제목이 남지 않는다 | DF03에서 봉투를 유지하고 세 슬롯 키만 추가했다. GAL은 혼합 언어 파일을 저장하기 전에 필터링한다 |
 | [runner.py](../collectors/nabi_collector/runner.py) `run_collection`, [storage.py](../collectors/nabi_collector/storage.py) `CollectionStorage`, [operations_collection.py](../jobs/operations_collection.py) `one_slot`·`_verify_receipt` | 소스 잠금, staging rename과 완료 기록이 분리된다. 정방향 수집은 policy-news 전용 슬롯·승인·요청/응답·파일 해시·건수를 대조한다. 빈 응답과 필터 후 빈 결과도 구분한다 | 기존 정책뉴스 원장 유지. GAL은 UTC 파일 슬롯과 검증 완료·제외·미확인 이력을 독립 관리한다 |
 | [bronze_v1.py](../jobs/bronze_v1.py), [bronze_decode.py](../jobs/streaming/bronze_decode.py) `decode_bronze` | 실제 Streaming은 text 행과 파일 URI를 읽어 디코딩한다. 버전 1, `SOURCES` 두 항목, dataset·타입·날짜·ID·경로와 내부 JSON을 검사한다. 정책뉴스 외 분기는 Mock 제목만 꺼낸다 | 등록표에 G만 추가해도 Mock 분기에 빠진다. 전용 디코더와 개정된 출력 스키마를 함께 검증한다 |
 | [bronze_to_silver.py](../jobs/streaming/bronze_to_silver.py) `identify_documents`·`classify_revisions`·`read_current_documents` | 12개 필드 순서·null 포함 JSON 해시, 중복 리비전은 계보만 추가한다. 수집 시각 기준 최신 관측을 선택한다 | 과거 P 투영은 동일하게 재현한다. 부제목·설명문과 지연 파일은 [키와 순서 규칙](../contracts/silver/document_v2.md#해시와-개정)으로 비교한다 |
@@ -97,7 +97,7 @@
 
 ## 회귀 검증 계획
 
-아래 항목은 **미실행**이다. 링크는 후속 작업에서 재사용할 기존 검증 위치다. 개별 소스의 적격성·화면 표시·운영 전환은 각각 확인한다.
+DF03에서 T01~T03의 Collector·v1 호환 구간과 T16~T17의 합성 관측·재생 입력을 [검증](DEVELOPMENT_STATUS.md#df03-정책뉴스-부제목)했다. [Fixture](../tests/fixtures/policy_news_subtitles.json)의 해시는 독립 계산한 기대값이다. v2 변환·최신 선택, 실출처, 모델 요청과 후속 단계는 이번 실행 범위에서 제외한다.
 
 | ID | 입력 또는 장애 | 기대 결과 · 기존 근거 |
 |---|---|---|
@@ -125,7 +125,8 @@
 ## 구현 전 검토 체크리스트
 
 - [x] [ADR 0017](adr/0017-document-contract.md)의 B안과 [공통 문서 계약](../contracts/silver/document_v2.md)을 채택했다. Collector는 부제목 슬롯별 평문을 정제하고 Silver는 원천 순서대로 LF 결합한다. 모두 없으면 NULL이다.
-- [ ] DF03 · 부제목 미수집과 실제 제거를 구별할 수집 규칙 식별 방식, 신규 payload 키, 본문·이미지 제외 증거를 검증한다. 원천 변경 정보의 공식 의미와 저장 허용 범위가 미확인이면 계속 제외한다.
+- [x] DF03 · [키 존재 방식](../contracts/silver/document_v2.md#정제와-품질)으로 미수집·결측·관측을 구분하고 본문·이미지 제외를 합성 입력에서 검증했다. 원천 변경 정보는 계속 제외한다.
+- [ ] DF03 · 실제 XML 대조, 저장·분석 허용 범위 및 운영 Collector 실행은 로컬 합성 검증과 별도로 확인한다.
 - [ ] DF04 · GAL URL 정규화 세칙과 충돌 처리, 파일 상태별 완료 증거를 검증한다.
 - [ ] DF05 · 소스별 경로와 해시 계약 버전의 물리 저장 방식, 과거 정책뉴스 재수집과 GAL 지연 도착 시 최신 리비전 선택 우선순위를 확정한다.
 - [ ] DF06 · 독립 산업표의 검증 증거와 HTTP 경로, 화면을 대조한다.
