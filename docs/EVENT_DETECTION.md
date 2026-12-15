@@ -1,5 +1,28 @@
 # 사건 탐지 재현과 학습
 
+## Event MVP 데이터 흐름
+
+```mermaid
+flowchart TD
+    D["합성 관측 · 문서와 벡터"] --> E["Event 증분 관측"]
+    E --> C[("Batch · 사건 카탈로그")]
+    C --> G[("Event 트렌드 Gold")]
+    G --> I["사건별 산업 Gold"]
+    G --> F["사건·문서 교환본과 FAISS"]
+    G --> S[("Event Serving")]
+    I --> S
+    F --> S
+    S --> Web["Event API와 Vue"]
+```
+
+[탐지 CLI](../jobs/event_detection.py)는 Fixture 또는 Mock Silver와 같은 공간의 완료 벡터를 읽는다. `stream`은 관측을 모으는 증분 실행이며 반복 시 polling을 사용한다. `batch`가 소속·신규 사건·중심 벡터와 상태를 갱신한다. [사건 판정](../analysis/events.py#L166-L188)은 장소·주체 일치, 시간 범위, 벡터 유사도를 확인한다. 문맥이 부족하면 미분류로 남는다.
+
+[기존 통합 시나리오](../infra/spark/verify_mvp.sh)는 합성 근거와 [트렌드](../jobs/batch/trends.py)·[산업](../jobs/batch/industry_mapping.py)·[검색](../jobs/batch/search_snapshot.py)을 연결한다. 트렌드에는 Silver와 관측 범위도 필요하며 검색에는 해당 리비전과 벡터가 필요하다. [게시기](../jobs/batch/publish_serving.py)가 자료와 조회 참조를 묶는다. [사건 계약](../contracts/events/catalog_v1.md) · [Event 검색 계약](../contracts/search/faiss_v1.md)
+
+실제 정책뉴스에서 장소·주체 ID를 임의로 만들지 않는다. Event 탐지·트렌드 CLI는 `mock`으로 제한되어 있고 v0.0.3 자동 Job에는 포함되지 않는다. [Topic과의 연결](02_ARCHITECTURE.md#topic과-event)은 양쪽에서 동일한 문서 리비전을 근거로 삼은 경우에만 가능하다.
+
+## 합성 재현
+
 [사건 카탈로그 v1 계약](../contracts/events/catalog_v1.md)과 [분석 로드맵](04_ANALYSIS.md)을 기준으로, 합성 Fixture의 Streaming·Batch 흐름을 다음처럼 재현한다. 저장소 루트에서 실행한다.
 
 ```bash

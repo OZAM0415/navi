@@ -1,6 +1,24 @@
 # Topic 산업 매핑 I01
 
-I01a–c는 Catalog 전체 소속을 사용하며 G01의 시간창과 다른 분석 모집단을 명시한다. Driver가 고정 G01·Catalog·Input·Silver와 합성 산업 프로파일을 확인하고 Centroid 후보를 선별한다. Spark는 문서·리비전·벡터 키를 고정해 후보의 개별 문서 점수를 계산하고 산업별 근거 한 건을 선택한다. 검증된 매핑의 공식 경로를 Spark에서 연결해 원천 셀 단위로 중복 제거한다. Event 산업 Gold와 Topic 탐지 및 trend-v1은 기존 실행 경로를 사용한다. [승인 ADR](adr/0006-topic-industry-mapping.md) · [6개 테이블 계약](../contracts/industry/topic_mapping_v1.md)
+## 의미 매핑과 공식 거래
+
+```mermaid
+flowchart TD
+    G["G01과 고정 Catalog"] --> C["Centroid로 산업 후보 선정"]
+    P["같은 공간의 산업 프로파일"] --> C
+    C --> M["소속 문서로 근거 확인"]
+    D["Topic Input과 Silver"] --> M
+    M -->|매핑 상품 코드| T["공급에서 사용으로 1~2홉"]
+    B[("한국은행 2020년 실측표")] --> T
+    T --> I[("I01 · 산업 Gold")]
+    M --> I
+```
+
+I01a–c는 Catalog 전체 소속을 사용하며 G01의 시간창과 다른 분석 모집단을 명시한다. Driver가 고정 G01·Catalog·Input·Silver와 동일 모델 공간의 산업 프로파일을 확인하고 Centroid 후보를 선별한다. Spark는 문서·리비전·벡터 키를 고정해 후보의 개별 문서 점수를 계산하고 Topic과 산업의 조합별 근거 최대 한 건을 선택한다. 검증된 매핑의 공식 경로를 Spark에서 연결해 원천 셀 단위로 중복 제거한다. Event 산업 Gold와 Topic 탐지 및 trend-v1은 기존 실행 경로를 사용한다. [승인 ADR](adr/0006-topic-industry-mapping.md) · [6개 테이블 계약](../contracts/industry/topic_mapping_v1.md)
+
+[매핑 구현](../jobs/batch/topic_industry_mapping.py#L82-L135)은 후보의 의미 관련성 점수와 근거 문서 점수를 구분한다. 복합 주제에서는 소수 문서의 산업 신호가 중심 벡터에서 약해질 수 있다. 근거가 부족하면 매핑이 없을 수 있다. 아래 합성 실습은 실측 거래표와 합성 프로파일을 사용한다.
+
+[산업연관표](../contracts/industry/bok_2020_v1.md)는 2020년 전국 생산자가격 33×33 중간거래 행렬이다. 공급 행에서 사용 열로 이동하며 거래액의 백만원 단위, 부호와 원본 셀을 보존한다. 의미 점수·공식 거래액·시간창별 추세는 서로 다른 지표다. 실제 경제적 영향은 별도 가설이다. 매핑이 필요 없는 표 조회는 [DF06 계획](DF02_DOCUMENT_CONTRACT.md#df06-산업연관표-독립-조회)이다. [그래프 출력 규모 실험](../benchmarks/topic_industry.py)
 
 ## 실행
 

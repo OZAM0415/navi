@@ -4,6 +4,22 @@
 
 ## 처리 흐름
 
+```mermaid
+flowchart TD
+    G["G01 · 고정 입력과 검색 범위"] --> X["Spark · 검색 스냅샷 생성"]
+    X --> SN[("검증된 교환본")]
+    SN --> IX["topic-indexer · FAISS CPU"]
+    IX --> T[("Topic 중심 벡터")]
+    IX --> D[("문서 벡터와 소속 연결")]
+    T --> F["F01 게시물"]
+    D --> F
+    F -.-> S["일치하는 S01에 연결"]
+```
+
+[교환본 생성](../jobs/batch/topic_search_snapshot.py)에는 같은 G01의 Silver·Topic Input·Catalog와 소스 범위가 필요합니다. [색인](../jobs/batch/topic_search.py)은 별도 작업입니다. 하나의 검색 게시물에 두 `IndexFlatIP` 색인, ID 매핑과 다대다 소속을 담습니다. 점선은 [Serving이 실제 게시 참조를 확인한 뒤](TOPIC_SERVING.md#게시-세대와-조회) 검색을 연결하는 조건입니다. 산업 결과를 기다리지 않습니다.
+
+검색 요청에서는 동일한 모델 공간의 질의 벡터로 Topic Centroid 또는 문서를 비교합니다. L2 정규화한 1,024차원 벡터의 내적은 코사인 유사도와 같습니다. 문서 검색에서는 출처와 Topic 소속 조건을 상위 K 결과 선정 전에 적용합니다. 사용자 검색 결과는 Topic 배정·발견에 입력되지 않습니다. [실행 순서](../infra/README.md#v003-자동-배치와-복구)
+
 1. 검색 설정의 가용 확인 시각을 기록합니다. PIT에는 G01의 입력 기준시각까지 존재했던 설정과 당시 입력 증거가 모두 필요합니다.
 2. Spark `topic_search_snapshot.export()`가 고정 G01의 Topic Input·Catalog·Silver에서 정확한 최신 리비전과 임베딩 키를 대조합니다. 검색 가능한 문서·Centroid·소속의 Parquet와 JSONL 교환본 체크섬을 기록한 뒤 현재 권리와 활성 G01을 한 번 더 확인하고 스냅샷을 공개합니다.
 3. 검색 전용 `topic_search.build()`가 교환본을 읽어 별도 CPU FlatIP 인덱스와 ID 매핑을 작성합니다. 연결 행과 Centroid 기여 관계가 고정 Catalog와 일치하는지 검사합니다.

@@ -1,5 +1,42 @@
 # 개발 진행 장부
 
+## 2026-12-15 KST · DF02 설계 확정과 문서 커밋
+
+`docs/df02-document-contract` · 기준 `main`의 `b68a0bbc8b5345cf4c852076250608b486340959` · 운영 릴리스 v0.0.3 유지. 아래 검토 이력의 상태는 각 검토 시점 기준이다.
+
+- [DF01](DF01_GAL_PROFILING.md)은 원천 프로파일링에 한해 **Completed**, [DF02](DF02_DOCUMENT_CONTRACT.md)는 설계·문서화·검토·개발자 승인에 한해 **Completed**다. [DF03~DF08](NABI_0.0.4_PLAN.md)은 **Planned**다. 기존 P0 판정, 운영 기술 부채와 GitHub Issue #1의 처리 상태는 변경하지 않았다.
+- [ADR 0017](adr/0017-document-contract.md) **Accepted**. 기존 Bronze 봉투, Silver v2와 독립 체크포인트, 문서·개정 키 호환 및 기존 제목 임베딩을 [공통 계약](../contracts/silver/document_v2.md)에 반영했다. 부제목은 Collector에서 슬롯별로 정제하고 Silver에서 LF로 결합한다. 미확인 변경 정보는 제외하며 GAL 운영 수집은 비활성이다.
+- 공식 Markdown 21개(기존 15개와 신규 6개)에 설계·계획·출처·의사결정·장부와 아래 README 및 상세 흐름 개선을 함께 담았다. 커밋 메시지는 `docs: establish v0.0.4 data foundation and DF02 document contract`다.
+- `git status`, `git worktree list`, `git diff --check`와 신규 문서 공백 검사, Python 상대 링크·앵커·민감정보 패턴 검사 및 합성 JSON·12개 필드 해시·임베딩 키 검산을 수행했다. 로컬 Chrome으로 Mermaid 13개를 다시 렌더링했다. 기존 README 실행 예시 4개와 화면 경로 6개를 보존했다.
+- 새 수집기·Silver v2 구현, 데이터 이행, 애플리케이션 전체 회귀와 운영 검증은 수행하지 않았다. 다음 작업은 [DF03](NABI_0.0.4_PLAN.md#df03--정책-뉴스-collector-확장)에서 부제목 미수집과 제거를 구분할 증거 및 원천 필드 허용 범위를 확인하는 것이다. 착수는 별도 요청에 따른다.
+
+## 2026-12-15 KST · DF02 추가 검토 — README와 분석 흐름
+
+기준은 `main`의 `b68a0bbc8b5345cf4c852076250608b486340959`다. 이전 그림은 실제 입력과 검증 참조, 별도 Event MVP와 후속 계획을 함께 보여 주어 처리 순서를 구별하기 어려웠다. [README](../README.md#다단계-분석-파이프라인)에 v0.0.3의 핵심 흐름을 남기고 선택 기능은 점선으로 구분했다.
+
+- [물리 배치와 문서 처리](02_ARCHITECTURE.md#v003-운영-기준), [Topic](TOPIC_CLUSTERING_DESIGN.md#v003-분류-경로), [Event](EVENT_DETECTION.md#event-mvp-데이터-흐름), [Gold](TOPIC_GOLD.md#관측량과-점수), [산업](TOPIC_INDUSTRY.md), [검색](TOPIC_SEARCH.md), [Serving](TOPIC_SERVING.md)을 각각의 입력과 출력으로 설명했다. v0.0.4 목표도는 운영 구성과 분리했다.
+- [실행 코드](../jobs/operations_pipeline.py)와 [Runner](../jobs/operations_runner.py)를 대조해 [자동 배치 순서](../infra/README.md#v003-자동-배치와-복구)와 [운영 검증](REAL_PIPELINE_OPERATIONS.md)을 정리했다. Candidate와 v1 Catalog는 같은 Input을 읽는다. CPU 색인과 Serving 게시는 독립 작업이다.
+- 로컬 Chrome과 기존 Mermaid 확장으로 흐름도 12개와 시퀀스 1개를 SVG로 렌더링했다. README 핵심 그림의 노드·연결은 37·66개에서 13·14개로 바뀌었다. 같은 900px 폭에서 최소 글자 크기는 약 3.9px에서 16px로 커졌다. 화면에서 한글과 화살표 배치를 확인했고, 기존 실행 예시 4개와 화면 경로 6개를 대조했다.
+- `git status`, `git diff --check`, Python 상대 링크·앵커 검사와 합성 해시 예시 검산을 수행했다. GitHub 화면과 운영 VM의 실제 활성 설정은 확인하지 않았다. 애플리케이션·운영 설정·P0 판정은 유지했다. 커밋은 하지 않았으며 DF03 구현은 개발자 검토 이후 별도 작업이다.
+
+## 2026-12-15 KST · DF02 최종 설계 검토
+
+`main` · `b68a0bbc8b5345cf4c852076250608b486340959` · DF02 In Review · DF03 Planned. 아래 최초 검토안의 이력은 유지한다. 이번 검토는 문서 범위에서 통과했으며 개발자 최종 확인과 커밋은 별도다.
+
+- 미커밋 Markdown 13개를 검토했다. [ADR 0017](adr/0017-document-contract.md)·[의사결정 원장](DECISIONS.md)·[아키텍처](02_ARCHITECTURE.md)에서 Bronze 봉투 유지, Silver v2와 독립 체크포인트 채택 및 운영 v1 보존을 구분했다. [DF01](DF01_GAL_PROFILING.md)의 5,380건은 설명문 필터 전 수치다.
+- [출처 등록부](SOURCE_REGISTRY.md)·[문서 계약](../contracts/silver/document_v2.md)에 부제목 미수집과 제거, 원천 변경 정보의 보존 한계, 과거 재수집, GAL 적격 0건과 미확인·오류의 구분을 보완했다. [DF02](DF02_DOCUMENT_CONTRACT.md)에서 작업 루트 밖의 활성 프로필, 작성자 잠금, 키별 상태 재사용, Input 1,000행 상한과 후보 비교 예산을 검토했다.
+- `git status`, `git rev-parse`, `git diff --check`와 신규 Markdown별 `git diff --no-index --check`를 확인했다. Python으로 상대 링크·앵커, JSON 3개, 기존 12개 필드의 해시와 확장 제안식을 검산했다. 합성 정책뉴스로 v1 `decode_bronze`의 기존 필드 동등성과 GAL 미등록 거부를 확인했다. 부제목 없음→추가→변경→제거에서 리비전과 `embedding_key`는 각각 세 종류였고 마지막 값은 최초와 같았다. 로컬 Chrome에서 Mermaid 5개가 SVG로 렌더링됐다.
+- [DF03 착수 계획](NABI_0.0.4_PLAN.md#df03--정책-뉴스-collector-확장)에 공통 추출 지점·정제 책임안·합성 시험과 완료 조건을 기록했다. 다음 검토는 확장 수집기 식별 방식과 허용 필드다. T01~T20은 후속 구현 검증 계획이다. Spark 실행, 실수집, GPU·운영 검증과 데이터 이행은 하지 않았다. 기존 P0 판정 유지, 애플리케이션 변경·커밋·push 없음.
+
+## 2026-12-15 KST · v0.0.4 Data Foundation 문서 검토안
+
+기준은 `main`의 `b68a0bbc8b5345cf4c852076250608b486340959`이다. 조사 시작 시 로컬 `origin/main` 및 `v0.0.3` 태그 대상과 일치했다. [DF01](DF01_GAL_PROFILING.md)은 원천 프로파일링에 한해 Completed, [DF02](DF02_DOCUMENT_CONTRACT.md)는 In Review, [DF03~DF08](NABI_0.0.4_PLAN.md)은 Planned다.
+
+- [목차](README.md), 루트 README, 아키텍처·명세·로드맵·출처 등록부·의사결정 원장·이 장부를 연결했다. [공통 문서 26개 필드](../contracts/silver/document_v2.md)와 [ADR 0017](adr/0017-document-contract.md)에 제안한 Silver v2 병행 경로는 미적용이다.
+- `git status`, `git rev-parse`, `git diff --check`, `git ls-files`, `rg`와 Python 표준 라이브러리로 기준 소스·계약·테스트를 대조했다. 별도 실험의 보고서 두 개를 읽어 정상 파일 183개(캐시 2개 포함), 392,733건과 96개 구간을 확인했다. 한국어 적격 교집합은 미확인이다.
+- 문서의 상대 링크·앵커, 합성 JSON과 기존 필드 순서의 세 해시를 검사했다. 로컬 Chrome에서 기존 Mermaid 확장으로 루트 README와 아키텍처의 흐름도 5개를 렌더링했다. SVG 검사에서 스타일 정의를 오류로 세던 조건을 바로잡고 실제 노드와 간선을 확인했다.
+- 외부 원천 호출·실제 데이터 이행·Spark 및 GPU 실행·웹 기능 검증은 수행하지 않았다. T01~T15는 후속 계획이며 기존 P0 판정은 유지한다. 커밋·push 없이 검토용으로 남긴다. 다음 단계는 필드·키·소스별 이용 범위와 전환안 검토 후 DF03 착수 여부를 결정하는 것이다.
+
 ## 2026-12-12 KST · 0.0.3 최종 검토와 배포 인계
 
 기준은 `main`의 `99f93bfa70107c07f5b530515d2ae23d1bd49cdb`, `origin/main`의 `8cdbe111deec3743f28fd7ecd44936c751437e53`과 기존 미커밋 R01b·실제 분석 변경이다. 일반 실제 처리에서 `policy-news`의 Bronze·최신 Silver·대기열·BGE-M3 공간·Topic Input을 대조했다. 고정 G01에 I01과 F01을 연결하는 S01 및 이전 프로필의 호환성을 확인했다. v2 singleton은 기존 Input을 참조하는 별도 게시다. [새 배포와 복구 절차](../infra/ops/RELEASE_0.0.3.md)
