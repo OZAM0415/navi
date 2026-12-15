@@ -10,6 +10,8 @@
 
 ## 현행 Bronze v1
 
+DF03 개발본은 `policy-news`의 JSON **문자열** `payload` 안에만 선택 필드 `SubTitle1~3`을 추가한다. [세 슬롯의 존재와 값](../contracts/silver/document_v2.md#정제와-품질)으로 과거 미수집과 이번 관측의 결측을 구분한다. `schema_version=1`, `source_record_id=NewsItemId`, UTC 수집 시각과 경로는 유지한다. [v1 호환성 시험](../tests/test_policy_news_silver.py)은 부제목만 달라져도 12개 내용 필드와 문서·내용·개정 키가 같고 관측별 계보는 남는지 확인한다. Bronze 행 자체의 SHA-256은 바뀔 수 있다.
+
 [Collector Bronze v1 계약](../collectors/docs/initial-plan.md#bronze-v1)이 기준이다. Spark 입력은 `<data-dir>/bronze/v1/source=<source>/ingest_date=<UTC 날짜>/<collection_id>.jsonl`이고 `ingest_date`는 파티션이다. 기존 필드, 정수 `schema_version=1`, `source`, `collection_id`, JSON 문자열 `payload`, 파일 경로를 유지한다. 정책뉴스는 어댑터가 선별한 메타데이터를 payload로 저장한다. 기존 staging과 완료 기록은 각각 `<data-dir>/staging/`, `<data-dir>/state/v1/`에 있다.
 
 Spark는 게시된 JSONL을 명시적 행 스키마로 읽고 [Bronze → Silver v1 운영 계약](../contracts/silver/bronze_to_silver_v1.md)의 타입과 출처 조건에 따라 검증한다. Silver는 Bronze의 `source`, `source_record_id`, `collection_id`와 원천 행의 경로·해시를 보존한다. URL은 허용된 payload에서 추출한다. 실데이터와 Mock은 입력·출력·체크포인트 경로를 분리한다. 정책·생산자 버전은 원천 기록에서 확인한다. Bronze 봉투·경로 변경 및 마이그레이션은 별도 승인이 필요하다.

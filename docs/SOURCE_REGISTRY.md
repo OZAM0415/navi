@@ -20,10 +20,10 @@
 국내 정책 보도 메타데이터를 수집한다. [공공데이터포털 15095335](https://www.data.go.kr/data/15095335/openapi.do) 개발계정의 `apis.data.go.kr/1371000/policyNewsService2/policyNewsList2` XML 경로를 사용한다. 현행 [정책뉴스 어댑터](../collectors/nabi_collector/policy_news.py)의 `_response_items`가 응답과 건수를, `_eligible_records`가 `KoglType="1"`과 비어 있지 않은 ID·제목·정책브리핑 URL을 확인한다. 운영 [정방향 수집](../jobs/operations_collection.py)의 실행 승인·슬롯·호출 예산·응답 증거를 유지한다. 과거 조회 예산과 정기 실행은 별개다.
 
 - 현행 `NewsItemId`, `Title`, `OriginalUrl`, `ApproveDate`, `MinisterCode`, `KoglType` 및 제공처·수집 계보를 유지한다. `NewsItemId`는 문자열 그대로의 원천 식별자다. 누락·부적격·불완전 응답을 임의로 채우지 않는다. 제1유형 외 항목은 제외하고 필수 키 결함과 응답 건수 불일치는 성공으로 확정하지 않는다.
-- DF03에서 제공된 `SubTitle1`, `SubTitle2`, `SubTitle3`을 허용 목록에 추가한다. Collector가 슬롯별 HTML과 엔티티를 정제해 평문을 남긴다. DF05 Silver는 비어 있지 않은 슬롯을 번호순으로 LF 하나로 연결한다. 모두 없으면 기사를 유지하고 Silver에서 `subtitle=null`로 처리한다. 슬롯별 존재율, 정제 후 빈 값, 제목 중복, 실제 필드 형식과 이용 범위를 확인한다.
+- DF03 개발 브랜치에서는 `SubTitle1`, `SubTitle2`, `SubTitle3` 키를 항상 기록한다. [정제와 결측 판별](../contracts/silver/document_v2.md#정제와-품질)을 적용해 각 값은 평문 또는 JSON null이다. 부제목이 없어도 적격 기사를 유지한다. 기존 제목을 그대로 쓰고 LF 결합은 DF05에서 한다. 실제 필드 형태, 출현율, 정제 후 빈 값과 저장 허용 범위는 운영 적용 전 확인한다.
 - `DataContents`, 이미지, 편집자 정보 및 링크 대상의 본문은 수집 산출물·로그·격리·임베딩에서 제외하며 원문 페이지를 방문하지 않는다. 부제목 제공을 확인하지 못한 과거 기사는 기존 형태로 남긴다. v0.0.5 비교 대상은 `Title + Subtitle`이다.
 
-**변경 정보의 경계** — [공공데이터포털 공개 안내](https://www.data.go.kr/data/15095335/openapi.do)에서 세 필드의 공식 의미와 정렬·삭제 규칙을 확인하지 못했다. 현재 [`_eligible_records`](../collectors/nabi_collector/policy_news.py#L133-L157)는 세 필드 모두 추출하지 않는다. DF03에서 필드별 공식 의미와 저장 허용 범위를 확인한다. 둘 중 하나라도 미확인이면 기존 제외 계약을 유지한다. 확인되지 않은 값으로 수정 순서나 삭제를 판정하지 않는다.
+**변경 정보의 경계** — [공공데이터포털 공개 안내](https://www.data.go.kr/data/15095335/openapi.do)에서 세 필드의 공식 의미와 정렬·삭제 규칙을 확인하지 못했다. 현재 [`_eligible_records`](../collectors/nabi_collector/policy_news.py#L134-L163)는 세 필드 모두 추출하지 않는다. 필드별 공식 의미 및 저장 허용 범위는 이번 합성 검증에서 확인하지 못했다. 둘 중 하나라도 미확인이면 기존 제외 계약을 유지한다. 확인되지 않은 값으로 수정 순서나 삭제를 판정하지 않는다.
 
 | 키 | 확인 전 처리와 사용 한계 |
 |---|---|

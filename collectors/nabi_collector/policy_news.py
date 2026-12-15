@@ -11,6 +11,7 @@ from xml.etree import ElementTree as ET
 
 from .config import PolicyNewsSettings, policy_news_settings
 from .models import SourceRecord
+from .policy_subtitles import subtitles
 
 
 HOST = "apis.data.go.kr"
@@ -149,11 +150,16 @@ def _eligible_records(items: list[ET.Element]) -> Iterator[SourceRecord]:
             or any(key.casefold() == "servicekey" for key, _ in parse_qsl(link.query))
         ):
             raise PolicyNewsError("invalid_article_url")
+        try:
+            slots = subtitles(item)
+        except (ValueError, AssertionError, RecursionError, OverflowError):
+            # Convert parser errors to a stable diagnostic without upstream text or attributes.
+            raise PolicyNewsError("invalid_subtitle") from None
         yield SourceRecord(
             record_type="news",
             source_record_id=item_id,
             target_region="KR",
-            payload={**metadata, "KoglType": "1", "provider": "대한민국 정책브리핑"},
+            payload={**metadata, "KoglType": "1", "provider": "대한민국 정책브리핑", **slots},
         )
 
 

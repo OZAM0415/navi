@@ -1,5 +1,30 @@
 # 개발 진행 장부
 
+## DF03 정책뉴스 부제목
+
+2026-12-15 KST · [Issue #3](https://github.com/OZAM0415/navi/issues/3) · **In Review** · `feat/df03-policy-news-collector` · 기준 `main` `d217fc828ccf5443210e0fff0852d7a959b22726`(DF02 포함). 운영 v0.0.3, P0 판정과 운영 기술 부채 #1을 유지한다. 로컬 구현·최종 검토·합성 검증을 마쳤다. 이번 승인은 로컬 커밋까지이며 원격 반영·병합·실제 원천 수용·운영 배포는 남아 있다.
+
+- [공통 수집 경로](../collectors/nabi_collector/policy_news.py)와 [슬롯 정제](../collectors/nabi_collector/policy_subtitles.py)에 세 키를 추가했다. [Collector 안내](../collectors/README.md#df03-부제목-관측), [데이터 명세](03_DATA_SPEC.md), [등록부](SOURCE_REGISTRY.md#policy-news), [공통 계약](../contracts/silver/document_v2.md#정제와-품질), [DF02 검증 표](DF02_DOCUMENT_CONTRACT.md#회귀-검증-계획), [단계별 계획](NABI_0.0.4_PLAN.md), [로드맵](06_ROADMAP.md)과 [문서 색인](README.md)에 반영했다.
+- T01~T03의 Collector 구간은 [단건·감사·운영 비교](../collectors/tests/test_policy_news.py)와 [Spark v1 시험](../tests/test_policy_news_silver.py)으로 검증했다. 기존 제목·필수 메타데이터, 승인·건수 검사와 문자열 payload를 유지했다. 임시 파일 게시 직전과 로그·오류·격리에서 금지 필드의 합성 표식을 검사했다.
+- T16~T17의 [인계 입력](../tests/fixtures/policy_news_subtitles.json)은 미수집, 결측, 추가, 변경, 제거, 복원, 과거 미수집 재생, 부분 키다. Spark v1에서 유효 관측 8건 중 새 리비전 1건, 중복 7건, 계보 8건, 임베딩 대기 1건이었다. 별도 ID 불일치 2건은 모두 격리됐다. 확장 해시는 예시 검산만 했다. DF05의 최신 선택·과거 재생 방어와 실제 v2 배치는 미검증이다.
+- [운영 복구](../tests/test_operations_collection_recovery.py)에서 구·신 슬롯은 추가 요청 없이 원본 바이트를 재사용했다. 응답 확인 후 게시 전 중단은 자동 재요청을 막고, 게시 후 중단은 승인·실물 검증 후 복구한다. 원천 0·적격 0, 승인 만료, 호출 예산과 불완전 증거를 구분했다. 단건 CLI에서 두 번째 기사의 슬롯 해석이 실패하면 첫 기사까지 포함한 임시 파일을 정리하고 완료를 남기지 않음을 확인했다. 원장·저장기·Spark 코드는 유지했다.
+
+최초 회귀에서 Python 727개, Vue 47개가 통과했다. 최종 검토에서 XML 요소 양쪽의 문자열이 잘못된 엔티티를 만들거나 HTML 비표시 영역이 일찍 끝나는 경우, CDATA에 인코딩한 비교식이 거부되는 경우를 재현했다. XML 텍스트 단위로 문자 참조를 처리하고 HTML 비표시 요소의 종료와 잔여 태그 검사를 보완했다. 회귀 10건을 추가한 뒤 다시 실행한 결과는 아래와 같다.
+
+Mac ARM64 로컬 합성 실행. 저장소 루트 기준으로 각 환경의 Python과 기존 pytest 경로를 사용했다. pytest 공통 옵션은 `-B -m pytest -q -rs -p no:cacheprovider --tb=short`, 자동 플러그인 로드는 끄고 실행했다. PySpark 4.1.4, JDK 17, Python 3.12, `local[2]`, 루프백, 테스트별 임시 경로를 사용했다.
+
+| 명령 | 결과 |
+|---|---|
+| `.data/spark-dev/.venv/bin/python -B -m pytest -q -rs -p no:cacheprovider --tb=short collectors/tests tests` | 509 통과, Spark UDF 경고 4건 |
+| `.data/backend-dev/.venv/bin/python -B -m pytest -q -rs -p no:cacheprovider --tb=short api/tests analysis/tests` | 188 통과, OpenTelemetry 경고 1건 |
+| `.data/ai-dev/.venv/bin/python -B -m pytest -q -rs -p no:cacheprovider --tb=short ai/tests` | 40 통과 |
+| `npm --prefix web test` | 47 통과 |
+| `cd collectors && python3 -B -m pytest -q -rs -p no:cacheprovider --tb=short tests --ignore=tests/test_spark_bronze.py` | Python 3.14 추가 확인 62 통과, 중복 집계 제외 |
+
+최종 회귀 Python 737개, Vue 47개 통과. 실패·skip 0개. 로컬에 대조할 정책뉴스 XML 표본이 없어 실제 부제목 형태와 정제 결과, 저장·분석 이용 범위를 확인하지 못했다. 운영 Collector 실행도 미검증이다. 신규 API 호출, GPU·VM 실행, 과거 재수집과 운영 전환은 진행하지 않았다.
+
+로컬 커밋은 기능·검증·문서 `feat(collector): collect policy news subtitles`와 [루트 지침](../AGENTS.md)·[Collector 지침](../collectors/AGENTS.md)·PR 양식(`.github/pull_request_template.md`)을 다루는 `docs: standardize issue and pull request workflow`로 분리한다. 둘 다 `Refs #3`으로 연결하고 Issue 종료는 보류한다.
+
 ## 2026-12-15 KST · DF02 설계 확정과 문서 커밋
 
 `docs/df02-document-contract` · 기준 `main`의 `b68a0bbc8b5345cf4c852076250608b486340959` · 운영 릴리스 v0.0.3 유지. 아래 검토 이력의 상태는 각 검토 시점 기준이다.
