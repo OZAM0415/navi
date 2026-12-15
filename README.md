@@ -1,58 +1,128 @@
 # 불나방 (NABI)
 
-**Industry Intelligence Platform**
+**뉴스에서 함께 등장하는 주제를 찾고, 시간에 따른 변화와 관련 산업을 탐색하는 개인 연구·학습 프로젝트입니다.**
 
-불나방은 산업 동향을 사건 단위로 살펴보는 분석 플랫폼입니다. 새롭게 주목받는 사건을 찾고, 관심이 얼마나 이어지는지 확인하고, 관련 산업이 어떤 공급·사용 관계로 연결돼 있는지 탐색할 수 있습니다.
+어떤 기사들이 같은 주제를 다루는지, 그 주제가 어느 산업과 가까운지, 해당 산업은 어디에 제품을 공급하는지 살펴봅니다. 기사 제목의 의미는 BGE-M3로 비교하고, 산업 간 거래는 한국은행 실측표의 원본 셀까지 추적합니다.
 
-산업 이슈는 출처마다 다른 말로 보도됩니다. 불나방은 제목의 의미와 관측 시각·장소·주체의 근거를 함께 살펴 관련 문서를 사건으로 묶습니다. 산업 동향을 조사할 때는 대시보드에서 사건을 찾고, 상세 화면에서 관심 변화와 근거 문서를 확인한 다음, 산업 그래프에서 거래 경로를 따라갈 수 있습니다.
+[아키텍처](#아키텍처) · [주요 기능](#주요-기능) · [화면](#화면) · [기술 스택](#기술-스택) · [실행](#시작하기) · [검증](#검증) · [기술 문서 목차](docs/README.md)
 
-[주요 기능](#주요-기능) · [화면](#화면) · [시작하기](#시작하기) · [아키텍처](#아키텍처) · [기술 스택](#기술-스택) · [데이터와 분석](#데이터와-분석) · [검증](#검증) · [문서](#문서)
+## 아키텍처
+
+### 다단계 분석 파이프라인
+
+**운영 기준 v0.0.3**에서 정책뉴스 한 건이 화면에 도달하는 경로입니다. 사각형은 처리·조회 단계, 원통은 저장된 데이터, 점선은 선택 기능입니다. 화살표는 데이터가 쓰이는 방향을 나타냅니다.
+
+```mermaid
+flowchart TD
+    C["Collector · 정책뉴스 수집"] --> B[("Bronze · JSONL")]
+    B --> ST["Spark · 증분 정제<br/>Structured Streaming"]
+    ST --> S[("Silver · Parquet")]
+    S --> E["BGE-M3 · GPU 임베딩"]
+    E --> T["Spark Batch<br/>Topic 탐지와 집계"]
+    T --> G[("Topic Gold · Parquet")]
+    G -.-> F["FAISS 의미 검색"]
+    G --> R[("Topic Serving · JSONL")]
+    G -.-> I["산업 매핑과 거래 경로"]
+    BOK[("한국은행 산업연관표")] -.-> I
+    F -.-> R
+    I -.-> R
+    R --> A["FastAPI · 조회"]
+    A --> W["Vue · 탐색"]
+```
+
+Collector가 허용된 메타데이터를 게시하면 Spark가 새 파일을 정제하고 기사별 개정 이력을 보존합니다. Driver는 최신 제목의 유효한 벡터를 재사용하고, 필요한 벡터만 별도 RTX A5000 서버에 요청해 검증·저장합니다.
+
+Topic Input은 Silver의 최신 기사와 완료 벡터를 연결합니다. 기본 배치는 Catalog v1으로 소속을 정하고 시간창별 관측량을 집계합니다. Serving은 이 결과와 문서 근거를 묶어 제공합니다. **산업 매핑과 검색은 서로 독립적**이며 준비된 기능만 연결됩니다.
+
+### 물리 배포 (Physical Deployment Architecture)
+
+Ubuntu AMD64 VM 한 대에서 Collector, Spark Standalone, FAISS 색인, FastAPI와 Vue를 실행합니다. VM은 영속 디스크를 공유하고 Backend는 게시 데이터를 읽기 전용으로 엽니다. 별도 GPU 서버가 사설망에서 임베딩을 담당합니다. 브라우저는 Vue와 같은 주소로 API를 호출합니다.
+
+[물리 배치와 입력 의존성](docs/02_ARCHITECTURE.md#v003-운영-기준) · [Cron 실행 순서와 복구](infra/README.md#v003-자동-배치와-복구) · [게시물 선택](docs/TOPIC_SERVING.md#게시-세대와-조회)
 
 ## 주요 기능
 
-| 기능 | 불나방에서 할 수 있는 일 |
+| 확인하고 싶은 내용 | 실제 모드에서 보는 곳 |
 |---|---|
-| 사건 탐색 | 관측 중인 사건을 찾아 언제부터 얼마나 자주 언급됐는지 살펴보고, 분류에 사용한 문서를 열어봅니다. |
-| 트렌드 분석 | 시계열에서 관심이 급증하거나 이어지는 구간을 확인합니다. 개별 점수와 가중치, 과거 기준선, 분석에 필요한 데이터가 부족한 이유를 함께 볼 수 있습니다. |
-| 산업 관계 그래프 | 관련 산업을 중심으로 공급·사용 방향과 직접 또는 2홉 거래 경로를 탐색합니다. 간선을 선택하면 거래액과 기준연도, 산업연관표의 원본 셀을 볼 수 있습니다. |
-| 의미 검색 | 관심 있는 주제를 문장으로 입력해 의미가 가까운 사건이나 문서를 찾습니다. 결과에는 코사인 유사도와 원천 근거가 표시됩니다. |
-| 출처와 데이터 상태 | 자료가 어디에서 왔는지, 분석에 사용한 데이터가 언제 게시됐는지, 이용 범위 확인이나 수집 보완이 필요한 출처가 무엇인지 확인합니다. |
+| 어떤 기사가 분석에 들어갔나 | `/pipeline/documents`에서 출처·제목·원천 링크와 정확한 리비전을 확인합니다. 확정 Topic이 0개여도 게시된 적격 문서를 탐색할 수 있습니다. |
+| 어떤 주제가 형성됐나 | `/topics`에서 확정 Topic의 소속 기사와 시간별 관측량을 봅니다. `/topics/candidates`는 비슷한 기사 그룹을 독립적으로 보여줍니다. |
+| 관련 산업과 거래 방향은 무엇인가 | Topic 상세에서 산업 관련성의 근거 기사와 한국은행의 공급→사용 거래 경로를 구분해 봅니다. 산업 결과가 필요합니다. |
+| 같은 의미를 담은 다른 기사가 있나 | 검색이 활성화된 `/topics/search`에서 Topic과 문서를 찾습니다. 특정 Topic 안에서 문서 범위를 좁힐 수 있습니다. |
+| 데이터가 비었나, 아직 준비되지 않았나 | `/status`에서 수집·처리 기록과 Topic·Event의 게시 상태를 각각 확인합니다. |
+
+**Topic**은 장소와 주체가 달라도 이어지는 사회적 이슈나 산업 동향입니다. **Event**는 시간·장소·주체가 맞는 구체적 사건입니다. 실제 모드의 기본 홈은 `/topics`입니다. 기존 `/event-dashboard`는 독립적인 Event 게시물이 필요하며, 사건 탐지 CLI는 합성 입력만 지원합니다. [두 분석의 연결 조건](docs/02_ARCHITECTURE.md#topic과-event)
 
 ## 화면
 
-대시보드에서 관심이 커지는 사건을 살펴보고, 사건 상세에서 시계열과 근거 문서를 확인할 수 있습니다. 아래는 불나방을 실행한 화면입니다. **DEMO DATA** 표시는 합성 사건·문서와 Mock 검색을 뜻합니다. 산업 그래프의 거래 관계는 한국은행 공식 산업연관표에서 가져옵니다. [Frontend 설계·검증](web/README.md)
+아래 화면은 **합성 데이터로 재현한 예시**입니다. Topic 목록에서 상세 화면으로 들어가면 관련 문서와 산업 관계를 확인할 수 있습니다. 거래액은 한국은행 공식 통계입니다. [Topic 화면과 검증](docs/TOPIC_DASHBOARD.md#화면-캡처) · [Frontend 가이드](web/README.md)
+
+![합성 Topic 목록과 게시물 정보](docs/images/topic-list-desktop.png)
+
+<details>
+<summary>Topic 상세와 산업 거래 근거</summary>
+
+![Topic 상세의 산업 관계 전체 화면과 공식 거래 근거](docs/images/topic-industries-fullscreen.png)
+
+</details>
+
+<details>
+<summary>기존 Event MVP · 대시보드, 사건 상세, 산업 그래프, 문서 검색</summary>
+
+DEMO DATA 화면은 합성 사건·문서와 Mock 검색을 사용합니다.
 
 ![트렌드 시계열과 사건 순위를 표시한 종합 대시보드](docs/images/dashboard.png)
 
-<details>
-<summary>사건 상세 분석</summary>
-
 ![사건 관측 시계열, 점수 근거 및 관련 산업을 표시한 사건 상세](docs/images/event-detail.png)
 
-</details>
-
-<details>
-<summary>방사형 산업 관계 그래프</summary>
-
 ![중심 산업의 직접 공급·사용 연결과 거래 근거를 표시한 방사형 그래프](docs/images/industry-graph.png)
-
-</details>
-
-<details>
-<summary>의미 검색</summary>
 
 ![문서 의미 검색의 결과, 유사도와 원천 근거](docs/images/semantic-search.png)
 
 </details>
 
+## 기술 스택
+
+| 기술 | 선택 이유 |
+|---|---|
+| Python · Spark | 수집 어댑터를 독립 실행하고 Spark DataFrame으로 파일 증분 처리와 시간창 집계를 나눕니다. |
+| JSONL · Parquet | 수집 단위의 계보를 남기고, 분석에 필요한 열을 읽고, 조회용 결과를 별도로 게시합니다. |
+| BGE-M3 · FAISS CPU | 같은 임베딩 공간에서 한국어 제목과 질의를 비교합니다. 정규화 벡터의 내적으로 정확 검색합니다. |
+| FastAPI · Vue 3 | 게시물을 읽는 API와 화면을 연결합니다. ECharts로 시계열을, Vue Flow로 산업 관계를 표현합니다. |
+| Docker Compose · Supercronic | 수집·데이터 처리·색인 작업을 각 서비스 안에서 독립적인 주기로 실행합니다. |
+
+<details>
+<summary>컴포넌트별 기술 버전과 검증 도구</summary>
+
+| 영역 | 기술과 선택 이유 |
+|---|---|
+| Programming Languages | Collector Python **3.14.7**, Spark·AI·검색·Backend Python **3.12.16**, Frontend TypeScript **5.9.3**. 실행 환경을 컴포넌트별로 고정합니다. |
+| Data Collection | Python CLI와 출처별 어댑터. 수집 ID 및 완료 기록을 재사용합니다. |
+| Data Processing | Apache Spark/PySpark **4.1.4**, OpenJDK **17**. 동일한 DataFrame 기반으로 파일 증분 정제와 배치 집계를 수행합니다. |
+| Data Storage | Bronze JSONL, Silver·Gold Parquet, Topic Serving JSONL, Event Serving JSON. 파일을 게시·검증·재처리하며 앱 전용 데이터베이스 없이 읽기 스냅샷을 제공합니다. |
+| Machine Learning / AI | `BAAI/bge-m3`, PyTorch **2.11.0+cu128**, CUDA Runtime **12.8**, Transformers **5.12.1**. 독립 GPU 서비스가 한국어를 포함한 다국어 임베딩을 생성합니다. |
+| Vector Search | FAISS CPU **1.14.3**, NumPy **2.5.2**. 정규화 벡터에 `IndexFlatIP`를 적용해 정확 검색을 수행합니다. |
+| Backend | FastAPI **0.165.1**, Uvicorn **0.52.4**. 버전이 지정된 REST API와 OpenAPI를 제공하고 읽기·검색 장애를 분리합니다. |
+| Frontend | Vue **3.5.47**, Vue Router **4.6.5**, Vite **8.4.1**, Node.js **22.20.0**(이미지), Apache ECharts **6.1.0**, Vue Flow **1.48.2**, Fetch API. 시계열, 그래프 탐색, 사설 동일 Origin 조회를 제공합니다. |
+| Infrastructure | VMware, Docker Engine·Compose 플러그인, Spark Standalone, 로컬 공유 파일시스템, 별도 RTX A5000. AI 호스트 실측 Docker **29.9.2** / Compose **5.6.1**, 데이터 VM 설치 버전은 현장에서 확인합니다. |
+| Testing | pytest **9.2.0**(Spark 개발 환경), Python `unittest`, Node 테스트 러너, Postman CLI, Chrome CDP. 회귀에서 HTTP 및 브라우저 종단간까지 검증합니다. |
+| Version Control | 기존 main 작업 디렉터리, Conventional Commits, 승인 커밋 기반 검증·배포 아카이브. |
+
+</details>
+
 ## 시작하기
+
+용도에 맞는 경로를 선택합니다. 아래 로컬 데모는 기존 Event 화면을 확인하는 예제입니다. 실제 Topic 프로필은 [v0.0.3 운영 가이드](infra/ops/RELEASE_0.0.3.md)에서 설정합니다.
+
+<details>
+<summary>Docker로 합성 Event와 Mock 검색 실행하기</summary>
 
 저장소를 Git으로 복제한 뒤 루트 디렉터리에서 아래 명령을 실행합니다. Bash와 Docker Engine 또는 Docker Desktop, Compose 플러그인이 필요합니다. 아래 데모는 이미지를 빌드할 때 공개 이미지·패키지 레지스트리를 사용합니다. 수집 API 키, 실제 수집 데이터, GPU, 모델 가중치 없이 격리된 합성 데이터를 조회할 수 있습니다. 같은 셸에서 각 블록을 실행합니다. 실행 설정의 전체 변수는 [Backend 템플릿](infra/backend/.env.example)과 [Frontend 템플릿](infra/web/.env.example)에서 확인할 수 있습니다.
 
 ```bash
 mkdir -p .data
 export NABI_DEMO_ROOT="$(mktemp -d "$PWD/.data/readme-demo.XXXXXX")"
-export NABI_API_UID="$(id -u)" NABI_API_GID="$(id -g)"
+export NABI_API_UID="$(id -u)" NABI_API_GID=1000
+export NABI_DATA_GID="$(id -g)"
 export NABI_SERVING_DATA="$NABI_DEMO_ROOT/serving" NABI_SEARCH_DATA="$NABI_DEMO_ROOT/index"
 export NABI_API_AI_ORIGIN=http://mock-ai:8000 NABI_WEB_ALLOW_DEMO=true
 export NABI_API_BIND_IP=127.0.0.1 NABI_WEB_BIND_IP=127.0.0.1
@@ -81,146 +151,49 @@ curl -fsS -H 'Content-Type: application/json' \
 unset NABI_AI_TOKEN
 ```
 
-로컬 Node.js 22 환경에서 Vue 회귀 테스트를 실행합니다.
+</details>
+
+<details>
+<summary>공식 산업표와 합성 뉴스로 Spark 종단간 검증하기</summary>
+
+**Spark 종단간 검증.** 승인된 2020년 전국 산업표 XLSX가 로컬에 있다면 앞의 Docker 데모에서 준비한 이미지에 Spark·FAISS 이미지를 추가하고 Streaming·Pending 소비·Batch·게시·웹 조회를 합성 입력으로 재현합니다. 스크립트가 격리 데이터 경로와 Compose 프로젝트를 생성합니다. Chrome 확인과 종료 명령은 운영 가이드의 로컬 검증 절에 있습니다. [합성 종단간 실행](infra/README.md#mac-종단간-재현) · [Spark 테스트](infra/spark/README.md) · [Vue 테스트](web/README.md)
 
 ```bash
-npm --prefix web test
-```
-
-**Spark 종단간 검증.** 승인된 2020년 전국 산업표 XLSX가 로컬에 있다면 위의 세 이미지에 Spark·FAISS 이미지를 추가하고 Streaming·Pending 소비·Batch·게시·웹 조회를 합성 입력으로 재현합니다. 스크립트가 격리 데이터 경로와 Compose 프로젝트를 생성합니다. Chrome 확인과 종료 명령은 운영 가이드의 로컬 검증 절에 있습니다. [합성 종단간 실행](infra/README.md#mac-종단간-재현) · [Spark 테스트](infra/spark/README.md) · [Vue 테스트](web/README.md)
-
-```bash
+export NABI_DATA_UID="$(id -u)" NABI_DATA_GID="$(id -g)"
 docker compose -f infra/spark/compose.yaml build spark-master
 docker build -t nabi-search:1.14.3 infra/search
 export NABI_MVP_WORKBOOK=/path/to/approved-bok-national-2020.xlsx
 bash infra/spark/verify_mvp.sh
 ```
 
+</details>
+
 ### 운영 배포
 
-데이터 처리 서버는 Windows 호스트 위의 단일 Ubuntu AMD64 VM(8 vCPU, 20 GiB)입니다. 별도 ext4 디스크의 `/data`에 Docker 저장소와 NABI 영속 데이터를 구분해 관리합니다. Collector와 Streaming·Batch 잡은 운영자가 순서와 체크포인트를 지정해 실행합니다. Spark와 Backend가 별도 A5000 서버의 추론 API를 사용하며, 접근은 승인된 사설 인터페이스와 출발지에 한정합니다. AI 서버의 모델 캐시는 Named Volume을 사용합니다. 실제 주소와 토큰은 비공개 환경 파일에서 관리합니다. [VM 배포·복구·수용 판정](infra/README.md#데이터-처리-vm-준비) · [AI 서버 설정](infra/ai/README.md)
-
-## 아키텍처
-
-### 물리 배포 (Physical Deployment Architecture)
-
-```mermaid
-flowchart LR
-    Mac["Mac M4<br/>개발 · Git · 로컬 Docker 검증"]
-    Browser["승인된 사설망의 브라우저"]
-    subgraph Windows["Windows 물리 호스트 · VMware"]
-        subgraph VM["단일 Ubuntu Server 24.04 LTS AMD64 VM"]
-            Collector["Collector<br/>독립 Python · 수동 CLI"]
-            subgraph Compose["Docker Compose"]
-                Spark["Spark Master · Worker · Driver<br/>Streaming · Pending 소비 · Batch"]
-                API["FastAPI<br/>Serving 조회 · FAISS 검색"]
-                Web["Vue 정적 UI · 동일 Origin 프록시"]
-            end
-            Indexer["FAISS CPU 인덱스 게시 잡"]
-            Storage[("영속 ext4 /data<br/>Docker 저장소 · NABI 데이터")]
-        end
-    end
-    subgraph GPUHost["별도 Ubuntu AMD64 · RTX A5000"]
-        GPU["BGE-M3 추론 컨테이너"]
-        Volume[("영속 Named Volume<br/>모델 가중치")]
-    end
-    Mac -.->|승인 커밋 아카이브| VM
-    Collector --> Storage
-    Spark <--> Storage
-    Indexer <--> Storage
-    Storage --> API
-    Browser -->|사설 접속| Web
-    Web -->|HTTP 프록시| API
-    Spark -.->|사설 HTTP 배치 임베딩| GPU
-    API -.->|사설 HTTP 질의 임베딩| GPU
-    GPU <--> Volume
-```
-
-운영 배치는 데이터 처리 VM 한 대와 전용 GPU 서버로 구성됩니다. VM의 Compose 서비스와 수동 CLI는 같은 영속 디스크를 사용합니다. 추론 요청은 사설망을 통해 A5000 서버로 전달하는 구성입니다. [VM 운영 가이드](infra/README.md) · [AI 배포 가이드](infra/ai/README.md)
-
-### 논리 데이터 흐름 (Logical Data Architecture)
-
-```mermaid
-flowchart TD
-    Sources["외부 데이터 출처"] --> Collector["Collector"] --> Bronze["Bronze v1 JSONL"]
-    Bronze --> Stream["Spark Structured Streaming"]
-    Stream --> Silver["Silver Parquet · 계보 · 격리"]
-    Stream --> Pending["Embedding Pending"] --> Consumer["권리 확인 · Pending 소비"]
-    Consumer <-.->|배치 추론 HTTP| AI["BGE-M3 AI Inference"]
-    Consumer --> Embeddings["완료 임베딩"]
-    Embeddings --> Assign["증분 사건 할당"] --> Inbox["사건 관측 Inbox"]
-    Catalog["사건 카탈로그 세대"] --> Assign
-    Inbox --> Discover["Batch 사건 발견 · 중심 벡터 갱신"] --> Catalog
-    Silver --> Batch["Spark Batch 관측 시계열 · 트렌드"]
-    Catalog --> Batch --> Gold["트렌드 Gold Parquet"]
-    BOK["한국은행 산업연관표"] --> Industry["산업 매핑 · 거래 관계 탐색"]
-    Gold --> Industry --> IndustryGold["산업 Gold Parquet"]
-    Catalog --> Industry
-    Embeddings --> Snapshot["검색용 스냅샷"]
-    Silver --> Snapshot
-    Gold --> Snapshot
-    Catalog --> Snapshot --> Index["FAISS · ID 매핑"]
-    Gold --> Serving["Serving JSON 세대"]
-    IndustryGold --> Serving
-    Silver --> Serving
-    Index --> Serving
-    Serving --> API["FastAPI"] --> UI["Vue"]
-    Index --> API
-    API <-.->|질의 임베딩 HTTP| AI
-```
-
-실선은 데이터 입력·게시 또는 조회 방향, 점선은 AI 요청과 응답입니다. Streaming은 새 문서를 정제하고 사건 할당에 필요한 관측을 쌓습니다. Batch는 관측을 모아 신규 사건을 발견하고 일관된 데이터 세대를 기준으로 카탈로그와 집계를 게시합니다. 따라서 조회 API는 이미 준비된 스냅샷에서 결과를 보여줄 수 있습니다. [상세 시스템 설계](docs/02_ARCHITECTURE.md) · [Batch 재현](docs/SPARK_BATCH.md)
-
-## 기술 스택
-
-| 영역 | 기술과 선택 이유 |
-|---|---|
-| Programming Languages | Collector Python **3.14.7**, Spark·AI·검색·Backend Python **3.12.16**, Frontend TypeScript **5.9.3**. 실행 환경을 컴포넌트별로 고정합니다. |
-| Data Collection | Python CLI와 출처별 어댑터. 수집 ID 및 완료 기록을 재사용합니다. |
-| Data Processing | Apache Spark/PySpark **4.1.4**, OpenJDK **17**. 동일한 DataFrame 기반으로 파일 증분 정제와 배치 집계를 수행합니다. |
-| Data Storage | Bronze JSONL, Silver·Gold Parquet, Serving JSON. 파일을 게시·검증·재처리하며 앱 전용 데이터베이스 없이 읽기 스냅샷을 제공합니다. |
-| Machine Learning / AI | `BAAI/bge-m3`, PyTorch **2.11.0+cu128**, CUDA Runtime **12.8**, Transformers **5.12.1**. 독립 GPU 서비스가 한국어를 포함한 다국어 임베딩을 생성합니다. |
-| Vector Search | FAISS CPU **1.14.3**, NumPy **2.5.2**. 정규화 벡터에 `IndexFlatIP`를 적용해 정확 검색을 수행합니다. |
-| Backend | FastAPI **0.165.1**, Uvicorn **0.52.4**. 버전이 지정된 REST API와 OpenAPI를 제공하고 읽기·검색 장애를 분리합니다. |
-| Frontend | Vue **3.5.47**, Vue Router **4.6.5**, Vite **8.4.1**, Node.js **22.20.0**(이미지), Apache ECharts **6.1.0**, Vue Flow **1.48.2**, Fetch API. 시계열, 그래프 탐색, 사설 동일 Origin 조회를 제공합니다. |
-| Infrastructure | VMware, Docker Engine·Compose 플러그인, Spark Standalone, 로컬 공유 파일시스템, 별도 RTX A5000. AI 호스트 실측 Docker **29.9.2** / Compose **5.6.1**, 데이터 VM 설치 버전은 현장에서 확인합니다. |
-| Testing | pytest **9.2.0**(Spark 개발 환경), Python `unittest`, Node 테스트 러너, Postman CLI, Chrome CDP. 회귀에서 HTTP 및 브라우저 종단간까지 검증합니다. |
-| Version Control | Git 작업 브랜치, Conventional Commits, 승인 커밋 기반 검증·배포 아카이브. |
+운영 이미지는 Linux AMD64용입니다. 기존 볼륨, 작성자 UID/GID, 체크포인트와 게시 경로를 유지합니다. 수집과 문서 추론, 검색은 운영 설정과 준비 상태에 따라 활성화됩니다. [배포·롤백](infra/ops/RELEASE_0.0.3.md) · [대기열 복구](infra/ops/README.md#실제-문서-임베딩-대기열-복구) · [GPU 설정](infra/ai/README.md)
 
 ## 데이터와 분석
 
-- **Medallion Architecture.** Bronze는 이용 조건이 허용한 원천 자료와 수집 ID를 보존합니다. Silver는 스키마를 검증하고 출처와 원천 ID에서 안정적인 `doc_id`를 생성합니다. 내용이 바뀌면 새 `revision_id`에 기록하며 원천·처리 이력을 추적합니다. Gold는 분석 시간창, 카탈로그 세대와 점수 근거를 보존합니다.
-- **증분, 중복 제거, 복구.** 체크포인트가 파일 처리 위치를 기억합니다. 배치 ID와 문서·리비전 키로 중복 게시를 막고, 실패 배치를 재실행할 수 있습니다. Gold, FAISS, Serving은 산출물과 참조를 검증한 뒤 세대 포인터를 원자적으로 교체합니다. HTTP 요청은 한 번 선택한 Serving 스냅샷을 사용합니다.
-- **임베딩과 사건 생명주기.** BGE-M3는 한국어를 포함한 다국어 문서 비교에 사용합니다. 모델 리비전과 `title-v1` 전처리를 고정하며 1,024차원 Dense Embedding을 L2 정규화합니다. 사건 할당은 코사인 유사도와 관측 시간창·장소·주체 근거를 확인합니다. 불충분한 문서는 미분류 상태로 보존합니다. Batch가 신규 사건과 중심 벡터를 게시하고 관측에 따라 상태를 갱신합니다. FAISS는 동일한 모델·전처리 공간의 정규화 벡터를 내적으로 정확 검색합니다. 코사인 유사도는 벡터 공간의 의미적 근접도를 나타냅니다.
-- **산업 매핑.** 사건과 산업 설명의 의미적 관련성을 평가하고, 한국은행 2020년 전국 실측표의 33개 산업에 연결합니다. 거래는 공급 행에서 사용 열로 향하며 단위는 백만원입니다. 1~2홉 경로, 거래 부호, 원본 셀을 보존합니다. 산업 관련성·트렌드·거래액은 각기 다른 지표입니다. 피해·수혜의 인과 추론과 경제 예측은 MVP 범위 밖입니다.
-
-| 트렌드 요소 | 기본 가중치 | 계산 관점 |
-|---|---:|---|
-| 절대 언급량 | 40% | 시간창의 고유 문서 규모 |
-| 증가 추세 | 25% | 과거 기준선 대비 증감과 저표본 보정 |
-| 출처 다양성 | 15% | 관측 가능한 출처 수와 참여 범위 |
-| 지속성 | 10% | 여러 시간창에 걸친 관측 여부 |
-| 최신성 | 10% | 분석 기준 시각과 최근 관측의 간격 |
-
-트렌드 점수에는 증가율과 함께 규모·다양성·지속성·최신성이 반영됩니다. 예를 들어 적은 문서가 짧은 시간에 몰린 사건은 증가율이 높을 수 있지만, 다른 요소에서도 같은 평가를 받는 것은 아닙니다. 과거 기준선이 부족하면 화면에 데이터 부족(`insufficient_baseline`)을 표시하고 점수는 `null`로 제공합니다. 분석 신뢰도와 발생·게시·수집·처리 시각도 구분합니다. [Silver 계약](contracts/silver/bronze_to_silver_v1.md) · [사건 카탈로그](contracts/events/catalog_v1.md) · [트렌드 계약](contracts/gold/trends_v1.md) · [검색 계약](contracts/search/faiss_v1.md)
+- **문서와 분석 근거** — 같은 기사에 변경이 생기면 문서 ID 아래 새 리비전을 기록합니다. 기본 Catalog v1은 독립 기원 근거를 요구합니다. 후보 그룹이 확정 Topic으로 자동 승격되지는 않습니다. 기사 한 건으로 만드는 R01b는 같은 Input을 사용하는 [별도 단발 배치](infra/ops/README.md#r01b-기사-기반-topic-확인)입니다.
+- **시간과 점수** — 실제 정책뉴스는 수집 시각을 기준으로 관측량을 집계합니다. 집계가 성공해도 비교 근거가 부족하면 종합 점수는 비어 있을 수 있습니다. [시간창과 점수 해석](docs/TOPIC_GOLD.md#관측량과-점수)
+- **산업 근거** — 기사와 산업 설명의 의미적 관련성, 해당 기간의 언급량, 2020년 공식 거래액은 각각 다른 지표입니다. 이 값으로 수혜·피해 또는 인과를 단정하지 않습니다.
 
 ### 데이터 출처와 이용 조건
 
-| 출처 | 확보 및 사용 상태 | 이용 조건과 한계 |
-|---|---|---|
-| 문화체육관광부 정책브리핑 정책뉴스 | REST API로 수집한 승인 표본 11건과 과거 조회의 고유 메타데이터 125건을 보관합니다. 조회 범위와 응답 건수를 확인하는 동안 추가 호출을 중단한 상태입니다. | 확인한 공공누리 제1유형 메타데이터 범위와 출처 표기를 적용합니다. 원문 저장·재배포 확대와 실제 임베딩·분류·검색은 이용 범위 확인이 필요합니다. `ApproveDate`의 의미와 시간대, 수집 완전성에 대한 확인이 필요합니다. 현재 실제 임베딩은 이용 범위 확인 대기(`blocked_source_rights`), 과거 분석은 기준선 부족(`insufficient_baseline`)으로 표시합니다. |
-| 한국은행 산업연관표 (KOSIS) | 전국 2020년 실측 생산자가격 통합대분류 XLSX의 33×33 거래 블록을 사용합니다. | 출처와 기준연도, 거래 수치·의미를 보존합니다. 2020년 구조로 현재의 인과 효과를 추정하는 기능은 범위 밖입니다. |
-| 확대 후보 | 공식 통계·공개 뉴스 소스와 2024년 연장 산업연관표를 검토할 계획입니다. | 출처마다 수집·저장·표시·재배포·임베딩 범위를 검토한 뒤 도입합니다. |
+운영자가 이용 조건을 확인한 소스를 비공개 분석에 사용합니다. 현재 실제 뉴스 소스는 `policy-news`입니다. 제목·링크와 허용 메타데이터를 사용하며 기사 본문은 저장하지 않습니다. 산업 분석에는 한국은행 2020년 전국 생산자가격 통합대분류 실측표를 사용합니다.
 
-[출처 등록부](docs/SOURCE_REGISTRY.md) · [제공기관 문의 항목](docs/POLICY_NEWS_INQUIRY.md)
+[출처·허용 범위](docs/SOURCE_REGISTRY.md) · [정책뉴스 표본과 과거 조회 예산](docs/D01_SOURCE_READINESS.md) · [제공기관 문의](docs/POLICY_NEWS_INQUIRY.md) · [산업연관표 계약](contracts/industry/bok_2020_v1.md)
 
 ## 저장소 구조
+
+<details>
+<summary>모노레포 디렉터리별 책임</summary>
 
 ```text
 collectors/   원천 어댑터, 수집 CLI와 Bronze 게시
 jobs/         Spark Streaming·Batch와 대기 임베딩·서빙 게시 잡
 ai/           독립 BGE-M3 추론 API와 Mock 모델
-analysis/     사건 탐지, 트렌드, 산업 관계 및 FAISS 분석
+analysis/     Topic·사건 탐지, 트렌드, 산업 관계 및 FAISS 분석
 api/          사용자 REST API와 Serving 스냅샷
 web/          Vue 대시보드, 정적 서버 및 브라우저 검사
 infra/        Compose, Dockerfile, 실행·배포 가이드
@@ -230,35 +203,59 @@ tests/        컴포넌트 회귀와 합성 통합 시나리오
 benchmarks/   FAISS 등 재현용 성능 측정
 ```
 
+</details>
+
 ## 검증
+
+저장소 루트에서 Node.js 22.12 이상 22.x와 설치된 Web 의존성을 사용합니다. Python은 컴포넌트별 실행 환경을 사용합니다. [Web 설정](web/README.md) · [Collector 테스트](collectors/README.md) · [Spark 테스트](infra/spark/README.md)
+
+```bash
+npm --prefix web test
+npm --prefix web run typecheck
+(cd collectors && .venv/bin/python -m pytest -q -rs tests)
+```
+
+[0.0.3 검토 기록](docs/DEVELOPMENT_STATUS.md#2026-12-12-kst--003-최종-검토와-배포-인계)에는 Python 702개와 Vue 47개 통과, 합성 기사 3건으로 확정 Topic 1개와 별도 단일 기사 Topic 3개를 만든 결과가 있습니다. [실제 운영 화면](docs/DEVELOPMENT_STATUS.md#2026-12-11-kst--r01a-수집-기사-탐색)에서는 개발자가 기사 목록을 확인했습니다. 운영 전체 페이지와 Silver 리비전 대조는 남아 있습니다.
+
+<details>
+<summary>이전 단계별 검증 결과와 성능 측정 환경</summary>
 
 불나방의 로컬 데모는 수집부터 대시보드까지 합성 입력으로 실행할 수 있습니다. A5000 추론에는 실제 BGE-M3 CUDA 모델을 사용했으며, 아래 응답 시간과 처리량은 각각 표에 적힌 입력·환경에서 측정한 값입니다.
 
 | 검증 | 재현 환경 및 결과 |
 |---|---|
-| 회귀·브라우저 | Python **135개**, Vue **9개**, Postman **5개**, Chrome **63개** 검사 통과. |
+| S01 최종 수용 | `63610ca`가 기존 합성 수용 기준을 충족했습니다. Python **408개**, Vue **9개**, 집중 회귀 **165개**가 통과했고 Mac·Linux ARM64의 Active·PIT·Backfill에서 게시·복구·재사용을 재검증했습니다. [최종 수용 근거](docs/TOPIC_SERVING.md#63610ca-최종-수용-검증) |
+| 기존 Event MVP HTTP·브라우저 | 이전 검증에서 Postman **5개**, Chrome **63개** 검사 통과. |
 | 합성 종단간 | 새 문서와 리비전이 들어올 때 문서 수, 계보, 사건 ID를 비교합니다. 같은 입력의 반복 게시와 서비스 재시작에서 Serving 세대 재사용을 확인하는 시나리오가 포함됩니다. |
 | A5000 실제 CUDA 추론 | RTX A5000, 실제 BGE-M3 CUDA 모델, 합성 입력, 루프백 요청으로 배치를 **3회** 측정했습니다. **85.05 documents/s**, 요청 지연 중앙값 **16.99 ms**, VRAM **1,375 / 24,564 MiB**입니다. |
 | FAISS 정확 검색 | Mac ARM64, 1스레드, 합성 10만 벡터(1,024차원 `float32`), Top-10, 40질의에서 p50 **5.397 ms**, p95 **6.410 ms**. |
+| F01 정확 검색 | Mac ARM64, 1스레드, 합성 문서 10만 건, Top-10에서 문서 검색 p50 **5.066 ms**, p95 **5.719 ms**. 현재 권리·상위 파일 검증은 별도로 계측했습니다. [F01 벤치마크](docs/TOPIC_SEARCH.md#성능-측정) |
 | Backend HTTP | Linux ARM64 Docker 합성 데이터, 각 40회 순차 요청. 일반 조회 p50/p95 **1.316/2.406 ms**, Mock AI 포함 검색 **2.672/3.888 ms**. |
 
 [테스트와 P0 장부](docs/DEVELOPMENT_STATUS.md) · [GPU 검증](infra/ai/README.md#실제-amd64-gpu-검증) · [FAISS 재현](infra/search/README.md#측정)
 
+[A01 HTTP 수용](docs/DEVELOPMENT_STATUS.md#a01-최종-수용-판정) · [A02 화면 수용](docs/DEVELOPMENT_STATUS.md#a02-최종-독립-수용-판정)
+
+</details>
+
 ## 한계와 로드맵
 
-현재 불나방은 로컬에서 합성 데이터로 살펴볼 수 있는 MVP입니다. 수집 표본과 실제 GPU 추론을 각각 확보했으며, 수집 문서의 사건 분석에는 출처별 이용 범위 확인과 과거 기준선 확보가 필요합니다. 데이터 처리 VM은 단일 장애 지점이며, 운영 VM과 AI 서버를 연결한 종단간 처리 및 재시작 검증이 남아 있습니다.
-
-운영 배포와 복구 검증을 우선합니다. 이후 데이터 출처 확대, 사건 분류와 트렌드 점수 평가, 운영 모니터링, 필요 시 Spark Worker 확장, 검색 품질 비교를 검토합니다. Reranker와 RAG 기반 근거 분석은 후속 계획입니다. [개발 로드맵](docs/06_ROADMAP.md)
+| 구분 | 상태 |
+|---|---|
+| **v0.0.3 · 운영 기준** | 정책뉴스와 Topic 중심입니다. 개발자 보고에서 단일 제공처 입력의 확정 Topic이 0개였던 사례가 있습니다. 실제 분석 품질, 선택 기능과 VM 재시작 후 복구를 별도로 확인합니다. [운영 기록과 한계](docs/NABI_0.0.3_REVISION.md#운영-문제와-코드-근거) |
+| **v0.0.4 · Data Foundation** | GAL 하루 프로파일링을 완료했습니다. 정책뉴스 부제목, 다중 소스 Collector, GAL 한국어 필터, Silver v2와 독립 체크포인트, 산업연관표 독립 조회는 [개발 계획](docs/NABI_0.0.4_PLAN.md)입니다. GAL 운영 수집은 비활성입니다. |
+| **v0.0.5 · Analysis Quality** | [제목과 부가 텍스트의 결합 임베딩 및 분석 품질 평가](docs/NABI_0.0.4_PLAN.md#v005--analysis-quality)를 검토할 예정입니다. |
 
 ## 문서
 
-| 문서 | 확인할 내용 |
+[기술 문서 목차](docs/README.md)에서 시작할 수 있습니다. 일상 작업은 기존 `main` 디렉터리에서 진행하며, 검토·커밋·원격 반영·배포를 구분합니다. [개발 지침](AGENTS.md#로컬-작업과-git)
+
+| 더 알아보기 | 관련 문서 |
 |---|---|
-| [시스템 설계](docs/02_ARCHITECTURE.md) · [D01~D32](docs/DECISIONS.md) · [ADR](docs/adr) | 아키텍처, 의사결정과 운영 경계 |
-| [개발 장부](docs/DEVELOPMENT_STATUS.md) · [제품 범위 및 P0 기준](docs/01_PRD.md) | 검증 증거, 남은 수용 조건 |
-| [Collector](collectors/README.md) · [Spark](infra/spark/README.md) · [데이터 명세](docs/03_DATA_SPEC.md) | 수집, Bronze·Silver, Batch와 체크포인트 |
-| [AI 서버 가이드](infra/ai/README.md) · [데이터 VM 가이드](infra/README.md) | 이미지, 사설 연결, 배포 및 복구 |
-| [Backend 계약](contracts/api/backend_v1.md) · [OpenAPI](contracts/api/openapi.v1.json) · [Frontend](web/README.md) | API, 화면 상태, 브라우저 재현 |
-| [종단간 검증](infra/spark/verify_mvp.sh) · [출처 등록부](docs/SOURCE_REGISTRY.md) | 합성 테스트 시나리오와 이용 조건 |
+| 구성과 운영 | [시스템 설계](docs/02_ARCHITECTURE.md) · [운영 작업](infra/README.md#v003-자동-배치와-복구) · [의사결정](docs/DECISIONS.md) |
+| 탐지와 추세 | [Topic 할당과 발견](docs/TOPIC_CLUSTERING_DESIGN.md) · [Event 탐지](docs/EVENT_DETECTION.md) · [Topic Gold](docs/TOPIC_GOLD.md) |
+| 선택 기능과 게시 | [산업 매핑](docs/TOPIC_INDUSTRY.md) · [FAISS](docs/TOPIC_SEARCH.md) · [Serving](docs/TOPIC_SERVING.md) |
+| API와 화면 | [Topic HTTP](docs/TOPIC_API.md) · [Event OpenAPI](contracts/api/openapi.v1.json) · [운영 상태](contracts/api/operations_status_v1.md) · [화면 검증](docs/TOPIC_DASHBOARD.md) |
+| 개발 근거 | [검증 장부](docs/DEVELOPMENT_STATUS.md) · [제품 범위와 P0](docs/01_PRD.md) · [로드맵](docs/06_ROADMAP.md) · [v0.0.3 설계 이력](docs/NABI_0.0.3_PLAN.md) |
 
 **라이선스.** 프로젝트 자체 라이선스는 아직 명시되지 않았습니다. BGE-M3는 상류 모델의 MIT 라이선스를 따르며, 외부 라이브러리와 원천 데이터에는 각 배포처의 라이선스와 이용 조건이 적용됩니다. [AI 모델 정보](infra/ai/README.md) · [데이터 이용 조건](docs/SOURCE_REGISTRY.md)

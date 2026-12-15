@@ -54,7 +54,8 @@ class _NoDoctype(ET.TreeBuilder):
 
 
 def _download(
-    settings: PolicyNewsSettings, day: date, end_day: date | None = None, *, audit: ResponseAudit | None = None,
+    settings: PolicyNewsSettings, day: date, end_day: date | None = None, *,
+    audit: ResponseAudit | None = None, opener=None,
 ) -> bytes:
     endpoint = urlsplit(settings.endpoint)
     if (
@@ -76,7 +77,8 @@ def _download(
     })
     request = Request(f"https://{HOST}{LIST_PATH}?{query}", headers={"Accept": "application/xml"})
     try:
-        opener = build_opener(ProxyHandler({}), _NoRedirect())
+        if opener is None:
+            opener = build_opener(ProxyHandler({}), _NoRedirect())
         with opener.open(request, timeout=20) as response:
             if audit is not None:
                 audit.http_status = response.status
@@ -162,6 +164,15 @@ def _records(data: bytes) -> Iterator[SourceRecord]:
         raise PolicyNewsError("no_eligible_articles")
     yield first
     yield from records
+
+
+def audited_records(data: bytes, audit: ResponseAudit) -> list[SourceRecord]:
+    """Keep verified empty and filtered responses distinguishable for an audited run."""
+    audit.response_sha256 = hashlib.sha256(data).hexdigest()
+    records = list(_eligible_records(_response_items(data, audit)))
+    audit.rights_filtered_count = len(records)
+    audit.deduplicated_count = len({row.source_record_id for row in records})
+    return records
 
 
 class PolicyNewsCollector:

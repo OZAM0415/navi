@@ -1,0 +1,94 @@
+{
+  "products": [
+    "A",
+    "B",
+    "C"
+  ],
+  "anchor": "A",
+  "transactions": [
+    [
+      "A",
+      "A",
+      8,
+      "C7"
+    ],
+    [
+      "A",
+      "B",
+      -7,
+      "D7"
+    ],
+    [
+      "A",
+      "C",
+      0,
+      "E7"
+    ],
+    [
+      "B",
+      "A",
+      3,
+      "C8"
+    ],
+    [
+      "B",
+      "C",
+      21,
+      "E8"
+    ],
+    [
+      "C",
+      "A",
+      9,
+      "C9"
+    ]
+  ],
+  "examples": [
+    {
+      "direction": "within_industry",
+      "codes": [
+        "A",
+        "A"
+      ],
+      "cells": [
+        "C7"
+      ]
+    },
+    {
+      "direction": "supply_downstream",
+      "codes": [
+        "A",
+        "B",
+        "C"
+      ],
+      "cells": [
+        "D7",
+        "E8"
+      ]
+    },
+    {
+      "direction": "demand_upstream",
+      "codes": [
+        "B",
+        "C",
+        "A"
+      ],
+      "cells": [
+        "E8",
+        "C9"
+      ]
+    }
+  ],
+  "absent": {
+    "edge_cells": [
+      "E7"
+    ],
+    "path_codes": [
+      [
+        "A",
+        "B",
+        "A"
+      ]
+    ]
+  }
+}

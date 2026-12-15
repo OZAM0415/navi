@@ -1,0 +1,49 @@
+name: ${NABI_AI_COMPOSE_PROJECT:?Set the existing GPU Compose project name}
+
+services:
+  ai-gpu:
+    image: ${NABI_AI_GPU_IMAGE:?Set the GPU release image reference}
+    platform: linux/amd64
+    init: true
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    tmpfs: [/tmp]
+    restart: unless-stopped
+    stop_grace_period: 45s
+    env_file:
+      - path: ${NABI_AI_ENV_FILE:?Set the protected GPU service environment file}
+        required: true
+        format: raw
+    environment:
+      NABI_AI_MODE: cuda
+      NABI_AI_ENABLE_REAL_PREVIEW: ${NABI_AI_ENABLE_REAL_PREVIEW:-0}
+      NABI_AI_ENABLE_REAL_PROFILE: ${NABI_AI_ENABLE_REAL_PROFILE:-0}
+      NABI_AI_ENABLE_REAL_QUERY: ${NABI_AI_ENABLE_REAL_QUERY:-0}
+      HF_HUB_OFFLINE: "1"
+      NVIDIA_DRIVER_CAPABILITIES: compute,utility
+    ports:
+      - "${NABI_AI_BIND_IP:-127.0.0.1}:${NABI_AI_GPU_PORT:-18091}:8000"
+    volumes:
+      - ai-models:/models
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+    logging:
+      driver: json-file
+      options: {max-size: "10m", max-file: "3"}
+    healthcheck:
+      test: [CMD, python, -c, "from urllib.request import urlopen; urlopen('http://127.0.0.1:8000/ready', timeout=2).close()"]
+      interval: 10s
+      timeout: 3s
+      retries: 6
+      start_period: 120s
+
+volumes:
+  ai-models:
+    external: true
+    name: ${NABI_AI_MODEL_VOLUME:?Set the exact existing model cache volume name}

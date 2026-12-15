@@ -55,6 +55,8 @@ Master는 `spark://spark-master:7077`에서 Driver의 애플리케이션 제출�
 저장소 루트에서 실행한다.
 
 ```sh
+export NABI_DATA_UID="$(id -u)" NABI_DATA_GID="$(id -g)"
+mkdir -p .data/spark-standalone
 docker compose -f infra/spark/compose.yaml build spark-master
 docker compose -f infra/spark/compose.yaml config --quiet
 NABI_COLLECTOR_PYTHON=/absolute/path/to/collector/.venv/bin/python \
@@ -66,7 +68,7 @@ docker compose -f infra/spark/compose.yaml logs spark-master spark-worker
 docker compose -f infra/spark/compose.yaml stop
 ```
 
-기본 호스트 데이터 경로는 `.data/spark-standalone/`이다. `NABI_SPARK_DATA_DIR`로 별도 경로를 지정할 수 있다. Driver와 Worker는 이 경로를 같은 컨테이너 경로 `/nabi/data`에 마운트한다. 검증 스크립트는 실행별 폴더에서 아래 순서를 확인한다.
+기본 호스트 데이터 경로는 `.data/spark-standalone/`이다. `NABI_SPARK_DATA_DIR`로 별도 경로를 지정할 수 있다. Driver와 Worker는 사전에 생성한 이 경로를 같은 컨테이너 경로 `/nabi/data`에 마운트한다. Spark 이미지의 계정과 Compose 사용자는 `NABI_DATA_UID`·`NABI_DATA_GID`를 공유한다. 로컬 검증 스크립트의 쓰기 ID는 명령을 실행하는 호스트 계정이므로 같은 값으로 이미지를 빌드한다. 환경별 배포 절차는 [Linux 게시 파일 권한](../README.md#linux-게시-파일-권한)을 따른다. 검증 스크립트는 실행별 폴더에서 아래 순서를 확인한다.
 
 1. 기존 Collector로 첫 Mock Bronze v1을 게시하고, Spark Batch가 명시 스키마로 2건을 읽는지 확인한다.
 2. Structured Streaming의 AvailableNow 트리거로 첫 파일 2건을 Parquet에 쓴다. 실제 Executor에서 Python 버전과 호스트를 확인한다.
@@ -101,3 +103,7 @@ docker compose -f infra/spark/compose.yaml exec -T spark-driver spark-submit \
 | Stateful deduplication | Spark 체크포인트는 파일 발견 상태를, Silver의 Parquet 이력은 문서 리비전을 구분한다. 같은 배치 안에서는 `row_number`, 이전 배치와는 리비전 키 비교로 중복을 표시한다. Spark State Store의 시간 제한 중복 제거는 사용하지 않는다. 이력 스캔 비용은 표본 확대 시 측정한다. |
 | Medallion과 계보 | Bronze의 봉투와 원본을 보존하고 Silver에서 정제한다. 수집 ID·파일 URI·행 해시와 관측 시각으로 정제 행 및 중복을 원본까지 추적한다. 후속 Gold가 사건·산업·점수를 집계한다. |
 | 외부 AI 장애 복구 | Spark는 영속 Pending만 생성한다. 후속 소비자가 문서 리비전과 모델 설정을 포함한 멱등 키를 사용해 재시도하고, 결과의 영속 기록 뒤 완료를 표시한다. 실제 HTTP 장애와 결과 중복 방지 검증은 AI 연동 작업에 포함한다. [AI 계약 초안](../../contracts/ai/embedding_v1.md) |
+
+### 레지스트리 이미지 기반 Job 실행
+
+운영용 Spark Driver는 이미지가 포함한 코드와 기존 절대 데이터 경로를 사용한다. Compose 시작 후 Cron이 AvailableNow와 필요한 Batch를 실행하고, 동일 잠금·체크포인트를 사용하는 단발 Job도 지원한다. 기존 개발용 Compose와 수동 spark-submit 재현을 보존한다. [운영 Compose 및 실행 순서](../ops/README.md) · [체크포인트 복구](../../docs/REAL_PIPELINE_OPERATIONS.md#기동-실행과-장애-복구)

@@ -18,7 +18,8 @@ bash infra/backend/prepare_fixture.sh
 ```bash
 export NABI_SERVING_DATA="$PWD/$NABI_BACKEND_FIXTURE/serving"
 export NABI_SEARCH_DATA="$PWD/$NABI_BACKEND_FIXTURE/index"
-export NABI_API_UID="$(id -u)" NABI_API_GID="$(id -g)"
+export NABI_API_UID="$(id -u)" NABI_API_GID=1000
+export NABI_DATA_GID="$(id -g)"
 export NABI_API_AI_ORIGIN=http://mock-ai:8000 NABI_AI_TOKEN=synthetic-ai-test-token
 docker compose -p nabi-backend-verification \
   -f infra/backend/compose.yaml -f infra/backend/compose.verify.yaml up --build -d --wait
@@ -27,6 +28,8 @@ docker compose -p nabi-backend-verification \
 ```
 
 검증용 override는 기존 `nabi-ai-dev:0.1.0` 이미지를 같은 로컬 Compose 네트워크에 띄운다. 검색 문장 검증·직렬화·AI 모델 ID/revision 검사·Top-K·근거 조회가 실제 HTTP를 통과한다. `api/tests/test_backend_http.py`의 `ai.tests.http_peer.peer`는 같은 내부 계약으로 503, 타임아웃, 잘못된 모델 버전 및 대기 중 세대 전환을 주입한다. 사설 클라이언트 주소나 실제 토큰은 검증에 필요하지 않다.
+
+개발용 Compose는 `NABI_API_UID`와 `NABI_API_GID`를 Backend 빌드 인수와 실행 ID에 함께 적용한다. `NABI_DATA_GID`는 합성 스냅샷을 읽을 때 쓰는 보조 그룹이다. 이미지에서 이미 사용 중인 그룹 번호를 기본 그룹으로 지정하면 빌드가 실패한다. 예를 들어 macOS의 기본 그룹 20은 Debian에서 `dialout`에 할당되어 있으므로, 위 예제는 기본 그룹을 1000으로 지정한다. 운영 Compose는 데이터 작성자의 UID와 GID를 Backend에도 적용하고 기존 볼륨의 읽기 전용 마운트를 유지한다. [운영 배포 인계](../ops/README.md)
 
 ```bash
 postman collection lint api/tests/postman --fail-severity warning

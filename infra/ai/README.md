@@ -233,3 +233,7 @@ Driver의 환경에만 공유 토큰을 전달한다. Embedded 상태는 키별 
 - `ai/model.py`는 Tokenizer로 문자열을 토큰 ID로 만들고 배치의 길이를 맞춘다. PyTorch Tensor가 CPU 또는 CUDA Device로 이동한다. Transformer가 각 위치의 표현을 계산하면 첫 CLS 위치를 Dense 벡터로 선택한다. 동시 배치 제한, 512토큰 상한, CUDA FP16이 초기 메모리 비용을 제한한다.
 - `ai/service.py`는 각 벡터를 L2 norm으로 나눠 길이를 1로 맞춘다. 정규화 후 내적이 코사인 유사도가 된다. `ai/verify.py`에서 이 관계를 합성 문장으로 계산하며 Mock에서는 의미 순위를 수용 증거로 쓰지 않는다.
 - `ai/consumer.py`는 모델 파일 revision, 전처리 버전과 문서 리비전으로 같은 결과를 식별한다. HTTP 결과가 유실되면 계산이 반복될 수 있으므로 영속 결과가 완료됐는지를 확인한다. 운영 파일은 승인된 커밋으로 전송하고 변경은 Mac에서 검증한 뒤 새 릴리스로 반영한다.
+
+### 레지스트리 이미지와 실제 입력 활성화
+
+GPU 서버에서는 기존 Compose 프로젝트 및 모델 캐시의 정확한 Named Volume을 참조한다. 승인된 사설 연결을 설정한 후 문서·공식 프로파일·질의 용도를 독립적으로 활성화할 수 있다. 각 용도에는 별도 토큰을 사용한다. Mac 합성 응답과 실제 A5000 추론 증거를 별도로 기록한다. [GPU Compose 인계](../ops/README.md#설정과-데이터-경로) · [AI 전송 계약](../../contracts/ai/embedding_v1.md#승인된-실제-입력)

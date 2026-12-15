@@ -2,6 +2,7 @@
 set -euo pipefail
 
 cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.."
+export NABI_DATA_UID="$(id -u)" NABI_DATA_GID="$(id -g)"
 collector_python="${NABI_COLLECTOR_PYTHON:-python3}"
 export NABI_SPARK_DATA_DIR="${NABI_SPARK_DATA_DIR:-$PWD/.data/spark-standalone}"
 mkdir -p "$NABI_SPARK_DATA_DIR"

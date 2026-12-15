@@ -52,7 +52,8 @@ def project(
         F.max(F.when(F.col("status") == "blocked_source_rights", 1).otherwise(0)).alias("blocked"),
         F.max(F.when(F.col("status") == "pending", 1).otherwise(0)).alias("pending"),
     ).select(*KEY, F.when(F.col("blocked") == 1, "blocked_source_rights")
-             .when(F.col("pending") == 1, "eligible").otherwise("unverified").alias("embedding_rights"))
+             .when(F.lit(space.dataset == "mock") & (F.col("pending") == 1), "eligible")
+             .otherwise("unverified").alias("embedding_rights"))
     documents = documents.join(membership, KEY, "left").join(rights, KEY, "left").fillna({"embedding_rights": "unverified"})
     counts = documents.where(F.col("event_id").isNotNull()).groupBy("event_id").agg(
         F.countDistinct("doc_id").alias("document_count"), F.sort_array(F.collect_set("source")).alias("sources"),

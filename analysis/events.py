@@ -4,7 +4,7 @@ import json
 import math
 from dataclasses import asdict, dataclass, replace
 from datetime import UTC, datetime
-from typing import Iterable
+from typing import Callable, Iterable, TypeVar
 
 try:
     import numpy
@@ -14,6 +14,7 @@ except ModuleNotFoundError as error:
     numpy = None
 
 ALGORITHM = "contextual-cosine-v1"
+Candidate = TypeVar("Candidate")
 
 
 def canonical(value: object) -> bytes:
@@ -231,6 +232,21 @@ def latest_documents(space: EmbeddingSpace, documents: Iterable[Document]) -> tu
     return tuple(sorted(latest.values(), key=document_order))
 
 
+def complete_link_groups(
+    candidates: Iterable[Candidate], compatible: Callable[[Candidate, Candidate], bool],
+) -> list[list[Candidate]]:
+    """Place ordered candidates in the first group compatible with every member."""
+    groups: list[list[Candidate]] = []
+    for candidate in candidates:
+        for group in groups:
+            if all(compatible(other, candidate) for other in group):
+                group.append(candidate)
+                break
+        else:
+            groups.append([candidate])
+    return groups
+
+
 def rebuild(catalog: Catalog, observations: Iterable[Document]) -> Catalog:
     owners = {
         member.document.doc_id: (event.event_id, member)
@@ -255,15 +271,10 @@ def rebuild(catalog: Catalog, observations: Iterable[Document]) -> Catalog:
             assert score is not None
             by_event[event_id].append(Member(document, score))
 
-    groups: list[list[Document]] = []
-    for document in unassigned:
-        for group in groups:
-            if all(context_matches(other, document, catalog.policy)
-                   and cosine(other.vector, document.vector) >= catalog.policy.discovery_min for other in group):
-                group.append(document)
-                break
-        else:
-            groups.append([document])
+    groups = complete_link_groups(
+        unassigned, lambda other, doc: context_matches(other, doc, catalog.policy)
+        and cosine(other.vector, doc.vector) >= catalog.policy.discovery_min,
+    )
 
     events = [build_event(event.anchor, tuple(by_event[event.event_id]), event) for event in catalog.events]
     pending = []

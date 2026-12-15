@@ -1,0 +1,21 @@
+{
+  "dimension": 1024,
+  "basis_dimensions": 2,
+  "sources": {"A": "mock", "B": "alternate", "C": "mock"},
+  "documents": {"A": [1, 0], "B": [0, 1], "C": [1, 0]},
+  "topics": {"T1": [1, 0], "T2": [0.7071067811865475, 0.7071067811865475]},
+  "memberships": [["T1", "A"], ["T2", "A"], ["T2", "B"]],
+  "query": [1, 0],
+  "expected": {
+    "logical_documents": 3,
+    "logical_topics": 2,
+    "memberships": 3,
+    "physical_document_vectors": 2,
+    "document_order": ["A", "C", "B"],
+    "topic_order": ["T1", "T2"],
+    "topic_scores": [1, 0.7071067811865475],
+    "T1": ["A"],
+    "T2": ["A", "B"],
+    "T2_from_alternate": ["B"]
+  }
+}

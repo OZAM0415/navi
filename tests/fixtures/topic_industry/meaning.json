@@ -1,0 +1,161 @@
+{
+  "candidate_min_score": 0.8,
+  "evidence_min_score": 0.9,
+  "max_candidates": 3,
+  "max_hops": 2,
+  "profiles": {
+    "A": [
+      1,
+      0,
+      0
+    ],
+    "B": [
+      0.8,
+      0.6,
+      0
+    ],
+    "C": [
+      0,
+      1,
+      0
+    ]
+  },
+  "cases": [
+    {
+      "topic": "single",
+      "centroid": [
+        0,
+        1,
+        0
+      ],
+      "members": [
+        [
+          0,
+          1,
+          0
+        ]
+      ],
+      "candidates": [
+        [
+          "C",
+          1
+        ]
+      ],
+      "mapped": [
+        "C"
+      ]
+    },
+    {
+      "topic": "multiple",
+      "centroid": [
+        0.9486832980505138,
+        0.31622776601683794,
+        0
+      ],
+      "members": [
+        [
+          1,
+          0,
+          0
+        ],
+        [
+          0.8,
+          0.6,
+          0
+        ]
+      ],
+      "candidates": [
+        [
+          "A",
+          0.948683298051
+        ],
+        [
+          "B",
+          0.948683298051
+        ]
+      ],
+      "mapped": [
+        "A",
+        "B"
+      ]
+    },
+    {
+      "topic": "flat",
+      "centroid": [
+        0.7071067811865476,
+        0.7071067811865476,
+        0
+      ],
+      "members": [
+        [
+          1,
+          0,
+          0
+        ],
+        [
+          0,
+          1,
+          0
+        ]
+      ],
+      "axial_profiles_only": true,
+      "expected_axis_scores": [
+        0.707106781187,
+        0.707106781187
+      ],
+      "candidates": [],
+      "mapped": []
+    },
+    {
+      "topic": "insufficient",
+      "centroid": [
+        1,
+        0,
+        0
+      ],
+      "members": [
+        [
+          0.8,
+          0.6,
+          0
+        ],
+        [
+          0.8,
+          -0.6,
+          0
+        ]
+      ],
+      "candidates": [
+        [
+          "A",
+          1
+        ],
+        [
+          "B",
+          0.8
+        ]
+      ],
+      "mapped": [
+        "B"
+      ],
+      "note": "Candidate A lacks evidence at 0.9; B survives"
+    },
+    {
+      "topic": "none",
+      "centroid": [
+        0,
+        0,
+        1
+      ],
+      "members": [
+        [
+          0,
+          0,
+          1
+        ]
+      ],
+      "candidates": [],
+      "mapped": []
+    }
+  ]
+}

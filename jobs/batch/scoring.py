@@ -1,8 +1,13 @@
 """Spark expressions for experimental trend scoring over a dense calendar."""
+from __future__ import annotations
+
 import math
 from dataclasses import dataclass, field
 
-from pyspark.sql import DataFrame, Window, functions as F
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from pyspark.sql import DataFrame
 
 SCORING_VERSION = "trend-v1"
 COMPONENTS = ("volume", "growth", "diversity", "persistence", "recency")
@@ -48,8 +53,10 @@ class Settings:
         object.__setattr__(self, "weights", {name: self.weights[name] for name in COMPONENTS})
 
 
-def score_windows(frame: DataFrame, settings: Settings) -> DataFrame:
-    ordered = Window.partitionBy("event_id").orderBy("window_epoch")
+def score_windows(frame: DataFrame, settings: Settings, entity_key: str = "event_id") -> DataFrame:
+    from pyspark.sql import Window, functions as F
+
+    ordered = Window.partitionBy(entity_key).orderBy("window_epoch")
     history = ordered.rowsBetween(-settings.baseline_windows, -1)
     persistence = ordered.rowsBetween(1 - settings.persistence_windows, 0)
     complete = F.col("coverage_complete")

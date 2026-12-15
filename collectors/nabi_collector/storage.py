@@ -1,10 +1,11 @@
 import fcntl
 import json
 import os
-from collections.abc import Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass
 from datetime import date
+from hashlib import sha256
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 from typing import TextIO
@@ -22,9 +23,15 @@ class Completion:
     record_count: int
 
 
+def bronze_line(record: BronzeRecord) -> str:
+    return json.dumps(asdict(record), ensure_ascii=False, allow_nan=False, separators=(",", ":")) + "\n"
+
+
 @contextmanager
-def _publish_text(staging: Path, destination: Path) -> Iterator[TextIO]:
-    staging.mkdir(parents=True, exist_ok=True)
+def _publish_text(
+    staging: Path, destination: Path, *, check_before_commit: Callable[[], None] | None = None,
+) -> Iterator[TextIO]:
+    staging.mkdir(mode=0o700, parents=True, exist_ok=True)
     destination.parent.mkdir(parents=True, exist_ok=True)
     if os.path.lexists(destination):
         raise FileExistsError("the destination already exists")
@@ -41,6 +48,8 @@ def _publish_text(staging: Path, destination: Path) -> Iterator[TextIO]:
         # All publishers for this source hold the same lock across this check and rename.
         if os.path.lexists(destination):
             raise FileExistsError("the destination already exists")
+        if check_before_commit is not None:
+            check_before_commit()
         os.rename(temporary_path, destination)
     finally:
         temporary_path.unlink(missing_ok=True)
@@ -60,7 +69,7 @@ class CollectionStorage:
 
     @contextmanager
     def lock_source(self) -> Iterator[None]:
-        self.state_dir.mkdir(parents=True, exist_ok=True)
+        self.state_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
         # Keep the lock file in place so concurrent processes always lock the same inode.
         with (self.state_dir / ".lock").open("a", encoding="utf-8") as lock:
             fcntl.flock(lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -135,21 +144,31 @@ class CollectionStorage:
             raise StorageConflict("published file is empty")
         return Completion(ingest_date, count)
 
-    def publish_records(self, ingest_date: date, records: Iterable[BronzeRecord]) -> Completion:
+    def publish_records(
+        self, ingest_date: date, records: Iterable[BronzeRecord], *,
+        check_before_commit: Callable[[], None] | None = None,
+        prepare_publication: Callable[[Completion, str], None] | None = None,
+    ) -> Completion:
         count = 0
-        with _publish_text(self.staging_dir, self.bronze_path(ingest_date)) as stream:
+        content = sha256()
+        with _publish_text(self.staging_dir, self.bronze_path(ingest_date), check_before_commit=check_before_commit) as stream:
             for record in records:
-                json.dump(
-                    asdict(record), stream, ensure_ascii=False, allow_nan=False, separators=(",", ":")
-                )
-                stream.write("\n")
+                line = bronze_line(record)
+                stream.write(line)
+                if prepare_publication is not None:
+                    content.update(line.encode("utf-8"))
                 count += 1
             if count == 0:
                 raise ValueError("collection did not yield any records")
-        return Completion(ingest_date, count)
+            completion = Completion(ingest_date, count)
+            if prepare_publication is not None:
+                prepare_publication(completion, content.hexdigest())
+        return completion
 
-    def write_completion(self, completion: Completion) -> None:
-        with _publish_text(self.staging_dir, self.completion_path) as stream:
+    def write_completion(
+        self, completion: Completion, *, check_before_commit: Callable[[], None] | None = None,
+    ) -> None:
+        with _publish_text(self.staging_dir, self.completion_path, check_before_commit=check_before_commit) as stream:
             metadata = {
                 "ingest_date": completion.ingest_date.isoformat(),
                 "record_count": completion.record_count,

@@ -4,7 +4,6 @@ import fcntl
 import json
 import os
 import re
-import tempfile
 from collections.abc import Iterable, Mapping
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
@@ -12,7 +11,10 @@ from pathlib import Path
 
 from analysis.event_catalog import atomic_json
 from analysis.events import EmbeddingSpace, canonical, digest, utc
-from analysis.search_contract import HASH, References, checksum, fsync_directory
+from analysis.search_contract import (
+    HASH, READER_FILE_MODE, References, allow_generation_reads, checksum, fsync_directory,
+    private_publication_stage, reader_directory,
+)
 
 CORE = ("events", "event_windows", "event_window_sources", "documents", "sources")
 INDUSTRY = ("event_industries", "industry_nodes", "industry_edges", "industry_paths")
@@ -110,9 +112,9 @@ def publish(root: Path, identity: Identity, tables: Mapping[str, Iterable[dict]]
         raise ValueError("Serving table set does not match its manifest")
     identity_body = asdict(identity)
     generation = digest(identity_body)
-    root.mkdir(parents=True, exist_ok=True)
+    reader_directory(root)
     generations = root / "generations"
-    generations.mkdir(exist_ok=True)
+    reader_directory(generations)
     with (root / ".writer.lock").open("a") as lock:
         fcntl.flock(lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
         pointer = candidates(root)
@@ -126,7 +128,7 @@ def publish(root: Path, identity: Identity, tables: Mapping[str, Iterable[dict]]
         target = generations / generation
         reused = target.exists()
         if not reused:
-            pending = Path(tempfile.mkdtemp(prefix=".staging-", dir=root))
+            pending = private_publication_stage(root)
             files = {}
             for table in identity.tables:
                 file = pending / f"{table}.jsonl"
@@ -138,6 +140,7 @@ def publish(root: Path, identity: Identity, tables: Mapping[str, Iterable[dict]]
                 files[file.name] = checksum(file)
             atomic_json(pending / "manifest.json", {"generation": generation, "identity": identity_body,
                                                     "files": files, "created_at": datetime.now(UTC).isoformat()})
+            allow_generation_reads(pending, (*files, "manifest.json"))
             fsync_directory(pending)
             os.rename(pending, target)
             fsync_directory(generations)
@@ -146,7 +149,8 @@ def publish(root: Path, identity: Identity, tables: Mapping[str, Iterable[dict]]
                    or pointer[0] != previous[0] and generation == previous[0])
         if promote:
             atomic_json(root / "current.json", {"current": generation,
-                                                "previous": previous[0] if previous and previous[0] != generation else None})
+                                                "previous": previous[0] if previous and previous[0] != generation else None},
+                        mode=READER_FILE_MODE)
             fsync_directory(root)
         return {"generation": generation, "reused": reused, "promoted": promote}
 

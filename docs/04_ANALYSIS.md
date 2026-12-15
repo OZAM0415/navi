@@ -1,5 +1,7 @@
 # Spark·AI·사건 및 산업 분석
 
+아래 분석은 초기 Event 흐름과 공통 처리 원리를 설명한다. v0.0.3에서는 Topic의 자격, 의미 거리, 중요도, 근거의 신뢰도를 각각 표시한다. 최신 적격 리비전과 벡터를 재사용하고, 독립 근거 수를 생성 조건에서 평가 지표로 옮긴다. `trend-v1`의 구성 요소는 비교 기준이며 단기와 장기에 사용할 랭킹·집계 정책은 현장 자료로 검증한다. [v0.0.3 분석 설계](NABI_0.0.3_ANALYSIS_DESIGN.md)
+
 ## Streaming과 Batch
 
 1. Structured Streaming은 게시된 Bronze v1을 명시 스키마로 읽고 파싱·유효성 검사·격리 후 문서를 중복 제거한다. Silver 문서와 Pending을 함께 게시한다. 별도 Spark 잡이 Pending과 문서를 연결해 제한된 배치로 전송하고 상태를 영속화한다. 임베딩 Parquet, 사건 할당과 증분 집계는 후속 잡이 사용한다.
@@ -11,7 +13,7 @@
 
 내부 API는 `/health`, `/ready`, `POST /internal/v1/embeddings`를 사용한다. BGE-M3 Dense와 Mock은 실행 모드, 모델 버전, 전처리 버전으로 구분한다. GPU 장애 시 영속 Pending과 재시도를 사용한다. CPU는 명시적인 별도 모드다. P0 수용 증거에는 실제 A5000 처리와 사건 ID 기록이 필요하다. [API 계약](../contracts/ai/embedding_v1.md) · [운영 가이드](../infra/ai/README.md)
 
-운영 AMD64/A5000에서 고정 revision의 BGE-M3로 합성 문장 단일·배치 추론을 확인했다. P0-05의 실제 수집 문서 벡터와 사건 ID, 데이터 처리 VM에서의 연동은 검증 대기다. [실제 GPU 검증 기록](../infra/ai/README.md#실제-amd64-gpu-검증)
+운영 AMD64/A5000에서 고정 revision의 BGE-M3로 합성 문장 단일·배치 추론을 확인했다. 개발자는 이후 실제 정책뉴스 136건의 벡터 생성 및 재사용을 보고했다. P0-05의 기존 판정은 해당 장부를 따르고, v0.0.3의 Topic ID와 브라우저 근거는 별도로 검증한다. [실제 GPU 검증 기록](../infra/ai/README.md#실제-amd64-gpu-검증) · [운영 보고와 코드 근거](NABI_0.0.3_REVISION.md#운영-문제와-코드-근거)
 
 사건 탐지 v1은 L2 정규화한 임베딩, 확인된 장소·주체 ID, 시간 근거로 기존 카탈로그를 조회한다. 카탈로그를 읽는 증분 작업과 카탈로그 세대를 게시하는 Batch를 분리한다. Batch는 미분류 문서의 짝별 호환성을 확인해 신규 후보를 만들고 최신 문서 리비전으로 중심을 갱신한다. 실제 라벨 표본에서 임계값과 분류 오류를 확인할 때까지 Fixture 정책만 사용한다. `rising`·`declining` 산정, 병합·분할 계보는 후속 범위다. [사건 알고리즘 실습](EVENT_DETECTION.md) · [카탈로그와 시간 근거](../contracts/events/catalog_v1.md)
 

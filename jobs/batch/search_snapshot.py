@@ -29,8 +29,10 @@ def project(
     gold_events: DataFrame, space: EmbeddingSpace,
 ) -> tuple[DataFrame, DataFrame]:
     matching_dataset = F.col("is_mock") == F.lit(space.dataset == "mock")
+    # Event v1 keeps its synthetic search scope. Real search uses the Topic source-policy join.
     rights = queue.groupBy(*KEYS).agg(
-        F.max(F.when(matching_dataset & (F.col("status") == "pending"), 1).otherwise(0)).alias("allowed"),
+        F.max(F.when(F.lit(space.dataset == "mock") & matching_dataset & (F.col("status") == "pending"), 1)
+              .otherwise(0)).alias("allowed"),
         F.max(F.when(F.col("status") == "blocked_source_rights", 1).otherwise(0)).alias("blocked"),
     ).where("allowed = 1 AND blocked = 0").select(*KEYS)
     identity = F.lit(True)
@@ -72,7 +74,7 @@ def main() -> None:
     catalog = CatalogStore(args.catalog_root, space, Policy(**json.loads(args.event_policy.read_bytes())))
     catalog.read_generation(refs.catalog_generation)
     state = args.embedding_state / "v1" / space.dataset / space.inference_mode
-    output.mkdir(parents=True)
+    output.mkdir(mode=0o700, parents=True)
     spark = SparkSession.builder.appName("nabi-search-snapshot").getOrCreate()
     spark.conf.set("spark.sql.session.timeZone", "UTC")
     try:

@@ -12,7 +12,7 @@ from api.app import Settings, create_app
 from api import serving
 from api.serving import candidates
 from api.tests.fixture import stage
-from api.tests.http_runtime import await_ready_generation, request, running
+from api.tests.http_runtime import await_ready_generation, event_openapi, request, running
 
 API = "/api/v1"
 SEARCH = f"{API}/search"
@@ -80,8 +80,8 @@ def test_openapi_and_events_pagination(ready_api):
     status, envelope, headers = request(base, f"{API}/events?limit=1&offset=1")
     assert status == 200 and headers["X-NABI-Serving-Generation"] == generation and envelope["dataset"] == "mock"
     assert envelope["data"]["items"][0]["event_id"] == "event-b" and envelope["data"]["total"] == 3
-    spec = request(base, "/openapi.json")[1]
-    assert len(spec["paths"]) == 12 and "requestBody" in spec["paths"][SEARCH]["post"]
+    spec = event_openapi(request(base, "/openapi.json")[1])
+    assert "requestBody" in spec["paths"][SEARCH]["post"]
     assert spec["paths"][f"{API}/events"]["get"]["responses"]["422"]["content"]["application/json"]["schema"]["$ref"].endswith("ErrorBody")
     assert request(base, f"{API}/events?limit=101")[0] == 422
 
@@ -161,10 +161,10 @@ def test_previous_generation_retained_on_refresh_and_restart(tmp_path, failure, 
         if failure == "truncated":
             write_json = serving.atomic_json
 
-            def corrupt_before_pointer(path, data):
+            def corrupt_before_pointer(path, data, **options):
                 if path.name == "current.json":
                     (path.parent / "generations" / data["current"] / "events.jsonl").write_text("")
-                write_json(path, data)
+                write_json(path, data, **options)
 
             monkeypatch.setattr(serving, "atomic_json", corrupt_before_pointer)
         stage(tmp_path, 2, bad_ref=failure == "generation", index_blocked=failure == "blocked")

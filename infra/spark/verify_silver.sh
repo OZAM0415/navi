@@ -2,6 +2,7 @@
 set -euo pipefail
 
 cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.."
+export NABI_DATA_UID="$(id -u)" NABI_DATA_GID="$(id -g)"
 mkdir -p "${NABI_SPARK_DATA_DIR:-$PWD/.data/spark-standalone}"
 export NABI_SPARK_DATA_DIR="$(cd -- "${NABI_SPARK_DATA_DIR:-$PWD/.data/spark-standalone}" && pwd -P)"
 run_dir="$(mktemp -d "$NABI_SPARK_DATA_DIR/verify-silver.XXXXXX")"

@@ -8,7 +8,8 @@ import type { TimelineWindow } from '../generated/api.ts'
 import { label } from '../format.ts'
 
 use([LineChart, GridComponent, LegendComponent, TooltipComponent, AriaComponent, CanvasRenderer])
-const props = defineProps<{ rows: TimelineWindow[]; basis: string }>()
+type ChartRow = Pick<TimelineWindow, 'window_start' | 'window_end' | 'document_count' | 'baseline_mean' | 'trend_score' | 'coverage_complete'>
+const props = defineProps<{ rows: ChartRow[]; basis: string; observed?: boolean }>()
 const element = ref<HTMLElement | null>(null)
 const metric = ref<'mentions' | 'score'>('mentions')
 let chart: ECharts | undefined
@@ -20,7 +21,7 @@ function values(field: 'document_count' | 'baseline_mean' | 'trend_score') {
   for (const row of props.rows) {
     const start = Date.parse(row.window_start)
     if (previousEnd && start > previousEnd) points.push([previousEnd, null])
-    points.push([start, field === 'document_count' && !row.coverage_complete && row.document_count === 0 ? null : row[field] ?? null])
+    points.push([start, field === 'document_count' && !props.observed && !row.coverage_complete && row.document_count === 0 ? null : row[field] ?? null])
     previousEnd = Date.parse(row.window_end)
   }
   return points
@@ -30,9 +31,10 @@ function draw() {
   const count = metric.value === 'mentions'
   const data = values(count ? 'document_count' : 'trend_score')
   const baseline = values('baseline_mean')
+  const countLabel = props.observed ? '관측 문서 수' : '고유 문서 수'
   chart?.setOption({
     animation: false, useUTC: true, backgroundColor: 'transparent', textStyle: { color: '#94A3B8', fontSize: 11 },
-    aria: { enabled: true, label: { description: `${label(props.basis)}별 ${count ? '고유 문서 수와 과거 기준선' : '종합 트렌드 점수'} 차트` } },
+    aria: { enabled: true, label: { description: `${label(props.basis)}별 ${count ? countLabel + '와 과거 기준선' : '종합 트렌드 점수'} 차트` } },
     tooltip: { trigger: 'axis', renderMode: 'richText', backgroundColor: '#1E293B', borderColor: '#263244', textStyle: { color: '#F1F5F9' }, confine: true },
     legend: { bottom: 0, icon: 'roundRect', textStyle: { color: '#94A3B8' }, itemWidth: 14 },
     grid: { top: 21, right: 18, bottom: 52, left: 44 },
@@ -41,7 +43,7 @@ function draw() {
     yAxis: { type: 'value', min: 0, max: count ? undefined : 100, minInterval: 1,
       axisLabel: { color: '#94A3B8' }, splitLine: { lineStyle: { color: '#263244', type: 'dashed' } } },
     series: [
-      { name: count ? '고유 문서 수' : '종합 점수 (100점)', data, type: 'line', symbol: 'circle', symbolSize: 7, connectNulls: false,
+      { name: count ? countLabel : '종합 점수 (100점)', data, type: 'line', symbol: 'circle', symbolSize: 7, connectNulls: false,
         itemStyle: { color: '#F97316' }, lineStyle: { color: '#F97316', width: 2 }, areaStyle: { color: '#F97316', opacity: 0.08 } },
       ...(count ? [{ name: '과거 기준선 평균', data: baseline, type: 'line', symbol: 'circle', symbolSize: 6, connectNulls: false,
         itemStyle: { color: '#38BDF8' }, lineStyle: { color: '#38BDF8', width: 1, type: 'dashed' } }] : []),

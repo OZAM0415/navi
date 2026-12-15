@@ -4,7 +4,9 @@ import os
 import sys
 from collections.abc import Sequence
 from datetime import date
+from pathlib import Path
 
+from .collection_runs import Window
 from .config import data_directory
 from .policy_news import PolicyNewsCollector, PolicyNewsError
 from .runner import run_collection
@@ -17,7 +19,13 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--collection-id", required=True, help="stable identifier for this collection")
     parser.add_argument("--data-dir", help="override NABI_DATA_DIR and the local .data directory")
     parser.add_argument("--date", metavar="YYYY-MM-DD", help="required for a one-day policy-news request")
+    parser.add_argument("--coverage-window", type=Path, help="synthetic coverage window v1 JSON")
+    parser.add_argument("--coverage-evidence-ref", help="reference for the verified synthetic request scope")
     args = parser.parse_args(argv)
+    if args.coverage_window and args.source != MockCollector.source:
+        parser.error("Coverage capture is enabled only for the synthetic source")
+    if args.coverage_evidence_ref and not args.coverage_window:
+        parser.error("--coverage-evidence-ref requires a coverage window")
 
     if args.source == PolicyNewsCollector.source:
         if not args.date:
@@ -36,7 +44,9 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     try:
         data_dir = data_directory(args.data_dir, os.environ)
-        result = run_collection(collector, data_dir, args.collection_id)
+        window = Window(**json.loads(args.coverage_window.read_bytes())) if args.coverage_window else None
+        result = run_collection(collector, data_dir, args.collection_id, window=window,
+                                completeness_ref=args.coverage_evidence_ref)
     except (OSError, RuntimeError, TypeError, ValueError) as error:
         details: dict[str, str | int] = {
             "event": "collection_failed",
@@ -55,8 +65,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         "source": args.source,
         "collection_id": args.collection_id,
         "status": result.status,
-        "ingest_date": result.completion.ingest_date.isoformat(),
-        "record_count": result.completion.record_count,
+        "ingest_date": result.completion.ingest_date.isoformat() if result.completion else None,
+        "record_count": result.completion.record_count if result.completion else 0,
     }
     print(json.dumps(details))
     return 0
