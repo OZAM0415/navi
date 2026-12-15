@@ -1,12 +1,31 @@
 # S01 Topic Serving 재현과 검증
 
+## 게시 세대와 조회
+
+```mermaid
+flowchart TD
+    G["G01 · Topic Gold"] --> C["코어와 문서 근거"]
+    D["고정 Input · Catalog · Silver"] --> C
+    C --> S[("S01 · 읽기 모델")]
+    I["I01 · 산업 Gold"] -.-> S
+    F["F01 · 검색 게시 참조"] -.-> S
+    S --> A["FastAPI · 요청별 뷰"]
+    A --> W["Vue · Topic과 문서"]
+```
+
+실선은 코어 게시와 조회에 필요한 데이터다. 고정한 Input의 문서와 리비전, Catalog 소속 및 존재하는 Event 연결을 대조한다. [문서 목록](../api/topic_routes.py#L38-L46)은 소속 여부와 독립적이다. Candidate와 단발 R01b는 [각자의 게시 경로](TOPIC_CLUSTERING_DESIGN.md#v003-분류-경로)를 사용한다.
+
+- **선택 기능** — 점선의 산업과 검색은 각각 **같은 G01**에 대한 검증을 통과해야 한다. [게시기](../jobs/batch/topic_serving.py)는 산업 결과를 투영하고 F01의 정확한 물리 게시물과 교환본 근거를 참조한다. 검색 인덱스 전체를 JSONL에 복제하지 않는다. 선택 기능이 준비되지 않아도 유효한 코어는 제공할 수 있다.
+- **조회 경계** — [실제 프로필](../api/topic_profile.py#L118-L140)이 저장소를 선택한다. HTTP 요청은 하나의 정확한 게시 참조를 사용한다. 이전 정책 기반 게시물은 그 판정 계약을 유지한다. 활성 PIT와 Backfill을 섞지 않으며 새 G01에 이전 G01의 선택 결과를 붙이지 않는다.
+- **복구** — 정상 게시물은 재사용한다. 손상된 사본은 보존하고 같은 논리 세대를 새 물리 게시물로 복구한다. 기존 v1 정확 참조는 원래 사본을 가리킨다. v1·v2 Reader가 v2 Writer보다 먼저 준비되어야 한다. [복구 결정](adr/0009-serving-physical-publications.md) · [저장 계약](../contracts/serving/topic_v1.md#물리-게시물-및-포인터-v2)
+
 ## 실행 경계
 
 Spark 게시기 `jobs.batch.topic_serving`은 G01·I01 Parquet의 정렬된 행을 스트리밍해 검증 가능한 JSONL로 투영한다. G01은 Catalog 및 전체 고정 Topic Input을 함께 사용한다. F01은 원본 물리 게시물과 Spark 증거를 연결한다. 최초 연결에만 원본 교환본의 키·행·벡터 다이제스트를 읽어 Parquet 증거의 논리 모집단 해시를 대조한다. 조회 시에는 정확한 증거의 신원, 파일 무결성, 현재 분석·검색 권리를 검증한다.
 
-`TopicServingRepository.open_active(allow_fallback=True)`는 현 G01에서만 이전 후보를 확인한다. `open_exact()`와 `open_archive()`가 보관 결과를 읽으며 포인터는 이동하지 않는다. 뷰의 `overview()`, `read()`, `search()`는 반환 직전에도 같은 뷰의 적격성을 확인한다. A01 조합 응답은 하나의 뷰에서 캡처한 조각을 `finalize_response()`로 검증해 반환한다. Topic HTTP·텍스트 검색은 A01에서 이 경계를 사용한다. Vue 화면 전환은 A02 범위다. [조합 실행](#a01-응답-검증-실습) · [A01 HTTP 재현](TOPIC_API.md)
+`TopicServingRepository.open_active(allow_fallback=True)`는 현 G01에서만 이전 후보를 확인한다. `open_exact()`와 `open_archive()`가 보관 결과를 읽으며 포인터는 이동하지 않는다. 뷰의 `overview()`, `read()`, `search()`는 반환 직전에도 같은 뷰의 적격성을 확인한다. A01 조합 응답은 하나의 뷰에서 캡처한 조각을 `finalize_response()`로 검증해 반환한다. Topic HTTP·텍스트 검색은 A01에서 이 경계를 사용한다. Vue 화면은 [A02](TOPIC_DASHBOARD.md)에서 이 API를 사용한다. [조합 실행](#a01-응답-검증-실습) · [A01 HTTP 재현](TOPIC_API.md)
 
-Linux 읽기 시험의 파일은 작성자와 같은 UID 10001이 소유하고 Backend 검증도 UID/GID 10001에서 수행했다. 기존 Event Compose 서비스의 기본 UID 1000은 0700 Topic 디렉터리를 읽을 수 없다. 실제 운영에서는 제한된 읽기 권한과 정확한 입력 마운트 경로를 별도 검증해야 한다. Silver 생성 시 사용한 절대 경로가 스냅샷 해시에 포함되며 Backend와 Spark는 그 경로를 동일하게 봐야 한다. 기존 Event Compose 설정을 유지한다. 새 잠금은 게시 단계에서 생성하고 Backend는 읽기 전용으로 연다. 스냅샷을 옮길 때 실제 F01 Manifest의 원본 스냅샷과 형제 `.topic-search-snapshots/verified-parquet/`의 정확한 증거를 함께 보존한다.
+아래 UID와 권한은 당시 시험 기록이다. 현재 배포는 [이미지 사용자 계약](../infra/ops/README.md#설정과-데이터-경로)을 따른다. Linux 읽기 시험의 파일은 작성자와 같은 UID 10001이 소유하고 Backend 검증도 UID/GID 10001에서 수행했다. 기존 Event Compose 서비스의 기본 UID 1000은 0700 Topic 디렉터리를 읽을 수 없다. 실제 운영에서는 제한된 읽기 권한과 정확한 입력 마운트 경로를 별도 검증해야 한다. Silver 생성 시 사용한 절대 경로가 스냅샷 해시에 포함되며 Backend와 Spark는 그 경로를 동일하게 봐야 한다. 기존 Event Compose 설정을 유지한다. 새 잠금은 게시 단계에서 생성하고 Backend는 읽기 전용으로 연다. 스냅샷을 옮길 때 실제 F01 Manifest의 원본 스냅샷과 형제 `.topic-search-snapshots/verified-parquet/`의 정확한 증거를 함께 보존한다.
 
 ## 합성 재현
 

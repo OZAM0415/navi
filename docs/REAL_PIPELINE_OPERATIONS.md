@@ -4,31 +4,9 @@
 
 ## 물리 서버와 데이터 흐름
 
-```mermaid
-flowchart LR
-  Mac["Mac ARM64 개발·로컬 검증"] --> Images["사용자의 개인 레지스트리 릴리스"]
-  Images --> Data["기존 AMD64 데이터 서버"]
-  Images --> GPU["기존 AMD64 A5000 서버"]
-  Data <-->|"승인된 사설 연결 · 고정 CUDA 공간"| GPU
-  Data --> Web["기존 FastAPI·Vue · Event 기본 홈 유지"]
-```
+[물리 배치와 실제 데이터 흐름](02_ARCHITECTURE.md#v003-운영-기준)에서 데이터 VM·GPU·브라우저의 연결과 Topic Input의 입력을 확인한다. 개발자가 승인한 이미지와 번들을 전달하는 [배포 경로](../infra/ops/README.md#빌드와-배포-수용)와 [Runner 실행 순서](../infra/README.md#v003-자동-배치와-복구)는 분리해서 관리한다.
 
-```mermaid
-flowchart LR
-  Source["정책뉴스 · 승인된 순방향 조회만"] --> Bronze["Bronze JSONL · 기존 불변 파일"]
-  Bronze --> Silver["Spark AvailableNow · Silver Parquet · 체크포인트"]
-  Silver --> Pending["Embedding Pending · 선택한 소스와 최신 리비전"]
-  Pending -->|"문서 인증과 모델 검사"| AI["A5000 BGE-M3 CUDA"]
-  AI -->|"반환 키·모델·벡터 검증과 저장"| Input["Topic Input"]
-  Input --> Catalog["Topic Catalog · 기존 독립 기원"]
-  Catalog --> Gold["G01 · trend-v1"]
-  Gold --> Industry["I01 · 공식 거래표와 33개 승인 프로파일"]
-  Gold --> Search["F01 · Spark 증거 및 FAISS"]
-  Industry --> Serving["S01 · 정확한 G01 · 선택 기능 상태"]
-  Search --> Serving
-  Gold --> Serving
-  Serving --> HTTP["Topic API → Vue"]
-```
+초기 검증은 Event 홈을 유지했다. v0.0.3의 일반 실제 모드에서는 `/`가 `/topics`로 이동한다. 후보는 별도 게시물이며 [산업·검색 결과가 없어도 유효한 코어를 제공](TOPIC_SERVING.md#게시-세대와-조회)할 수 있다.
 
 정책뉴스 11건과 별도로 수집된 과거 메타데이터 125건을 보존한다. 원천 수집 상태는 D01a의 원장과 제공기관 확인을 따른다. 일일 API 제한 1,000회와 별도로 과거 조회는 20/34회 사용, 14회 잔여다. 11월 24일 선언·반환 건수에 대한 불일치는 여전히 미해결이다. 기존 Silver의 `_stream.json`과 체크포인트의 경로·query ID를 복제하거나 편집해서 서로 다른 입력을 합치지 않는다. 125건의 과거 감사 Silver는 당시 컨테이너에 고정된 절대 경로가 필요하다. 같은 경로로 읽거나 기존 승인 Bronze에서 별도 Silver/체크포인트를 새로 검증하는 선택은 운영자가 승인한다. [D01a 전환 준비](D01_SOURCE_READINESS.md) · [Spark 실행](../infra/spark/README.md)
 
@@ -76,7 +54,7 @@ flowchart TD
   Probe -->|입력·모델·서비스 부적격| Blocked["단계별 차단 및 상태 기록"]
 ```
 
-Collector는 독립 Lane을 사용한다. 분석 Lane은 Bronze와 커밋된 Spark 체크포인트를 가볍게 대조하고, 필요할 때만 Master·Worker 및 남아 있는 앱을 확인한 뒤 AvailableNow 또는 Batch를 시작한다. 일반 처리 과정은 Silver 확정, 승인된 Pending, Input/Catalog, G01 순이며 I01과 F01은 선택 기능이다. F01은 Driver가 검증한 Parquet와 교환 스냅샷을 CPU 인덱스 Lane에 넘긴다. 새 F01 실제 게시 ID는 같은 G01에서 다음 제공 확인에 반영한다. 먼저 준비된 코어는 선택 기능과 별도로 게시할 수 있다.
+Collector는 독립 Lane을 사용한다. 분석 Lane은 Bronze와 커밋된 Spark 체크포인트를 가볍게 대조하고, 필요할 때만 Master·Worker 및 남아 있는 앱을 확인한 뒤 AvailableNow 또는 Batch를 시작한다. 일반 처리 과정은 Silver 확정, 선택 소스의 Pending, Topic Input, 독립 후보와 Catalog, G01 순이며 I01과 F01은 선택 기능이다. F01은 Driver가 검증한 Parquet와 교환 스냅샷을 CPU 인덱스 Lane에 넘긴다. 새 F01 실제 게시 ID는 같은 G01에서 다음 제공 확인에 반영한다. 먼저 준비된 코어는 선택 기능과 별도로 게시할 수 있다.
 
 `jobs.operations_runner`의 `collect`, `process`, `index`, `status`를 Cron 또는 승인된 수동 확인에서 동일하게 쓴다. 기존 개별 CLI로 해당 작업만 재현할 수 있으며 결과 게시 시 기존 작성자 잠금이 적용된다. 향후 오케스트레이터는 실행 시점과 대조 흐름을 제어하고 순수 분석 Job은 재사용한다. 동일 데이터 스냅샷과 시간창에서 정상 산출물은 재사용한다. 새 Spark 앱을 시작하기 전에 Worker 등록과 기존 실행 목록을 확인한다. 명령 실행은 프로세스 그룹으로 제한하고, 종료에 남은 잠금은 자식이 종료된 뒤 다시 확보할 수 있다. [독립 실행·타임아웃 계약](../contracts/operations/job_execution_v1.md)
 

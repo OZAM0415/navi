@@ -1,6 +1,29 @@
 # NABI Topic 클러스터링 기술 설계
 
-아래 임계값과 독립 근거·승격 규칙은 기존 Topic Catalog v1 실험 정책에 적용한다. v0.0.3의 생성과 N:M 소속은 [ADR 0013](adr/0013-topic-and-trend-revision.md)과 [개정 분석 설계](NABI_0.0.3_ANALYSIS_DESIGN.md)를 따른다.
+## v0.0.3 분류 경로
+
+```mermaid
+flowchart TD
+    IN["Topic Input · 최신 문서와 벡터"] --> Assign["기존 Topic 소속 판정"]
+    Prior[("기존 Catalog")] --> Assign
+    Assign -->|소속| Out[("다음 Catalog v1")]
+    Assign -->|미할당| Discovery["Complete-link · 독립 기원 검사"]
+    Discovery -->|신규 소속 또는 대기| Out
+    IN --> Candidate["독립 후보 그룹"]
+    IN -.-> Single["R01b · 단발 게시"]
+```
+
+세 경로 모두 같은 세대의 적격 문서와 벡터에서 출발할 수 있다. 자동 배치는 [Candidate를 먼저 시도하고 Catalog를 실행](../jobs/operations_pipeline.py#L523-L562)한다. 실행 순서와 달리 Candidate 결과는 Catalog의 입력이 아니다.
+
+- **Catalog v1** — [Batch](../jobs/batch/topic_catalog.py)에서 [기존 소속을 평가](../analysis/topic_batch.py)한다. Anchor는 기준 문서, Centroid는 소속 문서들의 평균 방향이다. 양쪽과의 코사인 유사도를 검사한다. 미할당 문서는 그룹 내 모든 쌍이 기준을 충족하는 Complete-link로 묶어 약한 연결만으로 그룹이 커지는 것을 막는다. 독립 기원 등 발견 조건을 통과한 새 소속과 기존 소속, 남은 대기 사유를 함께 게시한다. 이 Catalog가 [G01](TOPIC_GOLD.md)의 입력이다.
+- **독립 후보** — [Candidate](../analysis/topic_candidates.py)는 전체 Input에서 별도 유사도 기준을 적용한 두 건 이상 그룹이다. 기존 Topic에 배정되지 않은 문서만 사용하는 신규 발견과 모집단이 다르다. 별도 [후보 게시물](../contracts/topics/candidates_v1.md)을 읽으며 독립 기원 검증이나 신뢰도를 보증하지 않는다.
+- **R01b** — 점선은 [별도 실행](../jobs/batch/topic_singletons.py)이다. [단일 기사 Catalog와 조회용 집계](../analysis/topic_singletons.py)는 한 문서의 벡터를 Anchor와 Centroid로 사용한다. [별도 게시 계약](../contracts/topics/catalog_v2.md)을 따르며 자동 v1의 후속 분석에는 넣지 않는다. Input이 바뀌면 [정확한 세대로 재게시](../infra/ops/README.md#r01b-기사-기반-topic-확인)한다.
+
+## 초기 설계의 적용 범위
+
+`jobs/streaming/topic_assignment.py`의 할당 증거는 Batch가 선택적으로 입력받을 수 있다. 현재 일반 자동 실행은 이 스트리밍 작업을 기동하지 않는다. 자동 경로의 Structured Streaming은 Bronze→Silver에 사용한다. 아래는 기준 커밋 당시의 설계와 비교안이다.
+
+아래 임계값과 독립 근거·승격 규칙은 기존 Topic Catalog v1 실험 정책에 적용한다. 단일 기사와 N:M 소속의 개정 방향은 [ADR 0013](adr/0013-topic-and-trend-revision.md)과 [개정 분석 설계](NABI_0.0.3_ANALYSIS_DESIGN.md)를 따른다.
 
 설계 기준 커밋은 `293cdc1`이다. Topic은 대한민국 및 국내 산업에 관련된 사회적 이슈와 산업 동향의 분석 단위다. 증분 할당과 신규 발견을 합성 경로에서 구현했다. 운영 임계값과 실자료 전환은 적격 자료 검증과 승인 대상이다. [현재 구현과 검증](TOPIC_DETECTION.md) · [제품 범위·전환](EVENT_TOPIC_DESIGN.md) · [영역별 구현 계획](TOPIC_IMPLEMENTATION_PLAN.md) · [권리·Coverage](OPERATIONS_TRANSITION.md)
 

@@ -1,12 +1,52 @@
 # NABI 통합 검증 및 수동 배포
 
+## v0.0.3 자동 배치와 복구
+
+[운영 Compose](ops/compose.yaml)에서 세 컨테이너가 각각 [Supercronic](ops/entrypoint.py)을 실행한다. 설정 검사 후 스케줄러를 띄우고 기동 작업을 한 번 요청한다. 이후 아래 기본 UTC 주기를 사용한다. 시각이 겹쳐도 세 작업 사이에 시작·종료 순서 보장은 없다.
+
+| 컨테이너 · Runner 명령 | 기본 주기 | 확인할 입력 → 남기는 결과 |
+|---|---|---|
+| `collector` · `collect` | 30분 | 허용된 정방향 슬롯·호출 예산 → 검증한 빈 응답 또는 Bronze와 완료 증거 |
+| `spark-driver` · `process` | 10분 | 기존 Bronze·처리 증거·모델·분석 설정 → Silver부터 Serving까지 필요한 작업 |
+| `topic-indexer` · `index` | 10분 | 활성 G01의 검색 인계 파일 → CPU 색인과 물리 게시물 확인 기록 |
+
+```mermaid
+flowchart TD
+    Trigger["기동 · 정기 실행 · 수동 Runner"] --> Lock["같은 실행 경로의 잠금"]
+    Lock --> Check["작업 입력과 기존 결과 대조"]
+    Check -->|일치| Reuse["완료 결과 재사용"]
+    Check -->|작업 필요| Ready["실행 조건 검사"]
+    Ready -->|준비| Job["독립 Job 실행"]
+    Ready -->|미준비| Wait["사유 기록 · 이후 재확인"]
+    Job -->|성공| Result["결과 확인과 완료 기록"]
+    Job -->|실패 또는 중단| Recover["원장과 실제 산출물 대조"]
+```
+
+[Runner](../jobs/operations_runner.py#L385-L471)는 같은 실행 경로의 중복 제출을 막고 작업별 입력과 결과를 확인한다. 유효한 완료 기록은 `verified_completion`으로 재사용한다. 중단 뒤 검증할 수 있는 산출물은 완료 기록을 복구하고, 증거가 부족하면 재시도 가능 여부와 시도 한도를 확인한다. 결과가 불명확한 외부 요청은 자동 반복하지 않는다.
+
+**Driver가 전체 `process`를 실행할 때의 순서**는 [`operations_pipeline.process`](../jobs/operations_pipeline.py#L420-L715)를 따른다. 아래 순서는 매번 모든 Job을 새로 실행한다는 의미가 아니다.
+
+1. Silver 확정 증거를 대조하고 필요하면 Structured Streaming을 `--available-now`로 실행한다. Spark 제출 전 Master·Worker와 잔여 Application을 검사한다. GPU가 준비되지 않아도 Silver 처리는 가능하다.
+2. 활성화된 문서 임베딩은 GPU 준비·인증을 확인하고 현재 Pending과 저장 상태를 대조한다. Topic Input은 현재 리비전의 유효한 완료 벡터만 사용한다.
+3. Topic Input이 확정되면 Candidate를 시도한 뒤 v1 Catalog를 처리한다. 두 작업은 Input을 각각 읽는다. Catalog가 준비되지 않으면 새 Gold로 진행하지 않는다. 단발 R01b와 Event MVP는 이 순서에 들어가지 않는다.
+4. 설정된 경우 산업 프로파일과 산업 입력 캡처를 준비한다. 검색 설정도 확인한 후 `gold_capture`와 `gold`를 수행한다. 산업 **매핑**은 G01 게시 후에 실행한다.
+5. 선택 산업 결과를 확인하고 검색 사용 시 `search_export`가 검증한 스냅샷을 `search-handoff.json`으로 인계한다. `serving`은 그 시점에 검증 가능한 결과만 코어에 결합한다.
+
+[별도 `index` 실행](../jobs/operations_pipeline.py#L726-L780)은 활성 G01과 인계 파일, 교환본·Parquet 증거를 대조한다. 색인 게시 후 `search-receipts`에 기록한다. 이 작업은 S01을 게시하지 않는다. 같은 G01의 영수증을 읽을 수 있는 `serving` 실행에서 검색을 연결한다. 그 전에 코어가 게시됐다면 다음 제공 확인에서 반영할 수 있다.
+
+[운영 설정 예시](ops/operations.example.json)는 수집 승인 파일을 지정하지 않고 문서 추론과 검색도 꺼 둔다. 실제 활성 여부는 설정·Job 원장·게시 참조와 `/status`로 확인한다. 컨테이너의 헬스체크만으로 분석 완료를 판정하지 않는다. [마운트 검사와 수동 실행](ops/README.md#기동과-복구) · [장애별 복구](../docs/REAL_PIPELINE_OPERATIONS.md#기동-실행과-장애-복구) · [현재 배포·롤백 절차](ops/RELEASE_0.0.3.md)
+
+## 기존 Event MVP와 장비 검증 기록
+
+이하 수동 실행·장비 준비 절차는 초기 검증 환경을 설명한다. 운영 Topic 서비스의 설정과 명령은 위의 v0.0.3 가이드를 사용한다.
+
 | 환경 | 책임 | 판정 |
 |---|---|---|
 | Mac ARM64 개발 | Git, 빌드, 격리 Compose로 합성 파이프라인 검증 | [실행 결과](../docs/DEVELOPMENT_STATUS.md) |
 | Windows VMware의 단일 Ubuntu AMD64 VM | Collector, Spark Standalone, 데이터 저장·게시, FAISS, FastAPI, Vue | 개발자가 대상 VM에서 초기 빌드와 수용 시험 수행 |
 | 기존 Ubuntu 24.04.5 LTS AMD64/Xen | RTX A5000 GPU 추론과 모델 캐시 | 개발자가 `2915944`의 실제 BGE-M3 CUDA 추론 확인 · VM 연동 대기 |
 
-Collector는 수집별 불변 Bronze v1과 완료 기록을 게시한다. Spark Streaming은 파일 목록과 입력 위치를 체크포인트에 기록하고 Silver 리비전, 계보, Pending을 한 배치로 게시한다. Pending 소비자는 문서·리비전·모델의 키로 결과를 저장한다. 사건 카탈로그 세대는 Batch가 게시하고, 트렌드 Gold와 산업 Gold, FAISS, Serving JSON이 이를 명시적으로 참조한다. FastAPI는 게시된 세대에서 읽고 Vue는 동일 Origin의 사용자 API를 요청한다. 현재 정책뉴스 Pending은 권리 확인 상태만 읽을 수 있다. 운영 Silver에는 검증된 장소·주체 ID가 없고 현행 사건 및 트렌드 Batch CLI는 합성 입력만 허용한다. 통합 검증의 장소·주체는 합성 Collector의 원천 payload에서 근거를 추적해 시험에서만 연결했다. [현행 아키텍처](../docs/02_ARCHITECTURE.md) · [데이터 계약](../docs/03_DATA_SPEC.md)
+Collector는 수집별 불변 Bronze v1과 완료 기록을 게시한다. Spark Streaming은 파일 목록과 입력 위치를 체크포인트에 기록하고 Silver 리비전, 계보, Pending을 한 배치로 게시한다. Pending 소비자는 문서·리비전·모델의 키로 결과를 저장한다. 사건 카탈로그 세대는 Batch가 게시하고, 트렌드 Gold와 산업 Gold, FAISS, Serving JSON이 이를 명시적으로 참조한다. FastAPI는 게시된 세대에서 읽고 Vue는 동일 Origin의 사용자 API를 요청한다. 당시 정책뉴스 Pending은 권리 확인 상태만 읽었다. 현재 실제 경로는 [선택 소스와 최신 리비전](../docs/REAL_PIPELINE_OPERATIONS.md#실제-문서-대기열과-완료-증표)을 사용한다. 운영 Silver에는 검증된 장소·주체 ID가 없고 현행 사건 및 트렌드 Batch CLI는 합성 입력만 허용한다. 통합 검증의 장소·주체는 합성 Collector의 원천 payload에서 근거를 추적해 시험에서만 연결했다. [현행 아키텍처](../docs/02_ARCHITECTURE.md) · [데이터 계약](../docs/03_DATA_SPEC.md)
 
 ## Mac 종단간 재현
 
@@ -288,9 +328,9 @@ curl -i http://127.0.0.1:18093/ready
 
 ## 수동 실행 순서와 복구
 
-1. **수집.** 승인된 실제 출처를 쓸 때는 Collector 최신 실행 문서에서 수집 날짜와 안정적인 ID를 설정한다. 정책뉴스는 현재 20/34 사용·14회 잔여 상태로 추가 요청을 중지한다. 같은 실행의 재시도는 같은 ID를 유지한다. Collector의 반복 운영은 수동 CLI를 기준으로 한다. [Collector](../collectors/README.md)
+1. **수집.** 승인된 실제 출처를 쓸 때는 Collector 최신 실행 문서에서 수집 날짜와 안정적인 ID를 설정한다. 당시 정책뉴스 과거 조회는 20/34 사용·14회 잔여 상태로 추가 요청을 중지한다. 같은 실행의 재시도는 같은 ID를 유지한다. 이 검증에서 Collector는 수동 CLI를 기준으로 한다. [Collector](../collectors/README.md)
 2. **Silver.** 기본 Streaming 실행은 60초 트리거를 사용한다. 배포 검증이나 제어된 소량 처리에서는 `--available-now`로 처리하고 종료한다. 이전과 같은 경로의 체크포인트로 다시 시작한다. [Spark 잡·체크포인트](spark/README.md)
-3. **임베딩과 사건.** Pending 소비자를 별도로 실행해 대기·오류·재처리 건수를 확인한다. 현재 실제 정책뉴스 큐는 권리 상태를 읽기 전용으로 확인한다. 합성 전체 경로에서 Mock 모델을 사용할 수 있다. 실제 A5000 배치 연결 시험은 `--dataset mock --inference-mode cuda`로 권리와 모델 모드를 구분한다. [AI 계약과 검증](ai/README.md)
+3. **임베딩과 사건.** Pending 소비자를 별도로 실행해 대기·오류·재처리 건수를 확인한다. 이전 정책뉴스 큐의 권리 상태 점검은 당시 검증에 한정된다. 합성 전체 경로에서 Mock 모델을 사용할 수 있다. 실제 A5000 배치 연결 시험은 `--dataset mock --inference-mode cuda`로 권리와 모델 모드를 구분한다. [AI 계약과 검증](ai/README.md)
 4. **Batch와 게시.** 실제로 게시된 설정별 `<gold-root>/v1/<settings-id>`를 산업 및 검색 스냅샷의 입력으로 넘긴다. 산업 분석 결과도 `<output-root>/v1/<settings-hash>` 단위로 선택한다. FAISS가 생성한 Manifest 검증이 끝나면 Serving을 게시한다. 스케줄러 없이 수동으로 순서와 세대를 기록한다. [트렌드 처리](../docs/SPARK_BATCH.md) · [산업 Gold](../docs/EVENT_INDUSTRY.md)
 5. **조회 및 중지.** `/ready`의 `active`에서 Silver·사건·Gold·산업·FAISS·Serving이 맞는지 확인한다. 재시작 전에 해당 해시와 UTC를 저장한다. 종료 시 수동 잡을 끝내고 `"${nabi_compose[@]}" stop`을 실행한다. 재기동 후 같은 `current.json`과 체크포인트, 문서 키를 확인한다. 소스 이미지를 롤백하면 이전 승인 릴리스의 Compose 및 이미지 ID를 기준으로 다시 올린다. 데이터 호환성이 의심되면 이전 정상 세대를 별도 읽기 경로에서 확인한 후 전환한다.
 
